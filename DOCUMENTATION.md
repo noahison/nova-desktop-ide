@@ -1,4 +1,4 @@
-# Conway Automaton Documentation
+# Automaton Documentation
 
 Complete reference for creating, configuring, funding, and operating autonomous AI agents on Conway Cloud.
 

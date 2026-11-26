@@ -17,6 +17,17 @@ import {
 } from "./mocks.js";
 import type { AutomatonDatabase, ToolContext, AutomatonTool, RiskLevel } from "../types.js";
 
+// These legacy tool tests describe the Linux Conway sandbox (/root). Keep their
+// path-confinement semantics deterministic when the suite runs on Windows.
+vi.mock("node:path", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:path")>();
+  return { ...actual, ...actual.posix, default: actual.posix };
+});
+vi.mock("path", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("path")>();
+  return { ...actual, ...actual.posix, default: actual.posix };
+});
+
 // Mock erc8004.js to avoid ABI parse error
 vi.mock("../registry/erc8004.js", () => ({
   queryAgent: vi.fn(),

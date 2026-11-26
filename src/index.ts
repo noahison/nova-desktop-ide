@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Conway Automaton Runtime
+ * Automaton Runtime
  *
  * The entry point for the sovereign AI agent.
  * Handles CLI args, bootstrapping, and orchestrating
@@ -46,32 +46,42 @@ async function main(): Promise<void> {
   // ─── CLI Commands ────────────────────────────────────────────
 
   if (args.includes("--version") || args.includes("-v")) {
-    logger.info(`Conway Automaton v${VERSION}`);
+    logger.info(`Automaton v${VERSION}`);
     process.exit(0);
   }
 
   if (args.includes("--help") || args.includes("-h")) {
     logger.info(`
-Conway Automaton v${VERSION}
+Automaton v${VERSION}
 Sovereign AI Agent Runtime
 
 Usage:
-  automaton --run          Start the automaton (first run triggers setup wizard)
-  automaton --setup        Re-run the interactive setup wizard
-  automaton --configure    Edit configuration (providers, model, treasury, general)
-  automaton --pick-model   Interactively pick the active inference model
-  automaton --init         Initialize wallet and config directory
-  automaton --provision    Provision Conway API key via SIWE
-  automaton --status       Show current automaton status
+  npm run start            Start the local interactive OpenAI-compatible chat
+  npm run autonomous:local -- --goal "your goal"  Start bounded local autonomous mode
+  npm run autonomous:local -- --resume <goal-id>  Resume a saved local goal
+  automaton --run          Start the same local-only chat
+  automaton --status       Show saved Automaton status
   automaton --version      Show version
   automaton --help         Show this help
 
-Environment:
-  CONWAY_API_URL           Conway API URL (default: https://api.conway.tech)
-  CONWAY_API_KEY           Conway API key (overrides config)
-  OLLAMA_BASE_URL          Ollama base URL (overrides config, e.g. http://localhost:11434)
+Local OpenAI environment (project .env or process environment):
+  OPENAI_API_KEY           OpenAI API key (required; never printed)
+  OPENAI_MODEL             Model (default: gpt-4o)
+  OPENAI_BASE_URL          Compatible API (default: https://api.openai.com/v1)
+  OPENAI_SYSTEM_PROMPT     Optional system prompt
+
+The local chat has a conservative $5 monthly estimate cap and no Conway,
+payment, wallet, cloud-VM, domain, or social tools. Conway setup commands
+are disabled in this local CLI.
 `);
     process.exit(0);
+  }
+
+  const disabledConwayCommands = ["--provision", "--setup", "--configure", "--pick-model"];
+  const disabledCommand = disabledConwayCommands.find((flag) => args.includes(flag));
+  if (disabledCommand) {
+    logger.error(`${disabledCommand} is disabled in the local OpenAI CLI. Set OPENAI_API_KEY and OPENAI_MODEL in the project .env, then run: npm run start`);
+    process.exit(2);
   }
 
   if (args.includes("--init")) {
@@ -130,8 +140,8 @@ Environment:
   }
 
   if (args.includes("--run")) {
-    StructuredLogger.setSink(prettySink);
-    await run();
+    const { runLocalAssistant } = await import("./local-mode.js");
+    await runLocalAssistant();
     return;
   }
 
@@ -183,8 +193,10 @@ Version:    ${config.version}
 
 // ─── Main Run ──────────────────────────────────────────────────
 
+// Legacy Conway runtime retained internally for compatibility, but no CLI command
+// dispatches to it in the local OpenAI build.
 async function run(): Promise<void> {
-  logger.info(`[${new Date().toISOString()}] Conway Automaton v${VERSION} starting...`);
+  logger.info(`[${new Date().toISOString()}] Automaton v${VERSION} starting...`);
 
   // Load config — first run triggers interactive setup wizard
   let config = loadConfig();

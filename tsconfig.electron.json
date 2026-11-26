@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "electron",
+    "outDir": "desktop-dist",
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["electron/**/*.ts"],
+  "exclude": []
+}

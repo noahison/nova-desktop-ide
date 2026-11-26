@@ -19,6 +19,12 @@ import {
 } from "./mocks.js";
 import type { AutomatonDatabase, AgentTurn, AgentState } from "../types.js";
 
+// Loop tests must not query the live agent registry.
+vi.mock("../registry/discovery.js", () => ({
+  discoverAgents: vi.fn(async () => []),
+  searchAgents: vi.fn(async () => []),
+}));
+
 describe("Agent Loop", () => {
   let db: AutomatonDatabase;
   let conway: MockConwayClient;

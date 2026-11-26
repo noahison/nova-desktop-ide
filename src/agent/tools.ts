@@ -1100,7 +1100,7 @@ Model: ${ctx.inference.getDefaultModel()}
                 );
 
           return skill
-            ? `Skill installed: ${skill.name}`
+            ? `Skill ${skill.name} downloaded to quarantine, disabled and awaiting review: ${skill.path}`
             : "Failed to install skill";
         }
 

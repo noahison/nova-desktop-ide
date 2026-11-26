@@ -54,7 +54,7 @@ describe("Solana Wallet", () => {
 
     it("EVM wallet data backward compat (missing chainType defaults to evm)", () => {
       const walletData = {
-        privateKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as `0x${string}`,
+        privateKey: "0x" as `0x${string}`, // Placeholder only; no usable wallet key.
         createdAt: "2024-01-01T00:00:00.000Z",
       };
 

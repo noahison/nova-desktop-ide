@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import type BetterSqlite3 from "better-sqlite3";
 import fs from "fs";
 import path from "path";
+import os from "node:os";
 
 type DatabaseType = BetterSqlite3.Database;
 import type {
@@ -75,7 +76,7 @@ import { createLogger } from "../observability/logger.js";
 
 const logger = createLogger("database");
 
-export function createDatabase(dbPath: string): AutomatonDatabase {
+export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_USER_DATA_DIR || path.join(os.homedir(), ".automaton"), "state.db")): AutomatonDatabase {
   // Ensure directory exists
   const dir = path.dirname(dbPath);
   if (!fs.existsSync(dir)) {

@@ -111,8 +111,10 @@ describe("isProtectedFile", () => {
   it("blocks paths in blocked directories", () => {
     expect(isProtectedFile("/home/user/.ssh/id_rsa")).toBe(true);
     expect(isProtectedFile("/home/user/.gnupg/keys")).toBe(true);
-    expect(isProtectedFile("/etc/systemd/system/something.service")).toBe(true);
-    expect(isProtectedFile("/proc/self/environ")).toBe(true);
+    // These are POSIX-only protected roots; a Windows host must not
+    // reinterpret those literals as Windows system directories.
+    expect(isProtectedFile("/etc/systemd/system/something.service")).toBe(process.platform !== "win32");
+    expect(isProtectedFile("/proc/self/environ")).toBe(process.platform !== "win32");
   });
 });
 

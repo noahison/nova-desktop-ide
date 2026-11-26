@@ -1,7 +1,7 @@
 {
-  "name": "@conway/automaton",
+  "name": "@noahison/local-agent-command-center",
   "version": "0.2.1",
-  "description": "Conway Automaton - Sovereign AI Agent Runtime",
+  "description": "Local Agent Command Center: an independent desktop interface for a local AI agent runtime",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -20,27 +20,34 @@
     }
   },
   "bin": {
-    "automaton": "dist/index.js",
-    "conway-automaton": "dist/index.js"
+    "automaton": "dist/index.js"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Conway-Research/automaton.git"
+    "url": "https://github.com/noahison/local-agent-command-center.git"
   },
-  "homepage": "https://conway.tech",
+  "homepage": "https://github.com/noahison/local-agent-command-center#readme",
   "keywords": [
     "autonomous-agent",
     "sovereign-ai",
     "web4",
-    "conway",
     "self-replicating"
   ],
   "license": "MIT",
   "packageManager": "pnpm@10.28.1",
   "scripts": {
-    "build": "tsc && pnpm -r build",
+    "build": "tsc && npm --prefix packages/cli run build",
+    "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron-builder --publish never",
+    "build:desktop:win": "pnpm run build:desktop -- --win nsis",
+    "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
+    "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
+    "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron desktop-dist/main.js",
+    "start": "node dist/local-cli.js",
+    "autonomous:local": "node dist/autonomous-local-cli.js",
+    "economy:cli": "node dist/local-economy-cli.js",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "test:local": "vitest run src/__tests__/command-injection.test.ts src/__tests__/skills-hardening.test.ts src/__tests__/local-autonomous.test.ts src/__tests__/local-filesystem.test.ts src/__tests__/local-mode.test.ts src/__tests__/local-provider.test.ts src/__tests__/local-web.test.ts src/__tests__/local-economy.test.ts src/__tests__/local-replication.test.ts src/__tests__/local-self-mod.test.ts src/__tests__/path-protection.test.ts src/__tests__/orchestration/local-worker-harness.test.ts src/__tests__/tools-security.test.ts --maxWorkers=1 --minWorkers=1",
     "typecheck": "tsc --noEmit",
     "test:coverage": "vitest run --coverage",
     "test:security": "vitest run --grep 'security|injection|policy'",
@@ -49,35 +56,108 @@
     "clean": "rm -rf dist && pnpm -r clean"
   },
   "dependencies": {
+    "@solana/web3.js": "^1.98.0",
     "@types/better-sqlite3": "^7.6.0",
-    "better-sqlite3": "^11.0.0",
+    "better-sqlite3": "^13.2.0",
+    "bs58": "^6.0.0",
     "chalk": "^5.3.0",
     "cron-parser": "^4.9.0",
     "gray-matter": "^4.0.3",
     "js-tiktoken": "^1.0.21",
+    "mammoth": "1.9.1",
     "openai": "^6.24.0",
     "ora": "^8.0.0",
+    "pdfjs-dist": "4.10.38",
     "simple-git": "^3.24.0",
-    "@solana/web3.js": "^1.98.0",
-    "bs58": "^6.0.0",
     "siwe": "^2.3.0",
     "tweetnacl": "^1.0.3",
     "ulid": "^2.3.0",
     "viem": "^2.44.2",
-    "yaml": "^2.4.0"
+    "yaml": "^2.4.0",
+    "yauzl": "3.2.0"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "tsx": "^4.7.0",
     "typescript": "^5.9.3",
     "vitest": "^2.0.0"
   },
+  "build": {
+    "appId": "com.local.commandcenter",
+    "productName": "Local Agent Command Center",
+    "directories": {
+      "output": "release"
+    },
+    "extraMetadata": {
+      "main": "desktop-dist/main.js"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop-dist/**/*",
+      "nova-frontend/dist/**/*",
+      "LICENSE",
+      "THIRD_PARTY_LICENSES.txt",
+      "THIRD_PARTY_LICENSES.md",
+      "package.json",
+      "!**/__tests__/**",
+      "!**/test/**",
+      "!**/tests/**",
+      "!**/docs/**",
+      "!**/.git/**",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/*.d.ts.map"
+    ],
+    "extraResources": [
+      {
+        "from": "LICENSE",
+        "to": "licenses/LICENSE"
+      },
+      {
+        "from": "THIRD_PARTY_LICENSES.txt",
+        "to": "licenses/THIRD_PARTY_LICENSES.txt"
+      },
+      {
+        "from": "THIRD_PARTY_LICENSES.md",
+        "to": "licenses/THIRD_PARTY_LICENSES.md"
+      }
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    }
+  },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "better-sqlite3",
+      "electron",
+      "electron-winstaller",
       "esbuild"
     ]
   }

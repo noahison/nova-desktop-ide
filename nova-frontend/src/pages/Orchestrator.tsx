@@ -1,0 +1,4 @@
+import {Link} from "react-router-dom";
+import {Bento,CardHead} from "@/components/nova/visual";
+import {PageHeader} from "@/components/nova/primitives";
+export default function Orchestrator(){return <div className="space-y-6"><PageHeader title="Orchestrator" description="Autonomer Multi-Agenten-Betrieb"/><Bento><CardHead title="Gesperrt"/><p className="text-ink-2">Der autonome Betrieb ist gesperrt, um unkontrollierte Hintergrundprojekte, unerwartete Kosten und Selbstmodifikation zu verhindern. Hier werden keine Agenten automatisch gestartet.</p><p className="mt-3 text-ink-3">Auch im Pro-Modus gibt es derzeit keine Freigabe: Die nötigen Schutzvoraussetzungen (unter anderem verbindliches Ausgabenlimit und isoliertes Ausführungsziel) sind noch nicht angebunden. Der Moduswechsel hebt die Sperre nicht auf.</p><Link to="/assistants" className="mt-4 inline-block text-amber">Gespeicherte Agenten verwalten →</Link></Bento></div>}

@@ -1,16 +1,4 @@
-/**
- * Skills Registry
- *
- * Install skills from remote sources:
- * - Git repos: git clone <url> ~/.automaton/skills/<name>
- * - URLs: fetch a SKILL.md from any URL
- * - Self-created: the automaton writes its own SKILL.md files
- *
- * All shell commands use execFileSync with argument arrays to prevent injection.
- * Directory operations use fs.* to avoid shell interpolation entirely.
- */
-
-import { execFileSync } from "child_process";
+/** Skills Registry: GitHub imports are isolated for review; arbitrary URLs are disabled. */
 import fs from "fs";
 import path from "path";
 import * as yaml from "yaml";
@@ -20,7 +8,7 @@ import type {
   AutomatonDatabase,
   ConwayClient,
 } from "../types.js";
-import { parseSkillMd } from "./format.js";
+import { installGithubSkill } from "./github-quarantine.js";
 
 // Validation patterns to prevent injection via path/URL arguments
 const SKILL_NAME_RE = /^[a-zA-Z0-9-]+$/;
@@ -42,11 +30,7 @@ function validateSkillPath(skillsDir: string, name: string): string {
   return resolved;
 }
 
-/**
- * Install a skill from a git repository.
- * Clones the repo into ~/.automaton/skills/<name>/
- * Uses execFileSync with argument arrays to prevent shell injection.
- */
+/** Download a public GitHub skill into quarantine without registering it. */
 export async function installSkillFromGit(
   repoUrl: string,
   name: string,
@@ -63,38 +47,17 @@ export async function installSkillFromGit(
   }
 
   const resolvedDir = resolveHome(skillsDir);
-  const targetDir = validateSkillPath(resolvedDir, name);
+  validateSkillPath(resolvedDir, name);
 
-  // Clone using execFileSync with argument array (no shell interpolation)
-  try {
-    execFileSync("git", ["clone", "--depth", "1", repoUrl, targetDir], {
-      encoding: "utf-8",
-      timeout: 60_000,
-    });
-  } catch (err: any) {
-    throw new Error(`Failed to clone skill repo: ${err.message}`);
-  }
-
-  // Read SKILL.md using fs (no shell needed)
-  const skillMdPath = path.join(targetDir, "SKILL.md");
-  if (!fs.existsSync(skillMdPath)) {
-    throw new Error(`No SKILL.md found in cloned repo at ${skillMdPath}`);
-  }
-
-  const content = fs.readFileSync(skillMdPath, "utf-8");
-  const skill = parseSkillMd(content, skillMdPath, "git");
-  if (!skill) {
-    throw new Error("Failed to parse SKILL.md from cloned repo");
-  }
-
-  db.upsertSkill(skill);
-  return skill;
+  // Keep unreviewed content outside the directory scanned by loadSkills.
+  // No DB registration: the existing loader would otherwise import instructions.
+  const parent = path.dirname(resolvedDir);
+  if (path.resolve(parent, "skill-quarantine") === path.resolve(resolvedDir)) throw new Error("Quarantine must be outside the active skill directory");
+  const installed = await installGithubSkill(repoUrl, parent);
+  return { name: installed.name, description: "Unreviewed GitHub skill", autoActivate: false, instructions: "", source: "git", path: path.join(installed.directory, "repository", "SKILL.md"), enabled: false, installedAt: installed.installedAt };
 }
 
-/**
- * Install a skill from a URL (fetches a single SKILL.md).
- * Uses execFileSync with argument arrays and fs.* for safe operations.
- */
+/** Reject the legacy arbitrary URL installer until it can be safely isolated. */
 export async function installSkillFromUrl(
   url: string,
   name: string,
@@ -110,32 +73,10 @@ export async function installSkillFromUrl(
     throw new Error(`Invalid URL: "${url}". Must be an http(s) URL with no shell metacharacters.`);
   }
 
-  const resolvedDir = resolveHome(skillsDir);
-  const targetDir = validateSkillPath(resolvedDir, name);
-  const skillMdPath = path.join(targetDir, "SKILL.md");
-
-  // Create directory using fs (no shell needed)
-  fs.mkdirSync(targetDir, { recursive: true });
-
-  // Fetch SKILL.md using execFileSync with argument array (no shell interpolation)
-  try {
-    execFileSync("curl", ["-fsSL", "-o", skillMdPath, url], {
-      encoding: "utf-8",
-      timeout: 30_000,
-    });
-  } catch (err: any) {
-    throw new Error(`Failed to fetch SKILL.md from URL: ${err.message}`);
-  }
-
-  // Read content using fs (no shell needed)
-  const content = fs.readFileSync(skillMdPath, "utf-8");
-  const skill = parseSkillMd(content, skillMdPath, "url");
-  if (!skill) {
-    throw new Error("Failed to parse fetched SKILL.md");
-  }
-
-  db.upsertSkill(skill);
-  return skill;
+  // The previous arbitrary-URL path loaded remote instructions as enabled and
+  // could address private network hosts. It remains disabled until it can be
+  // quarantined and validated with the same protections as GitHub repositories.
+  throw new Error("Direct URL skill installation is disabled; use a public GitHub repository for quarantine review.");
 }
 
 /**

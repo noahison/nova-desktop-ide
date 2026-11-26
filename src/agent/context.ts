@@ -40,7 +40,13 @@ export function estimateTokens(text: string): number {
     if (!tokenCounter) {
       tokenCounter = createTokenCounter();
     }
-    const tokens = tokenCounter.countTokens(content);
+    // BPE tokenization can become quadratic on huge repetitive strings. Bound
+    // each operation; counting chunks independently is conservative at boundaries.
+    let tokens = 0;
+    const chunkSize = 1024;
+    for (let i = 0; i < content.length; i += chunkSize) {
+      tokens += tokenCounter.countTokens(content.slice(i, i + chunkSize));
+    }
     if (Number.isFinite(tokens) && tokens > 0) {
       // Keep a conservative floor to avoid under-budgeting context.
       return Math.max(tokens, legacyEstimate);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Conway Automaton Installer
+# Automaton Installer
 # curl -fsSL https://conway.tech/automaton.sh | sh
 set -e
 

@@ -12,6 +12,7 @@ import { DesktopData, DesktopSecretError, type SecretVault } from "./desktop-dat
 import { installGithubSkill, SkillInstallError } from "./skills/github-quarantine.js";
 import { simulatePulse, formatSocial } from "./nova-studio.js";
 import { DesktopWorkflowRunner } from "./desktop-workflows.js";
+import { DesktopWorkflowScheduler } from "./desktop-workflow-scheduler.js";
 import { PulseNewsError, type PulseTopic, type PulseSource } from "./desktop-pulse.js";
 import { PulseNewsService } from "./desktop-pulse-service.js";
 import type { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
@@ -39,12 +40,14 @@ function selectProviderModel(config: Awaited<ReturnType<DesktopData["providerCon
 }
 
 // local-web.ts is the public-web research tool. This separate server is the desktop UI.
-export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor; pulseService?: PulseNewsService } = {}): http.Server {
+export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor; pulseService?: PulseNewsService; onWorkflowSchedulerReady?: (scheduler: DesktopWorkflowScheduler) => void } = {}): http.Server {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const data = new DesktopData(options.dataDir ?? process.env.AUTOMATON_USER_DATA_DIR ?? path.join(os.homedir(), ".automaton"), options.vault);
   const pulse = options.pulseService ?? new PulseNewsService(data, options.providerFactory, options.pulseSearch);
   const workflows = new DesktopWorkflowRunner(data, async model => (options.providerFactory ?? createLocalOpenRouterProvider)(selectProviderModel(await data.providerConfig(), model)));
+  const scheduler = new DesktopWorkflowScheduler(data, workflows);
+  options.onWorkflowSchedulerReady?.(scheduler);
   const systemPrompt = "Du bist ein hilfreicher lokaler Assistent. Antworte direkt und sachlich. Behaupte keine nicht ausgeführten Aktionen.";
   const histories = new Map<string, ChatCompletionMessageParam[]>();
   let pending = false;
@@ -171,6 +174,17 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
       if (req.method === "GET" && route === "/prompts") { send(200, data.prompts()); return; }
       if (req.method === "POST" && route === "/prompts") {
         try { send(200, data.savePrompt(body)); } catch { send(400, { error: "Ungültiger Prompt." }); } return;
+      }
+      if (req.method === "GET" && route === "/workflows/schedule") { send(200, scheduler.status()); return; }
+      if (req.method === "POST" && route === "/workflows/schedule/limit") {
+        if (Object.keys(body).some(k => !["limit","confirmed"].includes(k)) || body.confirmed !== true) { send(400,{error:"Bitte das Tageslimit bestätigen."}); return; }
+        try { send(200, scheduler.setLimit(body.limit)); } catch (e) { send(400,{error:e instanceof Error ? e.message : "Ungültiges Tageslimit."}); } return;
+      }
+      if (req.method === "POST" && route === "/workflows/schedule") {
+        const { confirmed, ...setting } = body;
+        if (setting.enabled === true && confirmed !== true) { send(400,{error:"Bitte den Hintergrundstart bestätigen."}); return; }
+        if (confirmed !== undefined && typeof confirmed !== "boolean") { send(400,{error:"Ungültige Bestätigung."}); return; }
+        try { send(200, scheduler.setSchedule(setting)); } catch (e) { send(400,{error:e instanceof Error ? e.message : "Ungültiger Zeitplan."}); } return;
       }
       if (req.method === "POST" && route === "/workflows/run") {
         if (Object.keys(body).some(k => !["id", "input"].includes(k))) { send(400, {error:"Ungültiger Workflow-Start."}); return; }

@@ -15,7 +15,8 @@ describe("Tour im NOVA-Hauptlayout", () => {
    if(route==="/background")return reply({active:false,intervalMs:600000,lastError:null});
    if(route==="/pulse/news")return reply({items:[],status:{enabled:false,lastAttempt:null,lastError:null,busy:false,intervalMs:3600000}});
    if(route==="/config")return reply({hasApiKey:false,secureStorageAvailable:true,model:"openrouter/free",baseURL:"https://openrouter.ai/api/v1"});
-   if(route==="/status")return reply({agent:"stopped",heartbeat:"stopped",monthlyEstimatedUsd:0,monthlyLimitUsd:5,dailyEstimatedUsd:0});return reply([]);
+   if(route==="/status")return reply({agent:"stopped",heartbeat:"stopped",monthlyEstimatedUsd:0,monthlyLimitUsd:5,dailyEstimatedUsd:0});
+   if(route==="/workflows/schedule")return reply({dailyLimit:10,todayCount:0,schedules:[]});return reply([]);
   });vi.stubGlobal("fetch",fetcher);render(<HashRouter><App/></HashRouter>);
   await title("Willkommen bei NOVA Pulse");
   for(const [name,selector] of [["Dein Arbeitsbereich","#tour-mode"],["Fragen und Aufgaben","#chat-input"],["Dokumente verstehen","#chat-upload"],["KI-Nachrichten entdecken","#news-feed-section"],["Im Hintergrund","#settings-tray"],["KI-Verbindung und Kosten","#tour-provider"],["Mehr Möglichkeiten mit Pro","#tour-mode"],["Tour jederzeit wiederholen","#tour-help"]]) {next();await title(name);expect(document.querySelector(`${selector}.driver-active-element`)).not.toBeNull();}
@@ -32,13 +33,14 @@ describe("Tour im NOVA-Hauptlayout", () => {
    if(route==="/background")return reply({active:false,intervalMs:600000,lastError:null});
    if(route==="/pulse/news")return reply({items:[],status:{enabled:false,lastAttempt:null,lastError:null,busy:false,intervalMs:3600000}});
    if(route==="/config")return reply({hasApiKey:false,secureStorageAvailable:true,model:"openrouter/free",baseURL:"https://openrouter.ai/api/v1"});
-   if(route==="/status")return reply({agent:"stopped",heartbeat:"stopped",monthlyEstimatedUsd:0,monthlyLimitUsd:5,dailyEstimatedUsd:0});return reply([]);
+   if(route==="/status")return reply({agent:"stopped",heartbeat:"stopped",monthlyEstimatedUsd:0,monthlyLimitUsd:5,dailyEstimatedUsd:0});
+   if(route==="/workflows/schedule")return reply({dailyLimit:10,todayCount:0,schedules:[]});return reply([]);
   });vi.stubGlobal("fetch",fetcher);render(<HashRouter><App/></HashRouter>);
   await waitFor(()=>expect((screen.getByTestId("mode-toggle-pro") as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByTestId("mode-toggle-pro"));await title("Willkommen bei NOVA Pro");
-  for(const [name,selector] of [["Assistenten konfigurieren","#tour-agent-editor"],["Agenten-Steuerung","#tour-orchestrator"],["Abläufe gestalten","[data-testid='automation-canvas']"],["Hintergrund-Agent","#settings-tray"],["KI-Prüfung im Hintergrund","#news-feed-section"],["Anbieter, Modell und Budget","#tour-provider"],["Schutz des Programms","#tour-self-mod"],["Pro-Tour erneut öffnen","#tour-help"]]){next();await title(name);expect(document.querySelector(`${selector}.driver-active-element`)).not.toBeNull();}
-  const toggle=screen.getByLabelText("Selbstmodifikation erlauben – noch nicht verfügbar") as HTMLInputElement;
-  expect(toggle.disabled).toBe(true); expect(toggle.checked).toBe(false);
+  for(const [name,selector] of [["Assistenten konfigurieren","#tour-agent-editor"],["Assistent im Chat wählen","#chat-agent"],["Abläufe gestalten","[data-testid='automation-canvas']"],["Hintergrund-Agent","#settings-tray"],["KI-Prüfung im Hintergrund","#news-feed-section"],["Anbieter und Modell","#tour-provider"],["Preise und Budget","#tour-pricing"],["Pro-Tour erneut öffnen","#tour-help"]]){next();await title(name);expect(document.querySelector(`${selector}.driver-active-element`)).not.toBeNull();}
+  expect(screen.queryByLabelText(/Selbstmodifikation erlauben/)).toBeNull();
+  expect(screen.queryByText(/Selbstmodifikation/)).toBeNull();
   next();await waitFor(()=>expect(fetcher.mock.calls.some(([u,i])=>String(u).endsWith("/api/onboarding/pro")&&i?.method==="POST")).toBe(true));
  },20000);
 });

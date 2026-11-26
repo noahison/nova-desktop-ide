@@ -18,15 +18,42 @@ interface Node {
 }
 type RunState = "waiting" | "running" | "success" | "error";
 type WorkflowRun = {id:string;status:"running"|"success"|"error";nodes:Record<string,{status:RunState;message?:string;output?:string}>};
+type Schedule = {workflowId:string;scheduleEnabled:boolean;scheduleInterval:"hourly"|"daily";dailyTime:string;input:string;lastRunAt:string|null;nextRunAt:string|null};
+type ScheduleStatus = {dailyLimit:number|null;todayCount:number|null;schedules:Schedule[];schedulesKnown:boolean};
+
+// API responses are untrusted: an older backend or partial response must not break the view.
+function normalizeScheduleStatus(value: unknown): ScheduleStatus {
+  const data = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const rawSchedules = Array.isArray(data.schedules) ? data.schedules : [];
+  const schedules: Schedule[] = [];
+  let schedulesKnown = Array.isArray(data.schedules);
+  for (const entry of rawSchedules) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { schedulesKnown = false; continue; }
+    const item = entry as Record<string, unknown>;
+    if (typeof item.workflowId !== "string" || typeof item.scheduleEnabled !== "boolean") { schedulesKnown = false; continue; }
+    schedules.push({
+      workflowId: item.workflowId,
+      scheduleEnabled: item.scheduleEnabled,
+      scheduleInterval: item.scheduleInterval === "daily" ? "daily" : "hourly",
+      dailyTime: typeof item.dailyTime === "string" ? item.dailyTime : "09:00",
+      input: typeof item.input === "string" ? item.input : "",
+      lastRunAt: typeof item.lastRunAt === "string" ? item.lastRunAt : null,
+      nextRunAt: typeof item.nextRunAt === "string" && Number.isFinite(Date.parse(item.nextRunAt)) ? item.nextRunAt : null,
+    });
+  }
+  const dailyLimit = typeof data.dailyLimit === "number" && Number.isInteger(data.dailyLimit) && data.dailyLimit >= 1 && data.dailyLimit <= 100 ? data.dailyLimit : null;
+  const todayCount = typeof data.todayCount === "number" && Number.isInteger(data.todayCount) && data.todayCount >= 0 ? data.todayCount : null;
+  return { dailyLimit, todayCount, schedules, schedulesKnown };
+}
 
 const KIND_HUE: Record<Kind, Hue> = { trigger: "sage", llm: "amber", filter: "sky", store: "teal", delay: "neutral", output: "coral" };
 
 const KIND_META: Record<Kind, { label: string; icon: typeof Webhook; defaults: Record<string, string> }> = {
   trigger: { label: "Manueller Start", icon: Webhook, defaults: {} },
-  llm: { label: "LLM classifier", icon: Brain, defaults: { model: "gpt-5-mini", prompt: "Classify intent: {{body}}", temperature: "0.2" } },
-  filter: { label: "Condition", icon: Filter, defaults: { expression: "contains:Begriff" } },
+  llm: { label: "KI-Schritt", icon: Brain, defaults: { model: "gpt-5-mini", prompt: "Classify intent: {{body}}", temperature: "0.2" } },
+  filter: { label: "Textfilter", icon: Filter, defaults: { expression: "contains:Begriff" } },
   store: { label: "Dokument vorschlagen", icon: Database, defaults: { title: "Workflow-Vorschlag" } },
-  delay: { label: "Delay", icon: Timer, defaults: { duration: "1s" } },
+  delay: { label: "Wartezeit", icon: Timer, defaults: { duration: "1s" } },
   output: { label: "Lokales Ergebnis", icon: Send, defaults: { channel: "local" } },
 };
 
@@ -48,13 +75,34 @@ export default function Automation() {
   const [runId, setRunId] = useState("");
   const [running, setRunning] = useState(false);
   const [runInput, setRunInput] = useState("");
+  const [schedules, setSchedules] = useState<ScheduleStatus | null>(null);
+  const [scheduleInterval, setScheduleInterval] = useState<"hourly"|"daily">("hourly");
+  const [dailyTime, setDailyTime] = useState("09:00");
+  const [scheduleInput, setScheduleInput] = useState("");
+  const [dailyLimit, setDailyLimit] = useState("10");
+  const [scheduleBusy, setScheduleBusy] = useState(false);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const drag = useRef<{ id: string; ox: number; oy: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const selected = nodes.find((n) => n.id === sel) ?? null;
 
   const loadWorkflows = async () => { try { setWorkflows(await apiGet("/workflows")); } catch (e) { setNotice(e instanceof Error ? e.message : "Workflows nicht verfügbar."); } };
-  useEffect(() => { void loadWorkflows(); }, []);
+  const loadSchedules = async () => { try { const state=normalizeScheduleStatus(await apiGet<unknown>("/workflows/schedule")); setSchedules(state); setDailyLimit(String(state.dailyLimit ?? 10)); } catch(e) { setNotice(e instanceof Error?e.message:"Zeitpläne konnten nicht geladen werden."); } };
+  useEffect(() => { void loadWorkflows(); void loadSchedules(); }, []);
+  const currentSchedule = schedules?.schedules.find(s=>s.workflowId===workflowId);
+  useEffect(() => { setScheduleInterval(currentSchedule?.scheduleInterval??"hourly"); setDailyTime(currentSchedule?.dailyTime??"09:00"); setScheduleInput(currentSchedule?.input??""); }, [workflowId,currentSchedule?.scheduleInterval,currentSchedule?.dailyTime,currentSchedule?.input]);
+  const updateSchedule = async (enabled:boolean) => {
+    if (!workflowId || !schedules || scheduleBusy || (enabled && (!schedules.schedulesKnown || schedules.dailyLimit === null))) return;
+    if (enabled && !window.confirm(`Dieser gespeicherte Workflow läuft bei aktivem Hintergrund-Agenten automatisch. KI-Schritte können API-Kosten verursachen. Tageslimit: ${schedules.dailyLimit} automatische Startversuche über alle Workflows. Der lokale Budgetschutz gilt weiterhin; tatsächliche Kosten können abweichen. Jetzt aktivieren?`)) return;
+    setScheduleBusy(true);
+    try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?"Zeitplan aktiviert.":"Zeitplan ausgeschaltet.") : "Änderung gesendet. Bitte Status aktualisieren."); }
+    catch(e){setNotice(e instanceof Error?e.message:"Zeitplan konnte nicht gespeichert werden.");} finally{setScheduleBusy(false);}
+  };
+  const updateLimit = async () => {
+    const limit=Number(dailyLimit);if(!Number.isInteger(limit)||limit<1||limit>100){setNotice("Tageslimit muss zwischen 1 und 100 liegen.");return;}
+    if(!window.confirm(`Das Tageslimit für automatische Workflow-Startversuche wird auf ${limit} gesetzt. KI-Schritte können API-Kosten verursachen. Fortfahren?`))return;
+    setScheduleBusy(true);try{const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule/limit",{limit,confirmed:true}));setSchedules(status);setNotice(status.dailyLimit === limit ? "Tageslimit gespeichert." : "Änderung gesendet. Bitte Status aktualisieren.");}catch(e){setNotice(e instanceof Error?e.message:"Tageslimit konnte nicht gespeichert werden.");}finally{setScheduleBusy(false);}
+  };
   const openWorkflow = (id: string) => {
     if (running) return;
     setRun({}); setRunId("");
@@ -69,7 +117,7 @@ export default function Automation() {
   };
   const saveWorkflow = async () => { try {
     const saved = await apiPost<{id:string}>("/workflows", { ...(workflowId ? {id:workflowId} : {}), name:workflowName, graph:{nodes:nodes.map(n => ({...n,type:n.kind})),edges:edges.map(([source,target])=>({source,target}))} });
-    setWorkflowId(saved.id); setNotice("Workflow lokal gespeichert."); await loadWorkflows(); return saved.id;
+    setWorkflowId(saved.id); setNotice("Workflow lokal gespeichert. Bei Änderungen am Ablauf muss ein Zeitplan erneut aktiviert werden."); await loadWorkflows(); await loadSchedules(); return saved.id;
   } catch (e) { setNotice(e instanceof Error ? e.message : "Workflow konnte nicht gespeichert werden."); return undefined; } };
   const startRun = async () => {
     if (running) return;
@@ -135,7 +183,7 @@ export default function Automation() {
     }
     if (connectFrom && connectFrom !== id && !edges.some(([a, b]) => a === connectFrom && b === id)) {
       setEdges((es) => [...es, [connectFrom, id]]);
-      toast("Connected", { description: `${nodes.find((n) => n.id === connectFrom)?.title} → ${nodes.find((n) => n.id === id)?.title}` });
+      toast("Verbunden", { description: `${nodes.find((n) => n.id === connectFrom)?.title} → ${nodes.find((n) => n.id === id)?.title}` });
     }
     setConnectFrom(null);
   };
@@ -154,17 +202,17 @@ export default function Automation() {
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="mr-2 flex items-center gap-2 text-[13px] text-ink-3">
-            Snap to grid
-            <Toggle checked={snap} onChange={setSnap} testId="automation-snap-toggle" label="Snap to grid" />
+            Am Raster ausrichten
+            <Toggle checked={snap} onChange={setSnap} testId="automation-snap-toggle" label="Am Raster ausrichten" />
           </label>
           <div className="flex items-center rounded-md border border-line">
-            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(1)))} data-testid="automation-zoom-out" aria-label="Zoom out"><Minus className="size-3" /></button>
+            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(1)))} data-testid="automation-zoom-out" aria-label="Verkleinern"><Minus className="size-3" /></button>
             <span className="num w-12 text-center font-mono text-[12px] text-ink-2" data-testid="automation-zoom-level">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1)))} data-testid="automation-zoom-in" aria-label="Zoom in"><Plus className="size-3" /></button>
+            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1)))} data-testid="automation-zoom-in" aria-label="Vergrößern"><Plus className="size-3" /></button>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger className={btn.ghost} data-testid="automation-add-node-button">
-              <Plus className="size-3.5" /> Add node
+              <Plus className="size-3.5" /> Baustein hinzufügen
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
               {(Object.keys(KIND_META) as Kind[]).map((k) => {
@@ -184,6 +232,17 @@ export default function Automation() {
         </div>
       </div>
 
+      <section aria-label="Zeitplan" className="flex shrink-0 flex-wrap items-end gap-3 border-b border-line px-4 py-3 text-sm">
+        <label>Intervall <select aria-label="Zeitplan-Intervall" className="rounded border border-line bg-page p-1" value={scheduleInterval} onChange={e=>setScheduleInterval(e.target.value as "hourly"|"daily")}><option value="hourly">Stündlich</option><option value="daily">Täglich</option></select></label>
+        {scheduleInterval==="daily" && <label>Uhrzeit <input aria-label="Tägliche Uhrzeit" className="rounded border border-line bg-page p-1" type="time" value={dailyTime} onChange={e=>setDailyTime(e.target.value)} /></label>}
+        <label>Starttext <input aria-label="Automatischer Starttext" className="rounded border border-line bg-page p-1" maxLength={4000} value={scheduleInput} onChange={e=>setScheduleInput(e.target.value)} /></label>
+        <button type="button" className={btn.ghost} disabled={!workflowId||!schedules?.schedulesKnown||schedules.dailyLimit===null||scheduleBusy||running} onClick={()=>void updateSchedule(true)}>Zeitplan aktivieren / ändern</button>
+        {currentSchedule?.scheduleEnabled && <button type="button" className={btn.ghost} disabled={scheduleBusy} onClick={()=>void updateSchedule(false)}>Zeitplan ausschalten</button>}
+        <label>Tageslimit <input aria-label="Tageslimit automatische Läufe" type="number" min={1} max={100} className="w-16 rounded border border-line bg-page p-1" value={dailyLimit} onChange={e=>setDailyLimit(e.target.value)} /></label>
+        <button type="button" className={btn.ghost} disabled={!schedules||scheduleBusy} onClick={()=>void updateLimit()}>Limit speichern</button>
+        <button type="button" className={btn.ghost} onClick={()=>void loadSchedules()}>Status aktualisieren</button>
+        <p className="w-full text-xs text-ink-3">Heute: {schedules?.todayCount??"—"} / {schedules?.dailyLimit??"—"} automatische Startversuche (alle Workflows, lokale Zeit). {!schedules?.schedulesKnown || schedules.dailyLimit === null ? "Zeitplanstatus unvollständig. Bitte Status aktualisieren, bevor du einen Zeitplan aktivierst." : currentSchedule?.scheduleEnabled ? (currentSchedule.nextRunAt ? `Nächster geplanter Start: ${new Date(currentSchedule.nextRunAt).toLocaleString()}.` : "Zeitplan aktiv; nächster Start derzeit unbekannt.") : "Wähle einen gespeicherten Workflow und aktiviere seinen Zeitplan."} Die Prüfung erfolgt bei aktivem Hintergrund-Agenten ungefähr alle 10 Minuten; versäumte Termine werden nicht nachgeholt. Bei Programmänderungen am Ablauf ist eine erneute Freigabe nötig.</p>
+      </section>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
         <div
           ref={canvasRef}
@@ -261,7 +320,7 @@ export default function Automation() {
                     onClick={() => clickPort(n.id, "in")}
                     className={cn("absolute -left-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom ? "border-amber" : "border-ink-3")}
                     data-testid={`automation-port-in-${n.id}`}
-                    aria-label="Input port"
+                    aria-label="Eingang"
                   />
                   <button
                     type="button"
@@ -270,7 +329,7 @@ export default function Automation() {
                     onClick={() => clickPort(n.id, "out")}
                     className={cn("absolute -right-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-amber bg-amber" : "border-ink-3")}
                     data-testid={`automation-port-out-${n.id}`}
-                    aria-label="Output port"
+                    aria-label="Ausgang"
                   />
                 </div>
               );
@@ -278,16 +337,16 @@ export default function Automation() {
           </div>
           {connectFrom && (
             <div className="pointer-events-none sticky bottom-4 left-4 ml-4 inline-block rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] text-ink-2" data-testid="automation-connect-hint">
-              Click an input port to connect, or the canvas to cancel.
+              Wähle einen Eingang zum Verbinden oder die Fläche zum Abbrechen.
             </div>
           )}
         </div>
 
         <aside className="flex min-h-0 flex-col border-l border-line bg-panel" data-testid="automation-config-panel">
           <div className="flex h-11 items-center justify-between border-b border-line px-5">
-            <span className="micro-label">Configuration</span>
+            <span className="micro-label">Einstellungen</span>
             {selected && (
-              <button type="button" className={btn.quiet} onClick={() => removeNode(selected.id)} data-testid="automation-delete-node" aria-label="Delete node">
+              <button type="button" className={btn.quiet} onClick={() => removeNode(selected.id)} data-testid="automation-delete-node" aria-label="Baustein entfernen">
                 <Trash2 className="size-3.5" />
               </button>
             )}
@@ -334,11 +393,11 @@ export default function Automation() {
             </div>
           ) : (
             <div className="px-5 py-6 text-[14px] leading-relaxed text-ink-3" data-testid="automation-config-empty">
-              Select a node to edit it. Drag nodes to arrange; click an output port, then an input port to connect.
+Füge Bausteine hinzu und ordne sie per Ziehen an. Verbinde einen Ausgang mit einem Eingang und wähle einen Baustein, um ihn einzustellen. Speichere den Ablauf und starte ihn per Klick.
             </div>
           )}
           <div className="border-t border-line px-5 py-3 font-mono text-[12px] text-ink-3">
-            {nodes.length} nodes · {edges.length} edges<br />Nur manueller Start. Kein Webhook oder externe Ausgabe. Dokument-Nodes erzeugen Freigaben; Läufe gelten nur für diese Sitzung.
+            {nodes.length} Bausteine · {edges.length} Verbindungen<br />Starte deinen Ablauf selbst oder aktiviere einen Zeitplan. Dokumentvorschläge benötigen deine Freigabe; Ergebnisse bleiben während dieser Sitzung sichtbar.
           </div>
         </aside>
       </div>

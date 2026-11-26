@@ -32,7 +32,7 @@ export const NAV: NavItem[] = [
   { id: "projects", path: "/projects", label: "Projects", icon: FolderKanban, group: "Workspace", hint: "Workspaces & tasks" },
   { id: "pulse", path: "/pulse", label: "NOVA Pulse", icon: Newspaper, group: "Workspace", hint: "Weekly AI intelligence" },
   { id: "knowledge", path: "/knowledge", label: "Knowledge Hub", icon: Library, group: "Workspace", hint: "Documents & memory" },
-  { id: "orchestrator", path: "/orchestrator", label: "Orchestrator", icon: Network, group: "Build", pro: true, hint: "Multi-agent threads" },
+  { id: "orchestrator", path: "/orchestrator", label: "Orchestrator", icon: Network, group: "Build", pro: true, hint: "Assistenten & Abläufe" },
   { id: "automation", path: "/automation", label: "Automation Studio", icon: Workflow, group: "Build", pro: true, hint: "Node workflows" },
   { id: "prompts", path: "/prompts", label: "Prompt Studio", icon: FileCode2, group: "Build", pro: true, hint: "Versioned prompts" },
   { id: "routing", path: "/routing", label: "Model Routing", icon: RouteIcon, group: "Operate", pro: true, hint: "Providers & fallbacks" },

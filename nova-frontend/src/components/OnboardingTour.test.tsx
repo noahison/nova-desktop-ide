@@ -8,8 +8,8 @@ vi.mock("@/lib/api", () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 function ToggleMode() { const {setMode} = useMode(); return <button onClick={() => setMode("pro")}>Pro einschalten</button>; }
 function Harness() { return <MemoryRouter><ModeProvider><div id="tour-mode"><ToggleMode/></div><OnboardingTour/><Routes>
   <Route path="/" element={<div>Übersicht</div>}/>
-  <Route path="/chat" element={<><div id="chat-upload">Datei</div><div id="chat-input">Chat</div></>}/>
-  <Route path="/settings" element={<><div id="settings-tray">Hintergrund</div><div id="tour-provider">Anbieter</div><div id="tour-self-mod">Schutz</div></>}/>
+  <Route path="/chat" element={<><div id="chat-upload">Datei</div><div id="chat-input">Chat</div><div id="chat-agent">Assistent wählen</div></>}/>
+  <Route path="/settings" element={<><div id="settings-tray">Hintergrund</div><div id="tour-provider">Anbieter</div><div id="tour-pricing">Preise</div></>}/>
   <Route path="/pulse" element={<div id="news-feed-section">Feed</div>}/>
   <Route path="/assistants" element={<div id="tour-agent-editor">Agent</div>}/>
   <Route path="/orchestrator" element={<div id="tour-orchestrator">Agenten</div>}/>
@@ -42,7 +42,7 @@ describe("NOVA Touren", () => {
     vi.mocked(apiGet).mockImplementation(async url => url === "/mode" ? {mode:"simple"} : {completed:url === "/onboarding"});
     render(<Harness/>); await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/onboarding/pro"));
     fireEvent.click(screen.getByText("Pro einschalten")); await title("Willkommen bei NOVA Pro");
-    for (const name of ["Assistenten konfigurieren","Agenten-Steuerung","Abläufe gestalten","Hintergrund-Agent","KI-Prüfung im Hintergrund","Anbieter, Modell und Budget","Schutz des Programms","Pro-Tour erneut öffnen"]) {next(); await title(name);}
+    for (const name of ["Assistenten konfigurieren","Assistent im Chat wählen","Abläufe gestalten","Hintergrund-Agent","KI-Prüfung im Hintergrund","Anbieter und Modell","Preise und Budget","Pro-Tour erneut öffnen"]) {next(); await title(name);}
     next(); await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/onboarding/pro",{completed:true}));
     expect(window.localStorage.getItem("pro_tour_completed")).toBe("true");
     fireEvent.click(screen.getByRole("button",{name:"Hilfe & Tour"})); fireEvent.click(screen.getByText("Pro-Tour starten")); await title("Willkommen bei NOVA Pro");

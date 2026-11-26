@@ -15,21 +15,21 @@ const tours: Record<TourKind, TourStep[]> = {
     { path: "/chat", target: "#chat-input", title: "Fragen und Aufgaben", description: "Schreibe hier deine Frage oder bitte NOVA zum Beispiel, einen Text zu entwerfen. Für Antworten wird deine Anfrage an deinen eingerichteten KI-Anbieter gesendet.", side: "top" },
     { path: "/chat", target: "#chat-upload", title: "Dokumente verstehen", description: "Füge eine Datei oder ein PDF hinzu und stelle gezielte Fragen dazu. NOVA bereitet größere Dokumente lokal vor und übermittelt passende Ausschnitte an den Anbieter. Sehr große PDFs können viel Arbeitsspeicher benötigen; gescannte Seiten werden nicht automatisch erkannt.", side: "top" },
     { path: "/pulse", target: "#news-feed-section", title: "KI-Nachrichten entdecken", description: "NOVA prüft Meldungen aus sieben hinterlegten Quellen, darunter EU-Kommission, Fraunhofer, tagesschau, heise, Golem, MIT Technology Review und arXiv. Ein KI-Modell filtert Titel und Kurztexte nach Relevanz; das ist kein Faktencheck. Prüfe Einzelheiten an der Quelle.", side: "top" },
-    { path: "/settings", target: "#settings-tray", title: "Im Hintergrund", description: "Schließt du das Fenster, bleibt NOVA im Infobereich von Windows erreichbar. Der Hintergrund-Agent ist zunächst aus und prüft nach dem Einschalten nur lokalen Status. Die zusätzliche KI-News-Prüfung läuft nur, wenn du sie in Pulse ebenfalls aktivierst; dabei können Kosten entstehen.", side: "bottom" },
+    { path: "/settings", target: "#settings-tray", title: "Im Hintergrund", description: "Schließt du das Fenster, bleibt NOVA im Infobereich von Windows erreichbar. Der Hintergrund-Agent prüft den lokalen Status und lässt sich in den Einstellungen ein- oder ausschalten. Die zusätzliche KI-News-Prüfung ist zunächst aus und läuft nur mit deiner Zustimmung in Pulse; dabei können Kosten entstehen.", side: "bottom" },
     { path: "/settings", target: "#tour-provider", title: "KI-Verbindung und Kosten", description: "Hier richtest du deine KI-Verbindung ein. KI-Anfragen können Guthaben beim Anbieter verbrauchen; auch Hintergrundprüfungen mit KI können Kosten verursachen. Im Pro-Modus findest du zusätzliche Preis- und Budgetoptionen.", side: "top" },
     { target: "#tour-mode", title: "Mehr Möglichkeiten mit Pro", description: "In der ausgeklappten Seitenleiste kannst du jederzeit zwischen Simple und Pro wechseln. Deine Daten bleiben erhalten. Beim ersten Wechsel erklärt eine eigene Tour die erweiterten Bereiche.", side: "right" },
     { target: "#tour-help", title: "Tour jederzeit wiederholen", description: "Über Hilfe & Tour kannst du diesen Rundgang jederzeit erneut starten. Im Pro-Modus findest du dort auch die Pro-Tour.", side: "bottom" },
   ],
   pro: [
-    { target: "#tour-mode", side: "right", title: "Willkommen bei NOVA Pro", description: "Hier findest du zusätzliche Einstellungen und Werkzeuge. Dieser Rundgang zeigt, was heute funktioniert und welche Funktionen noch nicht verfügbar sind." },
-    { path: "/assistants", target: "#tour-agent-editor", title: "Assistenten konfigurieren", description: "Lege Assistenten mit Namen, Aufgabe, Modell und eigenen Anweisungen an. Zugeordnete Skills werden dadurch nicht automatisch aktiviert." },
-    { path: "/orchestrator", target: "#tour-orchestrator", title: "Agenten-Steuerung", description: "Der autonome Mehragenten-Betrieb ist derzeit nicht verbunden. Gespeicherte Assistenten kannst du im Chat auswählen; hier werden keine Agenten automatisch gestartet." },
-    { path: "/automation", target: "[data-testid='automation-canvas']", title: "Abläufe gestalten", description: "Ordne Bausteine zu einem Ablauf an und starte ihn selbst. Zeitgesteuerte Starts sind hier derzeit nicht verfügbar; KI-Schritte können Kosten verursachen." },
-    { path: "/settings", target: "#settings-tray", title: "Hintergrund-Agent", description: "Hier kannst du die lesende Statusprüfung ein- oder ausschalten und das aktuelle Prüfintervall sehen. Das Intervall ist derzeit nicht einstellbar; der Agent führt keine Aufgaben aus." },
-    { path: "/pulse", target: "#news-feed-section", title: "KI-Prüfung im Hintergrund", description: "Diese zusätzliche Prüfung ist standardmäßig aus. Erst wenn sie hier und der Hintergrund-Agent eingeschaltet sind, können regelmäßig KI-Anfragen entstehen. Das lokale Budget gilt." },
-    { path: "/settings", target: "#tour-provider", title: "Anbieter, Modell und Budget", description: "Wähle deinen Anbieter und dein Modell und trage bei Bedarf Preise und Tageslimit ein. Budgets und Preise sind lokale Schätzungen und keine garantierten Anbieterlimits." },
-    { path: "/settings", target: "#tour-self-mod", title: "Schutz des Programms", description: "Die automatische Veränderung des Programms ist derzeit nicht verfügbar. Die nötige sichere Ausführungsumgebung und ein verbindliches Limit pro Anfrage fehlen noch." },
-    { target: "#tour-help", title: "Pro-Tour erneut öffnen", description: "Über Hilfe & Tour kannst du diesen Rundgang jederzeit wiederholen. Keine Einstellung wird durch die Tour geändert.", side: "bottom" },
+    { target: "#tour-mode", side: "right", title: "Willkommen bei NOVA Pro", description: "Entdecke zusätzliche Werkzeuge für deine Assistenten, Abläufe und KI-Verbindung. Deine Daten bleiben beim Wechsel erhalten." },
+    { path: "/assistants", target: "#tour-agent-editor", title: "Assistenten konfigurieren", description: "Lege Assistenten mit Namen, Aufgabe, Modell und eigenen Anweisungen an. Skill-Zuordnungen dienen der Organisation; die Freigabe erfolgt separat." },
+    { path: "/chat", target: "#chat-agent", title: "Assistent im Chat wählen", description: "Wähle einen gespeicherten Assistenten für deine Unterhaltung oder lass NOVA anhand deiner Anfrage einen passenden Assistenten auswählen." },
+    { path: "/automation", target: "[data-testid='automation-canvas']", title: "Abläufe gestalten", description: "Füge Bausteine hinzu, verbinde sie und speichere deinen Ablauf. Starte ihn per Klick oder aktiviere einen Zeitplan mit Tageslimit. KI-Schritte können Kosten verursachen." },
+    { path: "/settings", target: "#settings-tray", title: "Hintergrund-Agent", description: "Hier steuerst du die lokale Statusprüfung und siehst das Prüfintervall. Aktivierte Workflow-Zeitpläne und die optionale KI-News-Prüfung laufen nur bei aktivem Hintergrund-Agenten." },
+    { path: "/pulse", target: "#news-feed-section", title: "KI-Prüfung im Hintergrund", description: "Schalte die standardmäßig ausgeschaltete KI-News-Prüfung bei Bedarf hier ein. Zusammen mit dem aktiven Hintergrund-Agenten kann sie regelmäßig KI-Anfragen auslösen; das lokale Budget gilt." },
+    { path: "/settings", target: "#tour-provider", title: "Anbieter und Modell", description: "Richte hier deinen KI-Anbieter und das gewünschte Modell ein. Bei verfügbarem sicherem Speicher werden neue Schlüssel auf deinem Gerät verschlüsselt." },
+    { path: "/settings", target: "#tour-pricing", title: "Preise und Budget", description: "Trage bei Bedarf Modellpreise und ein Tageslimit ein. Die Kosten- und Budgetwerte sind lokale Schätzungen; maßgeblich ist die Abrechnung deines Anbieters." },
+    { target: "#tour-help", title: "Pro-Tour erneut öffnen", description: "Über Hilfe & Tour kannst du diesen Rundgang jederzeit wiederholen. Die Tour ändert keine Einstellungen.", side: "bottom" },
   ],
 };
 const keyFor = (kind: TourKind) => kind === "pro" ? "pro_tour_completed" : "nova_tour_completed";
@@ -88,7 +88,7 @@ export default function OnboardingTour() {
       const element = current.target ? document.querySelector<HTMLElement>(current.target) : null;
       if (current.target && !element) {
         if (tries < 20) { timer = setTimeout(() => start(tries + 1), 100); return; }
-        setNotice("Dieser Bereich ist gerade nicht verfügbar. Starte die Tour später erneut."); setTour(null); return;
+        setNotice("Der Bereich konnte nicht geöffnet werden. Bitte starte die Tour erneut."); setTour(null); return;
       }
       if (element) element.scrollIntoView?.({ behavior: "smooth", block: "center", inline: "nearest" });
       timer = setTimeout(() => {

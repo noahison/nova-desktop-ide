@@ -33,7 +33,7 @@ export class DesktopData {
   constructor(readonly dir: string, private readonly vault?: SecretVault) {
     if (!path.isAbsolute(dir)) throw new Error("Absolute userData path required");
     this.configPath = path.join(dir, "desktop-config.json");
-    this.log("Command Center gestartet; autonome Dienste bleiben gestoppt.");
+    this.log("Command Center gestartet; lokale Sicherheitsprüfungen aktiv.");
   }
   private database() { return this.db ??= createDatabase(path.join(this.dir, "state.db")); }
   /** Shared SQLite connection for the locally persisted Pulse news index. */
@@ -139,7 +139,7 @@ export class DesktopData {
     const db = this.database();
     const spend = new SpendTracker(db.raw);
     const usage = getLocalUsageSummary(path.join(this.dir, "openai-local-budget.json"));
-    return { agent: "stopped", heartbeat: "stopped", autonomousAvailable: false, heartbeatAvailable: false, selfModificationAvailable: false, reason: "Nicht verbunden: Wallet-Ausgabenlimit und VM-Ziel fehlen; es wird nichts automatisch gestartet.", monthlyEstimatedUsd: usage.monthlyUsd, dailyEstimatedUsd: usage.dailyUsd, monthlyLimitUsd: LOCAL_SPEND_LIMIT_USD, dailyLimitUsd: (await this.publicConfig()).dailyLimitUsd, legacyInferenceCents: spend.getDailySpend("inference"), legacyTransferCents: spend.getDailySpend("transfer"), legacyX402Cents: spend.getDailySpend("x402") };
+    return { agent: "stopped", heartbeat: "stopped", autonomousAvailable: false, heartbeatAvailable: false, selfModificationAvailable: false, reason: "Autonomer Agent und Selbstmodifikation sind nicht verbunden; Workflow-Zeitpläne werden separat freigegeben.", monthlyEstimatedUsd: usage.monthlyUsd, dailyEstimatedUsd: usage.dailyUsd, monthlyLimitUsd: LOCAL_SPEND_LIMIT_USD, dailyLimitUsd: (await this.publicConfig()).dailyLimitUsd, legacyInferenceCents: spend.getDailySpend("inference"), legacyTransferCents: spend.getDailySpend("transfer"), legacyX402Cents: spend.getDailySpend("x402") };
   }
   private studioDb() {
     const db = this.database().raw;
@@ -218,7 +218,14 @@ export class DesktopData {
     if (input.id && !db.prepare("SELECT id FROM nova_workflows WHERE id=?").get(id)) throw new Error("Unknown workflow");
     if (!input.id && (db.prepare("SELECT COUNT(*) AS n FROM nova_workflows").get() as { n: number }).n >= 200) throw new Error("Workflow limit reached");
     const now = new Date().toISOString();
-    db.prepare("INSERT INTO nova_workflows (id,name,graph_json,updated_at) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,graph_json=excluded.graph_json,updated_at=excluded.updated_at").run(id, input.name.trim(), json, now);
+    db.transaction(() => {
+      const previous = db.prepare("SELECT graph_json FROM nova_workflows WHERE id=?").get(id) as {graph_json:string}|undefined;
+      if (previous && previous.graph_json !== json && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nova_workflow_schedules'").get()) {
+        // A changed graph needs renewed consent before it can run in the background.
+        db.prepare("UPDATE nova_workflow_schedules SET enabled=0,next_run_at=NULL WHERE workflow_id=?").run(id);
+      }
+      db.prepare("INSERT INTO nova_workflows (id,name,graph_json,updated_at) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,graph_json=excluded.graph_json,updated_at=excluded.updated_at").run(id, (input.name as string).trim(), json, now);
+    })();
     return { id, name: input.name.trim(), graph, updatedAt: now, executed: false };
   }
   quarantinedSkills() {

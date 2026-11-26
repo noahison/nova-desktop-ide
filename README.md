@@ -1,13 +1,38 @@
 # Local Agent Command Center
 
-An independent, experimental desktop interface for a local AI agent runtime. It is not affiliated with or endorsed by the authors of the upstream project. The desktop application presents chat, memory, status, security and settings in a local window.
+An independent, experimental Electron desktop interface for a local AI agent runtime. NOVA combines chat, specialist agents, local knowledge, manually triggered workflows and approval-gated actions in a React interface. It is not affiliated with or endorsed by the authors of the upstream project.
+
+## Architecture
+
+- `electron/`: desktop window, operating-system key vault and backend lifecycle.
+- `src/`: local HTTP backend, SQLite storage, agent runtime and safety controls.
+- `nova-frontend/`: React/Vite interface with Simple and Pro modes.
+- `release/`: generated, unsigned desktop builds (not tracked by Git).
 
 ## Getting started
 
-1. Install Node.js 22.12 or newer and pnpm 10.28.1, then run `pnpm install --frozen-lockfile` and `npm ci --prefix nova-frontend`. The desktop build compiles the local NOVA React frontend.
-2. Run `pnpm run desktop`. Configure the model and API key in **Einstellungen**. Electron safeStorage protects stored API keys when a supported OS vault is available; never commit keys or local configuration.
-3. To build installers, use `pnpm run build:desktop:win`, `pnpm run build:desktop:mac`, or `pnpm run build:desktop:linux` on a suitable host. Output in `release/` is unsigned unless signing is separately configured. macOS distribution also requires appropriate signing and notarization. Native SQLite is rebuilt for Electron.
-4. Run `npm --prefix nova-frontend run build` before `pnpm test`, and run `npm --prefix nova-frontend exec vitest run` for the separate frontend tests.
+Install Node.js 22.12 or newer and pnpm 10.28.1. From the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+npm ci --prefix nova-frontend
+pnpm run desktop
+```
+
+Configure the model and API key in **Einstellungen**. Electron safeStorage protects stored API keys when a supported OS vault is available; never commit keys or local configuration.
+
+### Tests and builds
+
+```sh
+pnpm run typecheck
+npm --prefix nova-frontend run typecheck
+npm --prefix nova-frontend run build
+pnpm test
+npm --prefix nova-frontend exec -- vitest run
+pnpm run build:desktop --dir
+```
+
+The directory build is written to `release/`. For installers use `pnpm run build:desktop:win`, `pnpm run build:desktop:mac`, or `pnpm run build:desktop:linux` on a suitable host. Builds are unsigned unless signing is separately configured; macOS distribution also requires signing and notarization. Native SQLite is rebuilt for Electron.
 
 The backend listens on a dynamically assigned loopback port. Local data and encrypted configuration are stored in Electron's `userData` directory. The new application name and ID use a different data directory from older builds: existing data and API keys are **not migrated automatically**. Preserve the old data before deciding whether to migrate it; OS-encrypted keys may need to be entered again.
 

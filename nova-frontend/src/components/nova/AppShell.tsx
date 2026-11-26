@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useMode, type Mode } from "@/lib/mode";
 import { NAV, findNav, type NavItem } from "@/lib/nav";
-import { Kbd, StatusDot } from "@/components/nova/primitives";
+import { Kbd } from "@/components/nova/primitives";
 
 function ModeSwitch() {
   const { mode, setMode, loading, error } = useMode();
@@ -182,7 +182,6 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
 
 function TopBar({ onSearch }: { onSearch: () => void }) {
   const { pathname } = useLocation();
-  const { isPro } = useMode();
   const current = findNav(pathname);
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-page/90 px-8 backdrop-blur" data-testid="top-bar">

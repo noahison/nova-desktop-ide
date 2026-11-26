@@ -4,13 +4,13 @@ import path from "node:path";
 import type { TaskResult } from "../../orchestration/task-graph.js";
 import { isProtectedFile } from "../../self-mod/code.js";
 import { BaseHarness } from "./base-harness.js";
+import { confineToWorkspace, formatExecResult } from "./harness-utils.js";
 import type { HarnessTool } from "../harness-types.js";
 import { getForbiddenCommandMatch, isForbiddenCommand } from "../policy-rules/command-safety.js";
 import { isSensitiveFile } from "../policy-rules/path-protection.js";
 
 const MAX_EXEC_TIMEOUT_MS = 60_000;
 const MAX_READ_SIZE = 20_000;
-const MAX_EXEC_OUTPUT = 16_000;
 const CONTEXT_COMPACTION_THRESHOLD_CHARS = 80_000;
 
 export class CodingHarness extends BaseHarness {
@@ -278,30 +278,6 @@ When calling task_done, provide:
       }
     }
   }
-}
-
-function confineToWorkspace(
-  filePath: string,
-  allowedRoot: string,
-): string | { error: string } {
-  const expanded = filePath.startsWith("~")
-    ? path.join(allowedRoot, filePath.slice(1))
-    : filePath;
-  const resolved = path.resolve(allowedRoot, expanded);
-  if (resolved !== allowedRoot && !resolved.startsWith(allowedRoot + path.sep)) {
-    return { error: `Blocked: path "${filePath}" resolves outside workspace (${allowedRoot})` };
-  }
-  return resolved;
-}
-
-function formatExecResult(stdout: string, stderr: string): string {
-  const out = stdout.length > MAX_EXEC_OUTPUT
-    ? stdout.slice(0, MAX_EXEC_OUTPUT) + `\n[TRUNCATED: ${stdout.length - MAX_EXEC_OUTPUT} chars]`
-    : stdout;
-  const err = stderr.length > 4000
-    ? stderr.slice(0, 4000) + "\n[TRUNCATED]"
-    : stderr;
-  return err ? `stdout:\n${out}\nstderr:\n${err}` : out || "(no output)";
 }
 
 function localExec(command: string, timeoutMs: number): Promise<string> {

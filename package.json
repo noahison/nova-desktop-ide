@@ -24,9 +24,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/noahison/local-agent-command-center.git"
+    "url": "https://github.com/noahison/automaton-clean.git"
   },
-  "homepage": "https://github.com/noahison/local-agent-command-center#readme",
+  "homepage": "https://github.com/noahison/automaton-clean#readme",
   "keywords": [
     "autonomous-agent",
     "sovereign-ai",

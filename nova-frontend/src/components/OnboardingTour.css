@@ -1,0 +1,24 @@
+.driver-popover.nova-tour-popover {
+  background: #1d1e26;
+  color: #ededf0;
+  border: 1px solid #3c3830;
+  border-radius: 14px;
+  padding: 20px;
+  max-width: min(370px, calc(100vw - 32px));
+  box-shadow: 0 16px 52px #0009, 0 0 22px #e5a93b18;
+  font-family: 'Inter Variable', 'Segoe UI', sans-serif;
+}
+.nova-tour-popover .driver-popover-title { font-size: 18px; line-height: 1.3; padding-right: 25px; }
+.nova-tour-popover .driver-popover-description { margin-top: 10px; color: #c5c5cf; font-size: 13px; line-height: 1.55; }
+.nova-tour-popover .driver-popover-progress-text { color: #a7a7b2; }
+.nova-tour-popover .driver-popover-close-btn { color: #a7a7b2; }
+.nova-tour-popover .driver-popover-close-btn:hover, .nova-tour-popover .driver-popover-close-btn:focus-visible { color: #fff; }
+.nova-tour-popover .driver-popover-footer-btn { color: #ededf0; background: #252730; border: 1px solid #42434b; border-radius: 8px; padding: 7px 10px; font-size: 12px; }
+.nova-tour-popover .driver-popover-footer-btn:hover, .nova-tour-popover .driver-popover-footer-btn:focus-visible { background: #393941; outline: 2px solid #e5a93b; outline-offset: 2px; }
+.nova-tour-popover .driver-popover-next-btn { color: #141414; background: #e5a93b; border-color: #e5a93b; font-weight: 700; }
+.nova-tour-popover .driver-popover-next-btn:hover, .nova-tour-popover .driver-popover-next-btn:focus-visible { color: #141414; background: #edb654; }
+.nova-tour-popover .driver-popover-arrow { border-color: #1d1e26; }
+.nova-tour-popover .driver-popover-arrow-side-left { border-top-color: transparent; border-bottom-color: transparent; border-right-color: transparent; }
+.nova-tour-popover .driver-popover-arrow-side-right { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent; }
+.nova-tour-popover .driver-popover-arrow-side-top { border-bottom-color: transparent; border-left-color: transparent; border-right-color: transparent; }
+.nova-tour-popover .driver-popover-arrow-side-bottom { border-top-color: transparent; border-left-color: transparent; border-right-color: transparent; }

@@ -219,6 +219,11 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
         try { send(200, data.saveAgent(body)); } catch { send(400, { error: "Ungültige Agentendaten oder unbekannter Agent." }); }
         return;
       }
+      if (req.method === "GET" && route === "/onboarding") { send(200, {completed: data.onboardingCompleted()}); return; }
+      if (req.method === "POST" && route === "/onboarding") {
+        if (Object.keys(body).length !== 1 || body.completed !== true) { send(400, {error:"Ungültiger Tour-Status."}); return; }
+        send(200, data.completeOnboarding()); return;
+      }
       if (req.method === "GET" && route === "/sidebar") { send(200,data.sidebarPreferences()); return; }
       if (req.method === "POST" && route === "/sidebar") { try { if(Object.keys(body).some(k=>!["name","collapsed"].includes(k))) throw new Error(); send(200,data.setSidebarPreference(body.name,body.collapsed)); } catch { send(400,{error:"Seitenleiste konnte nicht gespeichert werden."}); } return; }
       if (req.method === "GET" && route === "/mode") { send(200, { mode: data.mode() }); return; }

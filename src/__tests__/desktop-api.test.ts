@@ -38,6 +38,21 @@ async function launch(seed?: (db: ReturnType<typeof createDatabase>) => void, ex
 }
 
 describe("desktop command center APIs", () => {
+  it("persists tour completion across server sessions and rejects unsafe writes", async () => {
+    const {request,dir} = await launch();
+    expect(await (await request("/onboarding")).json()).toEqual({completed:false});
+    expect((await request("/onboarding", "POST", {completed:true}, "https://attacker.invalid")).status).toBe(403);
+    expect((await request("/onboarding", "POST", {completed:false})).status).toBe(400);
+    expect((await request("/onboarding", "POST", {completed:true, extra:true})).status).toBe(400);
+    expect(await (await request("/onboarding", "POST", {completed:true})).json()).toEqual({completed:true});
+    await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined;
+    const reopened = new DesktopData(dir);
+    try { expect(reopened.onboardingCompleted()).toBe(true); } finally { reopened.close(); }
+    server = createDesktopServer(token, {dataDir:dir, vault});
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    expect(await (await fetch(`http://127.0.0.1:${port}/${token}/api/onboarding`)).json()).toEqual({completed:true});
+  });
   it("persists both sidebar states and rejects invalid requests", async () => {
     const {request,dir}=await launch();
     expect(await (await request("/sidebar")).json()).toEqual({navigation:false,chat:false});

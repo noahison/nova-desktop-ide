@@ -4,6 +4,7 @@ import { Search, ChevronRight, Lock, Command, PanelLeftClose, PanelLeftOpen } fr
 import { useSidebarPreference } from "@/lib/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import CelebrationLayer from "@/components/nova/Celebration";
+import OnboardingTour from "@/components/OnboardingTour";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useMode, type Mode } from "@/lib/mode";
@@ -193,6 +194,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
         <span className="truncate text-ink" data-testid="breadcrumb-current">{current?.label ?? "Not found"}</span>
       </div>
       <div className="flex items-center gap-5">
+        <OnboardingTour />
         <div className="flex items-center gap-2 whitespace-nowrap text-[13px] text-ink-2" data-testid="system-status">
           Lokaler Arbeitsbereich
         </div>

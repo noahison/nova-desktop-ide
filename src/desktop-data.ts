@@ -331,6 +331,8 @@ export class DesktopData {
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,system_prompt=excluded.system_prompt,model=excluded.model,skills_json=excluded.skills_json,updated_at=excluded.updated_at`).run(id, (input.name as string).trim(), input.description, input.systemPrompt, input.model, JSON.stringify(input.skills), existing?.createdAt ?? now, now);
     return this.agent(id)!;
   }
+  onboardingCompleted() { return this.database().getKV("nova_tour_completed") === "true"; }
+  completeOnboarding() { this.database().setKV("nova_tour_completed", "true"); return { completed: true }; }
   sidebarPreferences() { const db=this.database(); return {navigation:db.getKV("desktop_sidebar_navigation") === "collapsed", chat:db.getKV("desktop_sidebar_chat") === "collapsed"}; }
   setSidebarPreference(name: unknown, collapsed: unknown) {
     if ((name !== "navigation" && name !== "chat") || typeof collapsed !== "boolean") throw new Error("Invalid sidebar preference");

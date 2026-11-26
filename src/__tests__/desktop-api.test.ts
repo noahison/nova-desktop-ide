@@ -53,6 +53,18 @@ describe("desktop command center APIs", () => {
     const port = (server.address() as AddressInfo).port;
     expect(await (await fetch(`http://127.0.0.1:${port}/${token}/api/onboarding`)).json()).toEqual({completed:true});
   });
+  it("persists Pro tour completion independently and validates requests", async () => {
+    const {request,dir}=await launch();
+    expect(await (await request("/onboarding")).json()).toEqual({completed:false});
+    expect(await (await request("/onboarding/pro")).json()).toEqual({completed:false});
+    expect((await request("/onboarding/pro","POST",{completed:true},"https://attacker.invalid")).status).toBe(403);
+    expect((await request("/onboarding/pro","POST",{completed:false})).status).toBe(400);
+    expect((await request("/onboarding/pro","POST",{completed:true,extra:true})).status).toBe(400);
+    expect(await (await request("/onboarding/pro","POST",{completed:true})).json()).toEqual({completed:true});
+    expect(await (await request("/onboarding")).json()).toEqual({completed:false});
+    await new Promise<void>(resolve=>server!.close(()=>resolve())); server=undefined;
+    const reopened=new DesktopData(dir); try {expect(reopened.proOnboardingCompleted()).toBe(true);expect(reopened.onboardingCompleted()).toBe(false);} finally {reopened.close();}
+  });
   it("persists both sidebar states and rejects invalid requests", async () => {
     const {request,dir}=await launch();
     expect(await (await request("/sidebar")).json()).toEqual({navigation:false,chat:false});

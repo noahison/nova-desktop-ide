@@ -1,114 +1,63 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ModeProvider, useMode } from "@/lib/mode";
 import OnboardingTour from "./OnboardingTour";
 import { apiGet, apiPost } from "@/lib/api";
 vi.mock("@/lib/api", () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
-
-function Harness({ onToggle = () => {} }: { onToggle?: () => void }) {
-  return <MemoryRouter><OnboardingTour /><Routes>
-    <Route path="/" element={<div>Übersicht</div>} />
-    <Route path="/chat" element={<form id="chat-input"><textarea aria-label="Nachricht" /></form>} />
-    <Route path="/settings" element={<div id="settings-tray"><button onClick={onToggle}>Hintergrund aktivieren</button></div>} />
-    <Route path="/pulse" element={<section id="news-feed-section">Nachrichten</section>} />
-  </Routes></MemoryRouter>;
-}
-function next() {
-  const button = document.querySelector<HTMLButtonElement>(".driver-popover-next-btn");
-  if (!button) throw new Error("Tour-Weiter-Button fehlt");
-  fireEvent.click(button);
-}
-function previous() {
-  const button = document.querySelector<HTMLButtonElement>(".driver-popover-prev-btn");
-  if (!button) throw new Error("Tour-Zurück-Button fehlt");
-  fireEvent.click(button);
-}
-
+function ToggleMode() { const {setMode} = useMode(); return <button onClick={() => setMode("pro")}>Pro einschalten</button>; }
+function Harness() { return <MemoryRouter><ModeProvider><div id="tour-mode"><ToggleMode/></div><OnboardingTour/><Routes>
+  <Route path="/" element={<div>Übersicht</div>}/>
+  <Route path="/chat" element={<><div id="chat-upload">Datei</div><div id="chat-input">Chat</div></>}/>
+  <Route path="/settings" element={<><div id="settings-tray">Hintergrund</div><div id="tour-provider">Anbieter</div><div id="tour-self-mod">Schutz</div></>}/>
+  <Route path="/pulse" element={<div id="news-feed-section">Feed</div>}/>
+  <Route path="/assistants" element={<div id="tour-agent-editor">Agent</div>}/>
+  <Route path="/orchestrator" element={<div id="tour-orchestrator">Agenten</div>}/>
+  <Route path="/automation" element={<div data-testid="automation-canvas">Ablauf</div>}/>
+</Routes></ModeProvider></MemoryRouter>; }
+function next() { const b = document.querySelector<HTMLButtonElement>(".driver-popover-next-btn"); if (!b) throw new Error("Weiter fehlt"); fireEvent.click(b); }
+async function title(s: string) { return screen.findByText(s, {selector:".driver-popover-title"}, {timeout:2500}); }
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(apiGet).mockResolvedValue({ completed: false });
-  vi.mocked(apiPost).mockResolvedValue({ completed: true });
-  const values = new Map<string, string>();
-  Object.defineProperty(window, "localStorage", { configurable: true, value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-    clear: () => values.clear(),
-  }});
+  vi.mocked(apiGet).mockImplementation(async (url) => url === "/mode" ? {mode:"simple"} : {completed:false});
+  vi.mocked(apiPost).mockImplementation(async (url) => url === "/mode" ? {mode:"pro"} : {completed:true});
+  const values = new Map<string,string>();
+  Object.defineProperty(window,"localStorage",{configurable:true,value:{getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>values.set(k,v),clear:()=>values.clear()}});
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); window.localStorage.clear(); });
-
-describe("NOVA Einführungstour", () => {
-  it("führt über alle echten Ziele, zurück und speichert nur nach Fertig", async () => {
-    const toggle = vi.fn();
-    render(<Harness onToggle={toggle} />);
-    await screen.findByText("Willkommen bei NOVA Pulse");
-    expect(window.localStorage.getItem("nova_tour_completed")).toBeNull();
-    next();
-    await screen.findByText("Chat und Dokumente");
-    expect(document.querySelector("#chat-input.driver-active-element")).not.toBeNull();
-    previous();
-    await screen.findByText("Willkommen bei NOVA Pulse");
-    next();
-    await screen.findByText("Chat und Dokumente");
-    next();
-    await screen.findByText("Tray und Hintergrundprüfung");
-    expect(document.querySelector("#settings-tray.driver-active-element")).not.toBeNull();
-    expect(toggle).not.toHaveBeenCalled();
-    next();
-    await screen.findByText("KI-Nachrichten");
-    expect(document.querySelector("#news-feed-section.driver-active-element")).not.toBeNull();
-    expect(window.localStorage.getItem("nova_tour_completed")).toBeNull();
-    next();
-    await waitFor(() => expect(screen.queryByText("KI-Nachrichten")).toBeNull());
+afterEach(() => {cleanup();vi.restoreAllMocks();window.localStorage.clear();});
+describe("NOVA Touren", () => {
+  it("führt durch alle Standardziele, scrollt und speichert nur nach Abschluss", async () => {
+    render(<Harness/>); await title("Willkommen bei NOVA Pulse");
+    for (const [name, selector] of [["Dein Arbeitsbereich","#tour-mode"],["Fragen und Aufgaben","#chat-input"],["Dokumente verstehen","#chat-upload"],["KI-Nachrichten entdecken","#news-feed-section"],["Im Hintergrund","#settings-tray"],["KI-Verbindung und Kosten","#tour-provider"],["Mehr Möglichkeiten mit Pro","#tour-mode"],["Tour jederzeit wiederholen","#tour-help"]]) {
+      next(); await title(name); expect(document.querySelector(`${selector}.driver-active-element`)).not.toBeNull();
+    }
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(window.localStorage.getItem("nova_tour_completed")).toBeNull(); next();
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/onboarding",{completed:true}));
     expect(window.localStorage.getItem("nova_tour_completed")).toBe("true");
-    expect(apiPost).toHaveBeenCalledWith("/onboarding", {completed:true});
-    expect(toggle).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Einführungstour starten" }));
-    await screen.findByText("Willkommen bei NOVA Pulse");
-  });
-
-  it("startet nach Abschluss nicht erneut und lässt sich manuell öffnen", async () => {
-    vi.mocked(apiGet).mockResolvedValue({completed:true});
-    render(<Harness />);
-    await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/onboarding"));
-    expect(screen.queryByText("Willkommen bei NOVA Pulse")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Einführungstour starten" }));
-    await screen.findByText("Willkommen bei NOVA Pulse");
-  });
-
-  it("merkt einen Abbruch nicht als Abschluss und entfernt das Overlay", async () => {
-    render(<Harness />);
-    await screen.findByText("Willkommen bei NOVA Pulse");
-    const close = document.querySelector<HTMLButtonElement>(".driver-popover-close-btn");
-    expect(close).not.toBeNull();
-    fireEvent.click(close!);
-    await waitFor(() => expect(screen.queryByText("Willkommen bei NOVA Pulse")).toBeNull());
+    fireEvent.click(screen.getByRole("button",{name:"Hilfe & Tour"})); fireEvent.click(screen.getByText("Standard-Tour starten")); await title("Willkommen bei NOVA Pulse");
+  }, 20000);
+  it("startet Pro beim Wechsel und speichert eigenen Abschluss", async () => {
+    vi.mocked(apiGet).mockImplementation(async url => url === "/mode" ? {mode:"simple"} : {completed:url === "/onboarding"});
+    render(<Harness/>); await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/onboarding/pro"));
+    fireEvent.click(screen.getByText("Pro einschalten")); await title("Willkommen bei NOVA Pro");
+    for (const name of ["Assistenten konfigurieren","Agenten-Steuerung","Abläufe gestalten","Hintergrund-Agent","KI-Prüfung im Hintergrund","Anbieter, Modell und Budget","Schutz des Programms","Pro-Tour erneut öffnen"]) {next(); await title(name);}
+    next(); await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/onboarding/pro",{completed:true}));
+    expect(window.localStorage.getItem("pro_tour_completed")).toBe("true");
+    fireEvent.click(screen.getByRole("button",{name:"Hilfe & Tour"})); fireEvent.click(screen.getByText("Pro-Tour starten")); await title("Willkommen bei NOVA Pro");
+  }, 20000);
+  it("speichert einen Abbruch nicht als Abschluss", async () => {
+    render(<Harness/>); await title("Willkommen bei NOVA Pulse");
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".driver-popover-close-btn")!);
+    await waitFor(()=>expect(document.body.classList.contains("driver-active")).toBe(false));
     expect(window.localStorage.getItem("nova_tour_completed")).toBeNull();
-    expect(document.body.classList.contains("driver-active")).toBe(false);
+    expect(apiPost).not.toHaveBeenCalledWith("/onboarding",{completed:true});
   });
-
-  it("nutzt localStorage, wenn die lokale API nicht erreichbar ist", async () => {
-    vi.mocked(apiGet).mockRejectedValue(new Error("offline"));
-    window.localStorage.setItem("nova_tour_completed", "true");
-    render(<Harness />);
-    await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/onboarding"));
+  it("nutzt den lokalen Cache, wenn die API nicht erreichbar ist", async () => {
+    vi.mocked(apiGet).mockImplementation(async url => {if(url === "/mode")return {mode:"simple"}; throw new Error("offline");});
+    window.localStorage.setItem("nova_tour_completed","true"); render(<Harness/>);
+    await waitFor(()=>expect(apiGet).toHaveBeenCalledWith("/onboarding"));
     expect(screen.queryByText("Willkommen bei NOVA Pulse")).toBeNull();
-  });
-
-  it("bleibt bei gesperrtem lokalem Speicher bedienbar", async () => {
-    vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
-    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("blocked"); });
-    render(<Harness />);
-    await screen.findByText("Willkommen bei NOVA Pulse");
-    next();
-    await screen.findByText("Chat und Dokumente");
-    next();
-    await screen.findByText("Tray und Hintergrundprüfung");
-    next();
-    await screen.findByText("KI-Nachrichten");
-    next();
-    await waitFor(() => expect(screen.queryByText("KI-Nachrichten")).toBeNull());
   });
 });

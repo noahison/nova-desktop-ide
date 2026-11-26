@@ -333,6 +333,8 @@ export class DesktopData {
   }
   onboardingCompleted() { return this.database().getKV("nova_tour_completed") === "true"; }
   completeOnboarding() { this.database().setKV("nova_tour_completed", "true"); return { completed: true }; }
+  proOnboardingCompleted() { return this.database().getKV("pro_tour_completed") === "true"; }
+  completeProOnboarding() { this.database().setKV("pro_tour_completed", "true"); return { completed: true }; }
   sidebarPreferences() { const db=this.database(); return {navigation:db.getKV("desktop_sidebar_navigation") === "collapsed", chat:db.getKV("desktop_sidebar_chat") === "collapsed"}; }
   setSidebarPreference(name: unknown, collapsed: unknown) {
     if ((name !== "navigation" && name !== "chat") || typeof collapsed !== "boolean") throw new Error("Invalid sidebar preference");

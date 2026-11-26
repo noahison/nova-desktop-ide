@@ -82,7 +82,7 @@ function Sidebar({collapsed,loading,onToggle}: {collapsed:boolean;loading:boolea
   const { isPro, error } = useMode();
   const groups: NavItem["group"][] = ["Workspace", "Build", "Operate", "System"];
   return (
-    <aside className="flex h-screen flex-col border-r border-line bg-panel" data-testid="sidebar">
+    <aside id="tour-mode" className="flex h-screen flex-col border-r border-line bg-panel" data-testid="sidebar">
       <div className={cn("flex h-14 items-center gap-2 border-b border-line",collapsed ? "justify-center px-1" : "px-4")}> 
         <button type="button" title="Navigation ein-/ausklappen (Strg+B)" aria-label={collapsed?"Navigation ausklappen":"Navigation einklappen"} aria-expanded={!collapsed} disabled={loading} onClick={onToggle} className="shrink-0 rounded p-1 text-ink-2 hover:bg-raised">{collapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>
         {!collapsed && <>

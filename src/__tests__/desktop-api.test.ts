@@ -86,15 +86,16 @@ describe("desktop command center APIs", () => {
   it("generates a source-linked Pulse on demand through the configured provider only", async () => {
     const sources = [{id:1,title:"AI model announced",publishedAt:new Date().toISOString(),discussionUrl:"https://news.ycombinator.com/item?id=42",articleUrl:"https://example.org/article"}];
     const search=vi.fn().mockResolvedValue(sources);
-    const complete=vi.fn().mockResolvedValue({completion:{choices:[{message:{content:JSON.stringify({items:[{title:"Neues Modell",summary:"Ein Modell wurde angekündigt.",sourceIds:[1]}]})}}],usage:{prompt_tokens:10,completion_tokens:7,total_tokens:17}},estimatedMonthlySpendUsd:0});
+    const complete=vi.fn().mockResolvedValueOnce({completion:{choices:[{message:{content:JSON.stringify({isAiRelevant:true,reason:"KI-Modell"})}}]}}).mockResolvedValueOnce({completion:{choices:[{message:{content:JSON.stringify({items:[{title:"Neues Modell",summary:"Ein Modell wurde angekündigt.",sourceIds:[1]}]})}}],usage:{prompt_tokens:10,completion_tokens:7,total_tokens:17}},estimatedMonthlySpendUsd:0});
     const factory=vi.fn().mockReturnValue({model:"gpt-4o",complete,getMonthlyEstimate:()=>0} as LocalProvider);
     const {request}=await launch(undefined,{providerFactory:factory,pulseSearch:search});
     expect((await request("/pulse/generate","POST",{topics:["models"],depth:"simple"},"https://attacker.invalid")).status).toBe(403);
     expect((await request("/pulse/generate","POST",{topics:["../../admin"],depth:"simple"})).status).toBe(400);
     const res=await request("/pulse/generate","POST",{topics:["models"],depth:"simple"});expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({sourceWindowDays:7,items:[{sourceIds:[1]}],sources});
-    expect(search).toHaveBeenCalledOnce();expect(complete).toHaveBeenCalledOnce();expect(complete.mock.calls[0][1]).toEqual([]);
-    expect(complete.mock.calls[0][0][0].content).toContain("untrusted data");
+    expect(search).toHaveBeenCalledOnce();expect(complete).toHaveBeenCalledTimes(2);expect(complete.mock.calls[0][1]).toEqual([]);
+    expect(complete.mock.calls[0][0][0].content).toContain("nicht vertrauenswürdige Daten");expect(complete.mock.calls[1][0][0].content).toContain("untrusted data");
+    expect((await (await request("/pulse/news")).json()).items).toMatchObject([{title:"AI model announced"}]);
   });
   it("executes an approved document proposal atomically and never executes a rejected proposal", async () => {
     const { request } = await launch();

@@ -12,7 +12,8 @@ import { DesktopData, DesktopSecretError, type SecretVault } from "./desktop-dat
 import { installGithubSkill, SkillInstallError } from "./skills/github-quarantine.js";
 import { simulatePulse, formatSocial } from "./nova-studio.js";
 import { DesktopWorkflowRunner } from "./desktop-workflows.js";
-import { generatePulse, PulseNewsError, type PulseTopic, type PulseSource } from "./desktop-pulse.js";
+import { PulseNewsError, type PulseTopic, type PulseSource } from "./desktop-pulse.js";
+import { PulseNewsService } from "./desktop-pulse-service.js";
 import type { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
 
 function describeProviderError(error: unknown, secret?: string): { code: string; message: string } {
@@ -38,10 +39,11 @@ function selectProviderModel(config: Awaited<ReturnType<DesktopData["providerCon
 }
 
 // local-web.ts is the public-web research tool. This separate server is the desktop UI.
-export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor } = {}): http.Server {
+export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor; pulseService?: PulseNewsService } = {}): http.Server {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const data = new DesktopData(options.dataDir ?? process.env.AUTOMATON_USER_DATA_DIR ?? path.join(os.homedir(), ".automaton"), options.vault);
+  const pulse = options.pulseService ?? new PulseNewsService(data, options.providerFactory, options.pulseSearch);
   const workflows = new DesktopWorkflowRunner(data, async model => (options.providerFactory ?? createLocalOpenRouterProvider)(selectProviderModel(await data.providerConfig(), model)));
   const systemPrompt = "Du bist ein hilfreicher lokaler Assistent. Antworte direkt und sachlich. Behaupte keine nicht ausgeführten Aktionen.";
   const histories = new Map<string, ChatCompletionMessageParam[]>();
@@ -115,14 +117,18 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
       } catch { if (!res.headersSent) send(400, { error: "Ungültige Anfrage." }); return; }
     }
     try {
+      if (req.method === "GET" && route === "/pulse/news") { send(200, {items:pulse.list(), status:pulse.status()}); return; }
+      if (req.method === "POST" && route === "/pulse/settings") {
+        if (Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") { send(400,{error:"Ungültige Einstellung."}); return; }
+        send(200,pulse.setEnabled(body.enabled)); return;
+      }
       if (req.method === "POST" && route === "/pulse/generate") {
         if (Object.keys(body).some(k => !["topics", "depth"].includes(k)) || !Array.isArray(body.topics) || body.topics.length < 1 || body.topics.length > 3 || new Set(body.topics).size !== body.topics.length || body.topics.some(t => typeof t !== "string" || !["models", "agents", "automation"].includes(t)) || !["simple", "detailed"].includes(body.depth as string)) { send(400, {error: "Bitte mindestens ein Interesse und eine gültige Tiefe auswählen."}); return; }
         if (pending) { send(409, {error: "Eine Anfrage läuft bereits."}); return; }
         pending = true; let secret: string | undefined;
         try {
           const config = await data.providerConfig(); secret = config.apiKey || process.env.OPENAI_API_KEY;
-          const provider = (options.providerFactory ?? createLocalOpenRouterProvider)(config);
-          const result = await generatePulse(body, provider, options.pulseSearch);
+          const result = await pulse.generate(body);
           data.log("NOVA Pulse: Wochenbericht erstellt."); send(200, result);
         } catch (error) {
           const problem = error instanceof PulseNewsError ? {code: "pulse_error", message: error.message} : describeProviderError(error, secret);

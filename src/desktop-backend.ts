@@ -4,6 +4,7 @@ import { createDesktopServer } from "./desktop-server.js";
 import { randomBytes } from "node:crypto";
 import { DesktopData, type SecretVault } from "./desktop-data.js";
 import { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
+import { PulseNewsService } from "./desktop-pulse-service.js";
 
 const dataDir = process.env.AUTOMATON_USER_DATA_DIR;
 const token = process.env.AUTOMATON_DESKTOP_TOKEN;
@@ -52,6 +53,7 @@ if (process.env.AUTOMATON_DESKTOP_SMOKE_TEST === "1") {
   if (!vaultVerified) throw new Error("Secure storage self-test failed");
 }
 const monitoringData = new DesktopData(dataDir, vault);
+const pulse = new PulseNewsService(monitoringData);
 let previousNotice = "";
 const configuredInterval = Number(process.env.AUTOMATON_DESKTOP_HEARTBEAT_MS || 600_000);
 const monitor = new DesktopMonitor(async () => {
@@ -62,8 +64,9 @@ const monitor = new DesktopMonitor(async () => {
   const notice = budget ? "Das lokale KI-Budget ist erreicht." : pending ? `${pending} Aufgaben warten auf Prüfung.` : "";
   if (notice && notice !== previousNotice && process.connected) process.send?.({type:"desktop-notification", message:notice});
   previousNotice = notice;
+  await pulse.runIfDue(() => monitor.status().active);
 }, configuredInterval, () => { if (process.connected) process.send?.({type:"desktop-monitor-status", status:monitor.status()}); });
-const server = createDesktopServer(token, { vault, desktopMonitor: monitor });
+const server = createDesktopServer(token, { vault, desktopMonitor: monitor, pulseService: pulse });
 process.on("message", (message: unknown) => {
   if (message && typeof message === "object" && "type" in message && message.type === "desktop-monitor-set" && "active" in message && typeof message.active === "boolean") monitor.setActive(message.active);
 });

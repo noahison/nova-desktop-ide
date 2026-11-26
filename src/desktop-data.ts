@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { createDatabase } from "./state/database.js";
 import { SpendTracker } from "./agent/spend-tracker.js";
@@ -35,6 +36,8 @@ export class DesktopData {
     this.log("Command Center gestartet; autonome Dienste bleiben gestoppt.");
   }
   private database() { return this.db ??= createDatabase(path.join(this.dir, "state.db")); }
+  /** Shared SQLite connection for the locally persisted Pulse news index. */
+  pulseDatabase(): Database.Database { return this.database().raw; }
   close() { this.db?.close(); this.db = undefined; this.chatsInstance = undefined; }
   log(message: string) { this.events.push({ time: new Date().toISOString(), message }); if (this.events.length > 200) this.events.shift(); }
   logs() { return this.events.slice(-100); }

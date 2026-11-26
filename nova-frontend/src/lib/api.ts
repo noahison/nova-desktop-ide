@@ -35,3 +35,10 @@ async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?
 export const apiGet = <T>(path: string) => request<T>("GET", path);
 export const apiPost = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
 export const apiDelete = <T>(path: string, body?: unknown) => request<T>("DELETE", path, body);
+export async function apiUpload<T>(chatId:string, file:File, mime:string): Promise<T> {
+  const query = new URLSearchParams({chatId, name:file.name, mime});
+  const res = await fetch(`${apiBase()}/chats/upload?${query}`, {method:"POST", headers:{"Content-Type":"application/octet-stream"}, body:file, cache:"no-store", credentials:"omit", redirect:"error"});
+  const result:unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, result);
+  return result as T;
+}

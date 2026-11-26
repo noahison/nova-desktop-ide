@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, Notification, safeStorage, shell, Tray } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,7 +22,19 @@ process.on("uncaughtException", (error: NodeJS.ErrnoException) => {
 
 let backend: ChildProcess | undefined;
 let window: BrowserWindow | undefined;
+let tray: Tray | undefined;
+let monitorActive = true;
 let stopping = false;
+function showWindow(): void { if (!window) return; window.show(); if (window.isMinimized()) window.restore(); window.focus(); }
+function updateTray(): void {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    {label: "Automaton öffnen", click: showWindow},
+    {type: "separator"},
+    {label: "Hintergrund-Agent: Aktiv", type: "checkbox", checked: monitorActive, click: item => { if (backend?.connected) backend.send({type: "desktop-monitor-set", active: item.checked}); }},
+    {type: "separator"},
+    {label: "Beenden", click: () => { stopping = true; app.quit(); }},
+  ]));
+}
 const token = randomBytes(32).toString("hex");
 app.setName("Local Agent Command Center");
 const smokeTest = process.argv.includes("--desktop-smoke-test");
@@ -64,7 +76,9 @@ function startBackend(): Promise<number> {
     });
     child.on("message", (message: unknown) => {
       if (typeof message !== "object" || message === null) return;
-      const value = message as { type?: unknown; port?: unknown; sqliteVerified?: unknown; vaultVerified?: unknown; id?: unknown; operation?: unknown; value?: unknown };
+      const value = message as { type?: unknown; port?: unknown; sqliteVerified?: unknown; vaultVerified?: unknown; id?: unknown; operation?: unknown; value?: unknown; status?: {active?: unknown}; message?: unknown };
+      if (value.type === "desktop-monitor-status" && typeof value.status?.active === "boolean") { monitorActive = value.status.active; updateTray(); return; }
+      if (value.type === "desktop-notification" && typeof value.message === "string" && value.message.length <= 200 && Notification.isSupported()) { new Notification({title: "Automaton", body: value.message}).show(); return; }
       if (value.type === "vault-request" && typeof value.id === "string" && /^[a-f0-9]{32}$/.test(value.id)) {
         const reply = (result: unknown, ok: boolean) => { if (child.connected) child.send({ type: "vault-response", id: value.id, ok, result }); };
         try {
@@ -89,6 +103,11 @@ async function start(): Promise<void> {
   const port = await startBackend();
   const url = `http://127.0.0.1:${port}/${token}`;
   window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } });
+  if (!smokeTest) {
+    const icon = app.isPackaged ? path.join(process.resourcesPath, "tray", process.platform === "win32" ? "icon.ico" : "icon.png") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png");
+    tray = new Tray(icon); tray.setToolTip("Automaton"); updateTray(); tray.on("double-click", showWindow);
+    window.on("close", event => { if (!stopping) { event.preventDefault(); window?.hide(); } });
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, target) => { if (target !== url) event.preventDefault(); });
   const licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
@@ -120,11 +139,11 @@ async function start(): Promise<void> {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
+  app.on("second-instance", showWindow);
   app.whenReady().then(start).catch((error: unknown) => {
     if (smokeTest) { writeSmokeResult({ ok: false, error: error instanceof Error ? error.message : "Desktop startup failed" }); app.exit(1); }
     else { dialog.showErrorBox("Local Agent Command Center", "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
   });
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", () => { stopping = true; if (backend?.connected) backend.disconnect(); else backend?.kill(); });
+  app.on("before-quit", () => { stopping = true; tray?.destroy(); tray = undefined; if (backend?.connected) backend.disconnect(); else backend?.kill(); });
 }

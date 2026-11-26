@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import type Database from "better-sqlite3";
 import { extractDocument } from "./desktop-document.js";
+import { chunkDocument, searchTerms } from "./memory/desktop-chunks.js";
+import { streamTextChunks } from "./memory/desktop-file-stream.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const textTypes = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);
@@ -33,7 +36,9 @@ export class DesktopChats {
       CREATE INDEX IF NOT EXISTS nova_chat_messages_chat ON nova_chat_messages(chat_id,created_at);
       CREATE TABLE IF NOT EXISTS nova_chat_files (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS nova_chat_files_chat ON nova_chat_files(chat_id);
-      CREATE TABLE IF NOT EXISTS nova_chat_file_text (file_id TEXT PRIMARY KEY, text TEXT NOT NULL)`);
+      CREATE TABLE IF NOT EXISTS nova_chat_file_text (file_id TEXT PRIMARY KEY, text TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS nova_chat_file_sizes (file_id TEXT PRIMARY KEY, size INTEGER NOT NULL);
+      CREATE VIRTUAL TABLE IF NOT EXISTS nova_chat_file_chunks USING fts5(file_id UNINDEXED, chunk_index UNINDEXED, content, tokenize='unicode61')`);
   }
   private validId(id: unknown): id is string { return typeof id === "string" && uuid.test(id); }
   exists(id: unknown): id is string { return this.validId(id) && Boolean(this.db.prepare("SELECT id FROM nova_chats WHERE id=?").get(id)); }
@@ -51,7 +56,7 @@ export class DesktopChats {
   }
   remove(id: unknown) {
     if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
-    this.db.transaction(() => { this.db.prepare("DELETE FROM nova_chat_messages WHERE chat_id=?").run(id); this.db.prepare("DELETE FROM nova_chat_file_text WHERE file_id IN (SELECT id FROM nova_chat_files WHERE chat_id=?)").run(id); this.db.prepare("DELETE FROM nova_chat_files WHERE chat_id=?").run(id); this.db.prepare("DELETE FROM nova_chats WHERE id=?").run(id); })();
+    this.db.transaction(() => { this.db.prepare("DELETE FROM nova_chat_messages WHERE chat_id=?").run(id); this.db.prepare("DELETE FROM nova_chat_file_chunks WHERE file_id IN (SELECT id FROM nova_chat_files WHERE chat_id=?)").run(id); this.db.prepare("DELETE FROM nova_chat_file_text WHERE file_id IN (SELECT id FROM nova_chat_files WHERE chat_id=?)").run(id); this.db.prepare("DELETE FROM nova_chat_file_sizes WHERE file_id IN (SELECT id FROM nova_chat_files WHERE chat_id=?)").run(id); this.db.prepare("DELETE FROM nova_chat_files WHERE chat_id=?").run(id); this.db.prepare("DELETE FROM nova_chats WHERE id=?").run(id); })();
   }
   messages(id: unknown) {
     if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
@@ -64,13 +69,45 @@ export class DesktopChats {
   }
   files(id: unknown) {
     if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
-    return this.db.prepare("SELECT id,name,mime,length(content) AS size,created_at AS createdAt FROM nova_chat_files WHERE chat_id=? ORDER BY rowid").all(id);
+    return this.db.prepare("SELECT f.id,f.name,f.mime,COALESCE((SELECT size FROM nova_chat_file_sizes s WHERE s.file_id=f.id),length(f.content)) AS size,f.created_at AS createdAt,(SELECT count(*) FROM nova_chat_file_chunks c WHERE c.file_id=f.id) AS sections FROM nova_chat_files f WHERE f.chat_id=? ORDER BY f.rowid").all(id);
   }
   async addFile(id: unknown, name: unknown, mime: unknown, encoded: unknown) {
     if (!this.exists(id) || typeof name !== "string" || !name.trim() || name.length > 180 || /[\x00-\x1f\\/]/.test(name) || typeof mime !== "string" || (!textTypes.has(mime) && !imageTypes.has(mime) && !docTypes.has(mime)) || typeof encoded !== "string" || encoded.length > Math.ceil(maxBytes/3)*4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new Error("Dateityp oder Datei ungültig.");
     const bytes = Buffer.from(encoded,"base64");
     if (!bytes.length || bytes.length > maxBytes || bytes.toString("base64") !== encoded) throw new Error("Datei zu groß oder ungültig.");
-    if (!docTypes.has(mime) && bytes.length > 200_000) throw new Error("Textdateien und Bilder dürfen höchstens 200 KB groß sein.");
+    return this.addFileBytes(id, name, mime, bytes);
+  }
+  /** Large files are indexed from the private spool; the original upload is not retained. */
+  async addFilePath(id: unknown, name: unknown, mime: unknown, filename: string) {
+    const size = fs.statSync(filename).size;
+    if (!this.exists(id) || typeof name !== "string" || !name.trim() || name.length > 180 || /[\x00-\x1f\\/]/.test(name) || typeof mime !== "string" || (!textTypes.has(mime) && !imageTypes.has(mime) && !docTypes.has(mime)) || size <= 0 || size > 150_000_000) throw new Error("Dateityp oder Datei ungültig (maximal 150 MB).");
+    if (imageTypes.has(mime) && size > 200_000) throw new Error("Bilder dürfen höchstens 200 KB groß sein.");
+    if (size <= 1_000_000) return this.addFileBytes(id, name, mime, await fs.promises.readFile(filename));
+    let extracted: string | undefined;
+    if (docTypes.has(mime)) {
+      const fd = fs.openSync(filename, "r"); const header = Buffer.alloc(5);
+      try { fs.readSync(fd, header, 0, 5, 0); } finally { fs.closeSync(fd); }
+      const pdf = mime === "application/pdf";
+      if (pdf ? header.toString() !== "%PDF-" : header.subarray(0,4).toString("hex") !== "504b0304") throw new Error("Ungültiges Dokument.");
+      extracted = await extractDocument(filename, pdf ? "pdf" : "docx");
+    }
+    const fileId = randomUUID(), now = new Date().toISOString();
+    const sections = this.db.transaction(() => {
+      if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
+      if ((this.db.prepare("SELECT COUNT(*) AS n FROM nova_chat_files WHERE chat_id=?").get(id) as {n:number}).n >= 4) throw new Error("Höchstens vier Dateien pro Chat.");
+      this.db.prepare("INSERT INTO nova_chat_files VALUES (?,?,?,?,?,?)").run(fileId,id,name.trim(),mime,Buffer.alloc(0),now);
+      this.db.prepare("INSERT INTO nova_chat_file_sizes VALUES (?,?)").run(fileId,size);
+      const insert = this.db.prepare("INSERT INTO nova_chat_file_chunks(file_id,chunk_index,content) VALUES (?,?,?)");
+      let index = 0;
+      for (const chunk of extracted === undefined ? streamTextChunks(filename) : chunkDocument(extracted)) insert.run(fileId,index++,chunk);
+      if (!index) throw new Error("Die Datei enthält keinen auslesbaren Text.");
+      return index;
+    })();
+    return {id:fileId,name:name.trim(),mime,size,createdAt:now,sections};
+  }
+  async addFileBytes(id: unknown, name: unknown, mime: unknown, bytes: Buffer) {
+    if (!this.exists(id) || typeof name !== "string" || !name.trim() || name.length > 180 || /[\x00-\x1f\\/]/.test(name) || typeof mime !== "string" || (!textTypes.has(mime) && !imageTypes.has(mime) && !docTypes.has(mime)) || !bytes.length || bytes.length > 150_000_000) throw new Error("Dateityp oder Datei ungültig (maximal 150 MB).");
+    if (imageTypes.has(mime) && bytes.length > 200_000) throw new Error("Bilder dürfen höchstens 200 KB groß sein.");
     if (textTypes.has(mime) && (bytes.includes(0) || !Buffer.from(bytes.toString("utf8"),"utf8").equals(bytes))) throw new Error("Bitte eine UTF-8-Textdatei auswählen.");
     if (mime === "image/png" && !bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new Error("Ungültiges PNG-Bild.");
     if (mime === "image/jpeg" && !(bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)) throw new Error("Ungültiges JPEG-Bild.");
@@ -88,16 +125,27 @@ export class DesktopChats {
       if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
       if ((this.db.prepare("SELECT COUNT(*) AS n FROM nova_chat_files WHERE chat_id=?").get(id) as {n:number}).n >= 4) throw new Error("Höchstens vier Dateien pro Chat.");
       this.db.prepare("INSERT INTO nova_chat_files VALUES (?,?,?,?,?,?)").run(fileId,id,name.trim(),mime,bytes,now);
-      if (extracted !== undefined) this.db.prepare("INSERT INTO nova_chat_file_text VALUES (?,?)").run(fileId,extracted);
+      const text = extracted ?? (textTypes.has(mime) ? bytes.toString("utf8") : undefined);
+      if (text !== undefined && (bytes.length > 1_000_000 || text.length > 50_000)) {
+        const insert = this.db.prepare("INSERT INTO nova_chat_file_chunks(file_id,chunk_index,content) VALUES (?,?,?)");
+        let index = 0; for (const chunk of chunkDocument(text)) insert.run(fileId,index++,chunk);
+      } else if (extracted !== undefined) this.db.prepare("INSERT INTO nova_chat_file_text VALUES (?,?)").run(fileId,extracted);
     })();
-    return {id:fileId,name:name.trim(),mime,size:bytes.length,createdAt:now};
+    const sections = (this.db.prepare("SELECT count(*) AS n FROM nova_chat_file_chunks WHERE file_id=?").get(fileId) as {n:number}).n;
+    return {id:fileId,name:name.trim(),mime,size:bytes.length,createdAt:now,sections};
   }
   removeFile(chat: unknown, file: unknown) {
     if (!this.exists(chat) || !this.validId(file)) throw new Error("Ungültige Datei.");
-    this.db.transaction(() => { if (!this.db.prepare("DELETE FROM nova_chat_files WHERE chat_id=? AND id=?").run(chat,file).changes) throw new Error("Datei nicht gefunden."); this.db.prepare("DELETE FROM nova_chat_file_text WHERE file_id=?").run(file); })();
+    this.db.transaction(() => { if (!this.db.prepare("DELETE FROM nova_chat_files WHERE chat_id=? AND id=?").run(chat,file).changes) throw new Error("Datei nicht gefunden."); this.db.prepare("DELETE FROM nova_chat_file_text WHERE file_id=?").run(file); this.db.prepare("DELETE FROM nova_chat_file_sizes WHERE file_id=?").run(file); this.db.prepare("DELETE FROM nova_chat_file_chunks WHERE file_id=?").run(file); })();
   }
-  attachments(id: unknown) {
+  attachments(id: unknown, question = "") {
     if (!this.exists(id)) throw new Error("Chat nicht gefunden.");
-    return this.db.prepare("SELECT f.name,f.mime,f.content,t.text AS extractedText FROM nova_chat_files f LEFT JOIN nova_chat_file_text t ON t.file_id=f.id WHERE f.chat_id=? ORDER BY f.rowid").all(id) as {name:string;mime:string;content:Buffer;extractedText:string|null}[];
+    const rows = this.db.prepare("SELECT f.id,f.name,f.mime,CASE WHEN EXISTS (SELECT 1 FROM nova_chat_file_chunks c WHERE c.file_id=f.id) THEN NULL ELSE f.content END AS content,t.text AS extractedText FROM nova_chat_files f LEFT JOIN nova_chat_file_text t ON t.file_id=f.id WHERE f.chat_id=? ORDER BY f.rowid").all(id) as {id:string;name:string;mime:string;content:Buffer|null;extractedText:string|null}[];
+    const terms = searchTerms(question);
+    return rows.map(file => {
+      if (file.content !== null) return {...file,content:file.content};
+      const chunks = terms ? this.db.prepare("SELECT chunk_index AS idx,content FROM nova_chat_file_chunks WHERE nova_chat_file_chunks MATCH ? AND file_id=? ORDER BY bm25(nova_chat_file_chunks) LIMIT 3").all(terms,file.id) as {idx:number;content:string}[] : [];
+      return {...file,content:Buffer.alloc(0),extractedText:chunks.length ? chunks.map(c=>`[Abschnitt ${Number(c.idx)+1}] ${c.content.slice(0, 12000)}`).join("\n\n") : "Keine relevanten Abschnitte gefunden."};
+    });
   }
 }

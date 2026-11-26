@@ -2,7 +2,8 @@ import path from "node:path";
 import fs from "node:fs";
 import { createDesktopServer } from "./desktop-server.js";
 import { randomBytes } from "node:crypto";
-import type { SecretVault } from "./desktop-data.js";
+import { DesktopData, type SecretVault } from "./desktop-data.js";
+import { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
 
 const dataDir = process.env.AUTOMATON_USER_DATA_DIR;
 const token = process.env.AUTOMATON_DESKTOP_TOKEN;
@@ -50,11 +51,27 @@ if (process.env.AUTOMATON_DESKTOP_SMOKE_TEST === "1") {
   vaultVerified = encrypted !== testValue && await vault.decrypt(encrypted) === testValue;
   if (!vaultVerified) throw new Error("Secure storage self-test failed");
 }
-const server = createDesktopServer(token, { vault });
+const monitoringData = new DesktopData(dataDir, vault);
+let previousNotice = "";
+const configuredInterval = Number(process.env.AUTOMATON_DESKTOP_HEARTBEAT_MS || 600_000);
+const monitor = new DesktopMonitor(async () => {
+  const tasks = monitoringData.tasks() as {status: string}[];
+  const status = await monitoringData.status();
+  const pending = tasks.filter(task => ["pending", "ready"].includes(task.status)).length;
+  const budget = status.monthlyEstimatedUsd >= status.monthlyLimitUsd || (status.dailyLimitUsd !== null && status.dailyEstimatedUsd >= status.dailyLimitUsd);
+  const notice = budget ? "Das lokale KI-Budget ist erreicht." : pending ? `${pending} Aufgaben warten auf Prüfung.` : "";
+  if (notice && notice !== previousNotice && process.connected) process.send?.({type:"desktop-notification", message:notice});
+  previousNotice = notice;
+}, configuredInterval, () => { if (process.connected) process.send?.({type:"desktop-monitor-status", status:monitor.status()}); });
+const server = createDesktopServer(token, { vault, desktopMonitor: monitor });
+process.on("message", (message: unknown) => {
+  if (message && typeof message === "object" && "type" in message && message.type === "desktop-monitor-set" && "active" in message && typeof message.active === "boolean") monitor.setActive(message.active);
+});
 server.on("error", () => { process.exitCode = 1; process.disconnect?.(); });
 server.listen(0, "127.0.0.1", () => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Desktop backend failed to bind.");
   process.send?.({ type: "desktop-ready", port: address.port, sqliteVerified, vaultVerified });
+  if (process.env.AUTOMATON_DESKTOP_SMOKE_TEST !== "1") monitor.setActive(true);
 });
-process.on("disconnect", () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 3000).unref(); });
+process.on("disconnect", () => { monitor.close(); monitoringData.close(); server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 3000).unref(); });

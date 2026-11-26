@@ -13,6 +13,7 @@ import { installGithubSkill, SkillInstallError } from "./skills/github-quarantin
 import { simulatePulse, formatSocial } from "./nova-studio.js";
 import { DesktopWorkflowRunner } from "./desktop-workflows.js";
 import { generatePulse, PulseNewsError, type PulseTopic, type PulseSource } from "./desktop-pulse.js";
+import type { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
 
 function describeProviderError(error: unknown, secret?: string): { code: string; message: string } {
   if (error instanceof DesktopSecretError) return { code: "secret_decryption", message: error.message };
@@ -37,7 +38,7 @@ function selectProviderModel(config: Awaited<ReturnType<DesktopData["providerCon
 }
 
 // local-web.ts is the public-web research tool. This separate server is the desktop UI.
-export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]> } = {}): http.Server {
+export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor } = {}): http.Server {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const data = new DesktopData(options.dataDir ?? process.env.AUTOMATON_USER_DATA_DIR ?? path.join(os.homedir(), ".automaton"), options.vault);
@@ -80,7 +81,28 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
     if (!url.pathname.startsWith(prefix + "/") && !legacyChat) { send(404, { error: "Nicht gefunden." }); return; }
     const route = legacyChat ? "/chat" : url.pathname.slice(prefix.length);
     const mutating = req.method === "POST" || req.method === "DELETE";
-    if (mutating && (req.headers.origin !== origin || req.headers["content-type"] !== "application/json")) { send(403, { error: "Anfrage abgelehnt." }); return; }
+    const streamingUpload = req.method === "POST" && route === "/chats/upload";
+    if (mutating && (req.headers.origin !== origin || req.headers["content-type"] !== (streamingUpload ? "application/octet-stream" : "application/json"))) { send(403, { error: "Anfrage abgelehnt." }); return; }
+    if (streamingUpload) {
+      if (pending) { send(409, {error:"Bitte die laufende Anfrage abwarten."}); return; }
+      const chatId = url.searchParams.get("chatId"), name = url.searchParams.get("name"), mime = url.searchParams.get("mime");
+      if (!data.chats().exists(chatId) || !name || !mime) { send(400, {error:"Ungültige Datei."}); return; }
+      const max = 150_000_000;
+      if (Number(req.headers["content-length"] || 0) > max) { send(413, {error:"Datei darf höchstens 150 MB groß sein."}); req.resume(); return; }
+      let directory = "", fd: number | undefined;
+      pending = true;
+      try {
+        fs.mkdirSync(data.dir, {recursive:true, mode:0o700});
+        directory = fs.mkdtempSync(path.join(data.dir, ".nova-upload-"));
+        const filename = path.join(directory, "input"); fd = fs.openSync(filename, "wx", 0o600);
+        let size = 0;
+        for await (const part of req) { const bytes = Buffer.isBuffer(part) ? part : Buffer.from(part); size += bytes.length; if (size > max) throw new Error("Datei darf höchstens 150 MB groß sein."); let offset = 0; while (offset < bytes.length) { const written = fs.writeSync(fd, bytes, offset, bytes.length - offset); if (!written) throw new Error("Datei konnte nicht gespeichert werden."); offset += written; } }
+        fs.closeSync(fd); fd = undefined;
+        send(200, await data.chats().addFilePath(chatId, name, mime, filename));
+      } catch (e) { if (!res.headersSent) send(400, {error: e instanceof Error ? e.message : "Datei konnte nicht gespeichert werden."}); }
+      finally { try { if (fd !== undefined) fs.closeSync(fd); if (directory) fs.rmSync(directory,{recursive:true,force:true}); } finally { pending = false; } }
+      return;
+    }
     if (req.method !== "GET" && !mutating) { send(405, { error: "Methode nicht erlaubt." }); return; }
     let body: Record<string, unknown> = {};
     if (mutating) {
@@ -198,6 +220,8 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
         if (Object.keys(body).length !== 1 || (body.mode !== "simple" && body.mode !== "pro")) { send(400, { error: "Ungültiger Modus." }); return; }
         send(200, { mode: data.setMode(body.mode) }); return;
       }
+      if (route === "/background" && req.method === "GET") { if (!options.desktopMonitor) { send(503, {error: "Hintergrundprüfung nicht verfügbar."}); return; } send(200, options.desktopMonitor.status()); return; }
+      if (route === "/background" && req.method === "POST") { if (!options.desktopMonitor) { send(503, {error: "Hintergrundprüfung nicht verfügbar."}); return; } if (Object.keys(body).length !== 1 || typeof body.active !== "boolean") { send(400, {error: "Ungültiger Status."}); return; } send(200, options.desktopMonitor.setActive(body.active)); return; }
       if (req.method === "GET" && route === "/status") { send(200, await data.status()); return; }
       if (req.method === "GET" && route === "/config") { send(200, await data.publicConfig()); return; }
       if (req.method === "GET" && route === "/logs") { send(200, data.logs()); return; }
@@ -255,7 +279,7 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
           secret = config.apiKey || process.env.OPENAI_API_KEY;
           const provider = (options.providerFactory ?? createLocalOpenRouterProvider)(agent ? selectProviderModel(config, agent.model) : config);
           const skillInstructions = agent ? data.selectedSkillInstructions(agent.skills) : "";
-          const attachments = chatId ? data.chats().attachments(chatId) : [];
+          const attachments = chatId ? data.chats().attachments(chatId, text) : [];
           const parts: ChatCompletionContentPart[] = [{type:"text",text}];
           for (const file of attachments) {
             if (file.mime.startsWith("image/")) parts.push({type:"image_url",image_url:{url:`data:${file.mime};base64,${file.content.toString("base64")}`}});

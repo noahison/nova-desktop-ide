@@ -111,6 +111,8 @@
       "!**/*.d.ts.map"
     ],
     "extraResources": [
+      { "from": "build/icon.ico", "to": "tray/icon.ico" },
+      { "from": "build/icon.png", "to": "tray/icon.png" },
       {
         "from": "LICENSE",
         "to": "licenses/LICENSE"

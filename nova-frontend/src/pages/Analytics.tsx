@@ -2,6 +2,7 @@ import {useEffect,useMemo,useState} from "react";
 import {useTranslation} from "react-i18next";
 import {Activity,Coins,Gauge as GaugeIcon,Search,Wallet} from "lucide-react";
 import {apiGet} from "@/lib/api";
+import {errorText} from "@/lib/errors";
 import {Bento,CardHead,Gauge,Pill,StatCard,ThickBar} from "@/components/nova/visual";
 import {PageHeader} from "@/components/nova/primitives";
 type Status={monthlyEstimatedUsd:number;monthlyLimitUsd:number;dailyEstimatedUsd:number;dailyLimitUsd?:number};
@@ -9,7 +10,7 @@ type Log={time:string;message:string};
 export default function Analytics(){
  const {t}=useTranslation();
  const [status,setStatus]=useState<Status|null>(null);const [logs,setLogs]=useState<Log[]>([]);const [error,setError]=useState("");const [query,setQuery]=useState("");
- useEffect(()=>{let active=true;async function refresh(){try{const [s,l]=await Promise.all([apiGet<Status>("/status"),apiGet<Log[]>("/logs")]);if(active){setStatus(s);setLogs(l);setError("")}}catch(e){if(active)setError(e instanceof Error?e.message:t("analytics.unavailable"))}}void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>{active=false;window.clearInterval(timer)}},[t]);
+ useEffect(()=>{let active=true;async function refresh(){try{const [s,l]=await Promise.all([apiGet<Status>("/status"),apiGet<Log[]>("/logs")]);if(active){setStatus(s);setLogs(l);setError("")}}catch(e){if(active)setError(errorText(e)||t("analytics.unavailable"))}}void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>{active=false;window.clearInterval(timer)}},[t]);
  const filtered=useMemo(()=>logs.slice().reverse().filter(l=>(l.time+" "+l.message).toLocaleLowerCase().includes(query.toLocaleLowerCase())),[logs,query]);
  const pct=status&&status.monthlyLimitUsd>0?Math.max(0,Math.round(status.monthlyEstimatedUsd/status.monthlyLimitUsd*100)):0;
  return <div className="space-y-8"><PageHeader eyebrow={t("analytics.eyebrow")} title={t("nav.analytics")} description={t("analytics.description")}/>{error&&<p role="alert" className="text-err">{error}</p>}

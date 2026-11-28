@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
+import { errorText } from "@/lib/errors";
+import { queryClient } from "@/lib/queryClient";
+import { desktopKeys, useWorkflows, type WorkflowListItem } from "@/lib/queries";
 import { formatLocale } from "@/lib/i18n";
 import WorkflowPrompt, { type GeneratedWorkflow } from "@/components/WorkflowPrompt";
 import { toast } from "sonner";
@@ -64,13 +68,15 @@ const W = 200;
 const H = 88;
 const GRID = 16;
 
-export default function Automation() {
+function AutomationStudio() {
   const { t } = useTranslation();
   const [nodes, setNodes] = useState<Node[]>([]);
   const [edges, setEdges] = useState<[string, string][]>([]);
   const [workflowId, setWorkflowId] = useState("");
   const [workflowName, setWorkflowName] = useState("");
-  const [workflows, setWorkflows] = useState<{id:string;name:string;graph:{nodes:unknown[];edges:unknown[]}}[]>([]);
+  const cache = useQueryClient();
+  const workflowsQuery = useWorkflows();
+  const [workflows, setWorkflows] = useState<WorkflowListItem[]>([]);
   const [notice, setNotice] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -91,9 +97,11 @@ export default function Automation() {
   const openedFromPrompt = useRef("");
   const selected = nodes.find((n) => n.id === sel) ?? null;
 
-  const loadWorkflows = async () => { try { setWorkflows(await apiGet("/workflows")); } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.unavailable")); } };
-  const loadSchedules = async () => { try { const state=normalizeScheduleStatus(await apiGet<unknown>("/workflows/schedule")); setSchedules(state); setDailyLimit(String(state.dailyLimit ?? 10)); } catch(e) { setNotice(e instanceof Error?e.message:t("automation.schedulesFailed")); } };
-  useEffect(() => { void loadWorkflows(); void loadSchedules(); }, []);
+  const loadWorkflows = async () => { const result = await workflowsQuery.refetch(); if (result.error) setNotice(errorText(result.error) || t("automation.unavailable")); };
+  const loadSchedules = async () => { try { const state=normalizeScheduleStatus(await apiGet<unknown>("/workflows/schedule")); setSchedules(state); setDailyLimit(String(state.dailyLimit ?? 10)); } catch(e) { setNotice(errorText(e)||t("automation.schedulesFailed")); } };
+  useEffect(() => { if (workflowsQuery.data) setWorkflows(workflowsQuery.data); }, [workflowsQuery.data]);
+  useEffect(() => { if (workflowsQuery.error) setNotice(errorText(workflowsQuery.error) || t("automation.unavailable")); }, [workflowsQuery.error, t]);
+  useEffect(() => { void loadSchedules(); }, []);
   const currentSchedule = schedules?.schedules.find(s=>s.workflowId===workflowId);
   useEffect(() => { setScheduleInterval(currentSchedule?.scheduleInterval??"hourly"); setDailyTime(currentSchedule?.dailyTime??"09:00"); setScheduleInput(currentSchedule?.input??""); }, [workflowId,currentSchedule?.scheduleInterval,currentSchedule?.dailyTime,currentSchedule?.input]);
   const updateSchedule = async (enabled:boolean) => {
@@ -101,16 +109,18 @@ export default function Automation() {
     if (enabled && !window.confirm(t("automation.scheduleConfirm", { limit: schedules.dailyLimit }))) return;
     setScheduleBusy(true);
     try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?t("automation.enabled"):t("automation.disabled")) : t("automation.refreshStatus")); }
-    catch(e){setNotice(e instanceof Error?e.message:t("automation.scheduleFailed"));} finally{setScheduleBusy(false);}
+    catch(e){setNotice(errorText(e)||t("automation.scheduleFailed"));} finally{setScheduleBusy(false);}
   };
   const updateLimit = async () => {
     const limit=Number(dailyLimit);if(!Number.isInteger(limit)||limit<1||limit>100){setNotice(t("automation.limitRange"));return;}
     if(!window.confirm(t("automation.limitConfirm", { limit })))return;
-    setScheduleBusy(true);try{const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule/limit",{limit,confirmed:true}));setSchedules(status);setNotice(status.dailyLimit === limit ? t("automation.limitSaved") : t("automation.refreshStatus"));}catch(e){setNotice(e instanceof Error?e.message:t("automation.limitFailed"));}finally{setScheduleBusy(false);}
+    setScheduleBusy(true);try{const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule/limit",{limit,confirmed:true}));setSchedules(status);setNotice(status.dailyLimit === limit ? t("automation.limitSaved") : t("automation.refreshStatus"));}catch(e){setNotice(errorText(e)||t("automation.limitFailed"));}finally{setScheduleBusy(false);}
   };
   const showGenerated = (saved: GeneratedWorkflow) => {
     const graph = saved.graph as { nodes: (Node & { type?: string })[]; edges: { source: string; target: string }[] };
-    setWorkflows(current => [{ id: saved.id, name: saved.name, graph: saved.graph }, ...current.filter(item => item.id !== saved.id)]);
+    const next = [{ id: saved.id, name: saved.name, graph: saved.graph }, ...workflows.filter(item => item.id !== saved.id)];
+    cache.setQueryData(desktopKeys.workflows, next);
+    setWorkflows(next);
     setWorkflowId(saved.id); setWorkflowName(saved.name); setNodes(graph.nodes); setEdges(graph.edges.map(edge => [edge.source, edge.target]));
     setSel(graph.nodes[0]?.id ?? null); setRun({}); setRunId(""); setNotice(t("automation.generated"));
     void loadSchedules();
@@ -125,7 +135,7 @@ export default function Automation() {
       const es = w.graph.edges as {source:string;target:string}[];
       if (!Array.isArray(ns) || !Array.isArray(es) || ns.some(n => !n || !(n.kind in KIND_META) || typeof n.x !== "number" || typeof n.y !== "number" || typeof n.title !== "string" || !n.config || typeof n.config !== "object") || es.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) throw new Error(t("automation.badFormat"));
       setWorkflowId(id); setWorkflowName(w.name); setNodes(ns); setEdges(es.map(e => [e.source,e.target])); setSel(null); setNotice(noticeText);
-    } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.invalid")); }
+    } catch (e) { setNotice(errorText(e) || t("automation.invalid")); }
   };
   useEffect(() => {
     const query = window.location.hash.includes("?") ? window.location.hash.slice(window.location.hash.indexOf("?") + 1) : window.location.search.slice(1);
@@ -137,21 +147,21 @@ export default function Automation() {
   const saveWorkflow = async () => { try {
     const saved = await apiPost<{id:string}>("/workflows", { ...(workflowId ? {id:workflowId} : {}), name:workflowName, graph:{nodes:nodes.map(n => ({...n,type:n.kind})),edges:edges.map(([source,target])=>({source,target}))} });
     setWorkflowId(saved.id); setNotice(t("automation.saved")); await loadWorkflows(); await loadSchedules(); return saved.id;
-  } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.saveFailed")); return undefined; } };
+  } catch (e) { setNotice(errorText(e) || t("automation.saveFailed")); return undefined; } };
   const startRun = async () => {
     if (running) return;
     if (nodes.some(n => n.kind === "llm") && !window.confirm(t("automation.runConfirm"))) return;
     setRunning(true); setNotice(t("automation.starting"));
     try { const id = await saveWorkflow(); if (!id) { setRunning(false); return; }
       const result = await apiPost<WorkflowRun>("/workflows/run", {id,input:runInput}); setRun(result.nodes); setRunId(result.id);
-    } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.startFailed")); setRunning(false); }
+    } catch (e) { setNotice(errorText(e) || t("automation.startFailed")); setRunning(false); }
   };
   useEffect(() => {
     if (!runId) return;
     let active = true; let timer: ReturnType<typeof setTimeout>;
     async function poll() { try { const result = await apiGet<WorkflowRun>(`/workflows/run?id=${encodeURIComponent(runId)}`); if (!active) return; setRun(result.nodes);
       if (result.status === "running") timer = setTimeout(poll, 300); else { setRunning(false); setNotice(result.status === "success" ? t("automation.finished") : t("automation.finishedErrors")); }
-    } catch (e) { if (active) { setRunning(false); setNotice(e instanceof Error ? e.message : t("automation.statusFailed")); } } }
+    } catch (e) { if (active) { setRunning(false); setNotice(errorText(e) || t("automation.statusFailed")); } } }
     void poll(); return () => {active=false;clearTimeout(timer)};
   }, [runId]);
 
@@ -309,7 +319,7 @@ export default function Automation() {
                   data-testid={`automation-node-${n.id}`}
                   className={cn(
                     "absolute cursor-grab select-none overflow-hidden rounded-xl border bg-panel transition-[border-color,background-color,box-shadow] duration-150 active:cursor-grabbing",
-                    sel === n.id ? "border-amber/70 glow-amber" : "border-line hover:border-[#30323D]",
+                    sel === n.id ? "border-sky/60" : "border-line hover:bg-raised",
                     r === "success" && sel !== n.id && "border-ok/50",
                     r === "error" && "border-err/50",
                   )}
@@ -347,7 +357,7 @@ export default function Automation() {
                     data-port="out"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => clickPort(n.id, "out")}
-                    className={cn("absolute -right-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-amber bg-amber" : "border-ink-3")}
+                    className={cn("absolute -right-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-sky bg-sky" : "border-ink-3")}
                     data-testid={`automation-port-out-${n.id}`}
                     aria-label={t("automation.portOut")}
                   />
@@ -423,4 +433,8 @@ export default function Automation() {
       </div>
     </div>
   );
+}
+
+export default function Automation() {
+  return <QueryClientProvider client={queryClient}><AutomationStudio /></QueryClientProvider>;
 }

@@ -7,11 +7,24 @@ import type {
   ChatCompletionMessageParam,
   ChatCompletionTool,
 } from "openai/resources/chat/completions";
+import {
+  dayKey,
+  LOCAL_SPEND_LIMIT_USD,
+  LocalBudgetError,
+  monthKey,
+  normalizeLedger,
+  planReservation,
+  settleReservation,
+  type Ledger,
+  type ModelRates,
+  type Reservation,
+  type ReservationRequest,
+} from "./core/budget.js";
+import { checkProviderBaseUrl, DEFAULT_BASE_URL, DEFAULT_MODEL } from "./core/validation.js";
 
-export const LOCAL_SPEND_LIMIT_USD = 5;
-const COST_SAFETY_MULTIPLIER = 2;
+export { LOCAL_SPEND_LIMIT_USD, LocalBudgetError };
 const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
-const MODEL_RATES: Record<string, { input: number; output: number }> = {
+const MODEL_RATES: Record<string, ModelRates> = {
   "gpt-4o": { input: 2.5, output: 10 },
   "gpt-4.1": { input: 2, output: 8 },
   "gpt-4.1-mini": { input: 0.4, output: 1.6 },
@@ -25,8 +38,6 @@ export class LocalProviderError extends Error {
   constructor(readonly code: "missing_key" | "missing_prices", message: string) { super(message); this.name = "LocalProviderError"; }
 }
 export const UNKNOWN_MODEL_ESTIMATE_USD_PER_MILLION = 100;
-type Ledger = { month: string; spentUsd: number; day: string; daySpentUsd: number };
-type Reservation = { month: string; day: string; beforeUsd: number; beforeDayUsd: number; reservedUsd: number };
 
 export interface LocalProviderReply {
   completion: ChatCompletion;
@@ -88,13 +99,12 @@ export function createLocalOpenRouterProvider(options: {
   if (!apiKey && !options.client) {
     throw new LocalProviderError("missing_key", "Kein API-Schlüssel hinterlegt. Bitte in den Einstellungen speichern.");
   }
-  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o";
+  const model = options.model?.trim() || process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
   const baseURL = validateBaseUrl(options.baseURL ?? process.env.OPENAI_BASE_URL);
   if (options.dailyLimitUsd !== undefined && (!Number.isFinite(options.dailyLimitUsd) || options.dailyLimitUsd <= 0 || options.dailyLimitUsd > LOCAL_SPEND_LIMIT_USD)) throw new Error("Invalid local daily limit.");
   const rates = getModelRates(model, baseURL, options);
-  const endpoint = new URL(baseURL);
   // Only a recognized free OpenRouter endpoint/model with zero rates may pass an exhausted cost budget.
-  const trustedFree = endpoint.hostname.toLowerCase() === "openrouter.ai" && endpoint.pathname.replace(/\/+$/, "") === "/api/v1" && (model === "openrouter/free" || /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/.test(model)) && rates.input === 0 && rates.output === 0;
+  const trustedFree = isOpenRouterFree(baseURL, model) && rates.input === 0 && rates.output === 0;
   const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: 60_000 });
   const ledgerPath = options.budgetPath ?? defaultBudgetPath();
 
@@ -104,20 +114,22 @@ export function createLocalOpenRouterProvider(options: {
     async complete(messages, tools, requestOptions = {}) {
       const promptTokenEstimate = estimateLocalPromptTokens(messages, tools);
       const requested = Math.max(1, Math.min(requestOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS));
-      const reservation = reserveBudget(ledgerPath, model, rates, promptTokenEstimate, requested, requestOptions.remainingRunTokens, options.dailyLimitUsd, trustedFree);
-      let completion: ChatCompletion;
-      try {
-        completion = await client.chat.completions.create({
-          model,
-          messages,
-          tools,
-          tool_choice: "auto",
-          max_completion_tokens: reservation.maxOutputTokens,
-        }, requestOptions.signal ? { signal: requestOptions.signal } : undefined);
-      } catch (error) {
-        // The provider may have received and billed a failed request, so retain its reservation.
-        throw error;
-      }
+      const reservation = reserveBudget(ledgerPath, {
+        rates,
+        promptTokens: promptTokenEstimate,
+        requestedOutput: requested,
+        remainingRunTokens: requestOptions.remainingRunTokens,
+        dailyLimitUsd: options.dailyLimitUsd,
+        trustedFree,
+      });
+      // A failed request may still have been billed, so its reservation is intentionally retained.
+      const completion: ChatCompletion = await client.chat.completions.create({
+        model,
+        messages,
+        tools,
+        tool_choice: "auto",
+        max_completion_tokens: reservation.maxOutputTokens,
+      }, requestOptions.signal ? { signal: requestOptions.signal } : undefined);
 
       const usage = completion.usage;
       let estimatedMonthlySpendUsd = readLedger(ledgerPath, reservation.reservation.month).spentUsd;
@@ -137,17 +149,28 @@ export function createLocalOpenRouterProvider(options: {
   };
 }
 
+const BASE_URL_ERRORS = {
+  invalid: "OPENAI_BASE_URL must be a valid URL.",
+  credentials: "OPENAI_BASE_URL must not contain credentials, query or fragment.",
+  insecure: "OPENAI_BASE_URL must use HTTPS (HTTP is allowed only for localhost).",
+} as const;
+
 function validateBaseUrl(raw: string | undefined): string {
-  const value = (raw || "https://api.openai.com/v1").replace(/\/+$/, "");
-  let parsed: URL;
-  try { parsed = new URL(value); } catch { throw new Error("OPENAI_BASE_URL must be a valid URL."); }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("OPENAI_BASE_URL must not contain credentials, query or fragment.");
-  const localHttp = parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname.toLowerCase());
-  if (parsed.protocol !== "https:" && !localHttp) throw new Error("OPENAI_BASE_URL must use HTTPS (HTTP is allowed only for localhost).");
+  const value = (raw || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const issue = checkProviderBaseUrl(value);
+  if (issue) throw new Error(BASE_URL_ERRORS[issue]);
   return value;
 }
 
-function getModelRates(model: string, baseURL: string, options: { inputPriceUsdPerMillion?: number; outputPriceUsdPerMillion?: number; allowUnknownModelPrices?: boolean }): { input: number; output: number } {
+/** OpenRouter's own free router and `:free` catalog variants; never a paid fallback model. */
+function isOpenRouterFree(baseURL: string, model: string): boolean {
+  const endpoint = new URL(baseURL);
+  return endpoint.hostname.toLowerCase() === "openrouter.ai"
+    && endpoint.pathname.replace(/\/+$/, "") === "/api/v1"
+    && (model === "openrouter/free" || /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/.test(model));
+}
+
+function getModelRates(model: string, baseURL: string, options: { inputPriceUsdPerMillion?: number; outputPriceUsdPerMillion?: number; allowUnknownModelPrices?: boolean }): ModelRates {
   const valid = (x: number | undefined): x is number => x !== undefined && Number.isFinite(x) && x >= 0;
   if (options.inputPriceUsdPerMillion !== undefined || options.outputPriceUsdPerMillion !== undefined) {
     if (valid(options.inputPriceUsdPerMillion) && valid(options.outputPriceUsdPerMillion)) return { input: options.inputPriceUsdPerMillion, output: options.outputPriceUsdPerMillion };
@@ -163,19 +186,9 @@ function getModelRates(model: string, baseURL: string, options: { inputPriceUsdP
     if (valid(input) && valid(output)) return { input, output };
     throw new LocalProviderError("missing_prices", `Für Modell '${model}' sind beide gültigen Token-Preise erforderlich.`);
   }
-  // Only OpenRouter's own free router / free catalog variants; no paid fallback models.
-  const endpoint = new URL(baseURL);
-  if (endpoint.hostname.toLowerCase() === "openrouter.ai" && endpoint.pathname.replace(/\/+$/, "") === "/api/v1" && (model === "openrouter/free" || /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/.test(model))) return { input: 0, output: 0 };
+  if (isOpenRouterFree(baseURL, model)) return { input: 0, output: 0 };
   if (options.allowUnknownModelPrices) return { input: UNKNOWN_MODEL_ESTIMATE_USD_PER_MILLION, output: UNKNOWN_MODEL_ESTIMATE_USD_PER_MILLION };
   throw new LocalProviderError("missing_prices", `Für Modell '${model}' fehlen lokale Preisdaten. Bitte beide Preise eintragen oder die Schätzung für unbekannte Preise aktivieren.`);
-}
-
-function monthKey(now = new Date()): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function dayKey(now = new Date()): string {
-  return `${monthKey(now)}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 export function getLocalUsageSummary(filePath = defaultBudgetPath()): { monthlyUsd: number; dailyUsd: number } {
@@ -187,91 +200,69 @@ function defaultBudgetPath(): string {
   return path.join(process.env.AUTOMATON_USER_DATA_DIR || path.join(os.homedir(), ".automaton"), "openai-local-budget.json");
 }
 
+const STALE_LOCK_MS = 30_000;
+
+function acquireBudgetLock(lockPath: string): number {
+  try {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+    return fs.openSync(lockPath, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw new LocalBudgetError("ledger_unwritable", "The local usage ledger could not be locked; no provider request was sent.");
+    }
+  }
+  const busy = () => new LocalBudgetError("ledger_busy", "Could not safely lock the local usage budget; no provider request was sent.");
+  try {
+    if (Date.now() - fs.statSync(lockPath).mtimeMs <= STALE_LOCK_MS) throw busy();
+    fs.unlinkSync(lockPath);
+    return fs.openSync(lockPath, "wx", 0o600);
+  } catch {
+    throw busy();
+  }
+}
+
 function withBudgetLock<T>(filePath: string, operation: () => T): T {
   const lockPath = `${filePath}.lock`;
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  let fd: number;
-  try { fd = fs.openSync(lockPath, "wx", 0o600); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      try {
-        if (Date.now() - fs.statSync(lockPath).mtimeMs > 30_000) fs.unlinkSync(lockPath);
-        else throw new Error("Local usage budget is busy; no provider request was sent.");
-        fd = fs.openSync(lockPath, "wx", 0o600);
-      } catch { throw new Error("Could not safely lock the local usage budget; no provider request was sent."); }
-    } else throw error;
-  }
+  const fd = acquireBudgetLock(lockPath);
   try { return operation(); }
   finally { fs.closeSync(fd); try { fs.unlinkSync(lockPath); } catch { /* next attempt fails closed */ } }
 }
 
 function readLedger(filePath: string, month: string): Ledger {
   const day = dayKey();
-  if (!fs.existsSync(filePath)) return { month, spentUsd: 0, day, daySpentUsd: 0 };
+  if (!fs.existsSync(filePath)) return normalizeLedger(null, month, day);
   let data: unknown;
   try { data = JSON.parse(fs.readFileSync(filePath, "utf8")); }
-  catch { throw new Error("The local usage ledger is unreadable; no provider request was sent."); }
-  if (!data || typeof data !== "object") throw new Error("The local usage ledger is invalid; no provider request was sent.");
-  const entry = data as Partial<Ledger>;
-  if (typeof entry.month !== "string" || typeof entry.spentUsd !== "number" || !Number.isFinite(entry.spentUsd) || entry.spentUsd < 0) {
-    throw new Error("The local usage ledger is invalid; no provider request was sent.");
-  }
-  if (entry.day !== undefined && (typeof entry.day !== "string" || typeof entry.daySpentUsd !== "number" || !Number.isFinite(entry.daySpentUsd) || entry.daySpentUsd < 0)) throw new Error("The local daily usage ledger is invalid; no provider request was sent.");
-  const spentUsd = entry.month === month ? entry.spentUsd : 0;
-  // Old ledgers have no day field: count the entire current month against today, conservatively.
-  const daySpentUsd = entry.day === day ? entry.daySpentUsd! : entry.day === undefined && entry.month === month ? spentUsd : 0;
-  return { month, spentUsd, day, daySpentUsd };
+  catch { throw new LocalBudgetError("ledger_invalid", "The local usage ledger is unreadable; no provider request was sent."); }
+  return normalizeLedger(data, month, day);
 }
 
 function writeLedger(filePath: string, ledger: Ledger): void {
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(ledger), { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(ledger), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* nothing was written */ }
+    throw new LocalBudgetError("ledger_unwritable", "The local usage ledger could not be written; no provider request was sent.");
+  }
 }
 
-function reserveBudget(
-  filePath: string,
-  _model: string,
-  rates: { input: number; output: number },
-  promptTokens: number,
-  requestedOutput: number,
-  remainingRunTokens?: number,
-  dailyLimitUsd?: number,
-  trustedFree = false,
-): { maxOutputTokens: number; reservation: Reservation } {
+function reserveBudget(filePath: string, request: ReservationRequest): { maxOutputTokens: number; reservation: Reservation } {
   const month = monthKey();
   return withBudgetLock(filePath, () => {
-    const ledger = readLedger(filePath, month);
-    const left = Math.min(LOCAL_SPEND_LIMIT_USD - ledger.spentUsd, dailyLimitUsd === undefined ? Infinity : dailyLimitUsd - ledger.daySpentUsd);
-    if (left <= 0 && !trustedFree) throw new Error(`Local estimated usage limit reached ($${LOCAL_SPEND_LIMIT_USD.toFixed(2)} per month); no provider request was sent.`);
-    const inRate = rates.input * COST_SAFETY_MULTIPLIER / 1_000_000;
-    const outRate = rates.output * COST_SAFETY_MULTIPLIER / 1_000_000;
-    const inputReserve = promptTokens * inRate;
-    if (!trustedFree && inputReserve > left) throw new Error("Local budget is insufficient for the input; no provider request was sent.");
-    const outputByBudget = outRate === 0 ? requestedOutput : Math.floor((left - inputReserve) / outRate);
-    const outputByRun = remainingRunTokens === undefined ? requestedOutput : remainingRunTokens - promptTokens;
-    const maxOutputTokens = Math.min(requestedOutput, outputByBudget, outputByRun);
-    if (maxOutputTokens < 1) throw new Error("Local budget or per-run token allowance is insufficient; no provider request was sent.");
-    const reservedUsd = inputReserve + maxOutputTokens * outRate;
-    writeLedger(filePath, { month, spentUsd: ledger.spentUsd + reservedUsd, day: ledger.day, daySpentUsd: ledger.daySpentUsd + reservedUsd });
-    return { maxOutputTokens, reservation: { month, day: ledger.day, beforeUsd: ledger.spentUsd, beforeDayUsd: ledger.daySpentUsd, reservedUsd } };
+    const plan = planReservation(readLedger(filePath, month), request);
+    writeLedger(filePath, plan.ledger);
+    return { maxOutputTokens: plan.maxOutputTokens, reservation: plan.reservation };
   });
 }
 
-function settleBudget(
-  filePath: string,
-  reservation: Reservation,
-  rates: { input: number; output: number },
-  inputTokens: number,
-  outputTokens: number,
-): number {
+function settleBudget(filePath: string, reservation: Reservation, rates: ModelRates, inputTokens: number, outputTokens: number): number {
   return withBudgetLock(filePath, () => {
     const ledger = readLedger(filePath, monthKey());
-    if (ledger.month !== reservation.month || ledger.day !== reservation.day) return ledger.spentUsd;
-    const actual = (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000 * COST_SAFETY_MULTIPLIER;
-    const estimate = Math.max(reservation.beforeUsd, ledger.spentUsd - reservation.reservedUsd + actual);
-    const daily = Math.max(reservation.beforeDayUsd, ledger.daySpentUsd - reservation.reservedUsd + actual);
-    writeLedger(filePath, { month: ledger.month, spentUsd: estimate, day: ledger.day, daySpentUsd: daily });
-    return estimate;
+    const settled = settleReservation(ledger, reservation, rates, inputTokens, outputTokens);
+    if (!settled) return ledger.spentUsd;
+    writeLedger(filePath, settled);
+    return settled.spentUsd;
   });
 }

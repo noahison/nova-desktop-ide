@@ -8,6 +8,7 @@
  */
 
 import type BetterSqlite3 from "better-sqlite3";
+import { asError, caught } from "../core/caught.js";
 import cronParser from "cron-parser";
 import type {
   HeartbeatConfig,
@@ -107,7 +108,7 @@ export class DurableScheduler {
 
       // Periodic cleanup
       pruneExpiredDedupKeys(this.db);
-    } catch (err: any) {
+    } catch (err: unknown) {
       logger.error("Tick failed", err instanceof Error ? err : undefined);
     } finally {
       this.tickInProgress = false;
@@ -202,12 +203,13 @@ export class DurableScheduler {
         this.onWakeRequest(reason);
         insertWakeEvent(this.db, 'heartbeat', reason, { taskName });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       const durationMs = Date.now() - startMs;
-      const isTimeout = err.message?.includes("timed out");
+      const failure = caught(err);
+      const isTimeout = failure.message.includes("timed out");
       this.recordFailure(
         taskName,
-        err,
+        asError(err),
         durationMs,
         startedAt,
         isTimeout ? "timeout" : "failure",

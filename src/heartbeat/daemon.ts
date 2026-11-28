@@ -118,7 +118,7 @@ export function createHeartbeatDaemon(
     timeoutId = setTimeout(async () => {
       try {
         await scheduler.tick();
-      } catch (err: any) {
+      } catch (err: unknown) {
         logger.error("Tick failed", err instanceof Error ? err : undefined);
       }
       scheduleTick();

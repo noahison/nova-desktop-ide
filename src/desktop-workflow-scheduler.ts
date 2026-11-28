@@ -1,5 +1,12 @@
 import type { DesktopData } from "./desktop-data.js";
 import type { DesktopWorkflowRunner } from "./desktop-workflows.js";
+import { ensureSchema } from "./infrastructure/persistence/sqlite-schema.js";
+
+const SCHEDULE_SCHEMA = `CREATE TABLE IF NOT EXISTS nova_workflow_schedules (workflow_id TEXT PRIMARY KEY REFERENCES nova_workflows(id), enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), interval TEXT NOT NULL CHECK(interval IN ('hourly','daily')), daily_time TEXT NOT NULL, input TEXT NOT NULL DEFAULT '', last_run_at TEXT, next_run_at TEXT);
+  CREATE TABLE IF NOT EXISTS nova_workflow_schedule_settings (id INTEGER PRIMARY KEY CHECK(id=1), daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 100));
+  INSERT OR IGNORE INTO nova_workflow_schedule_settings(id,daily_limit) VALUES(1,10);
+  CREATE TABLE IF NOT EXISTS nova_workflow_schedule_attempts (id INTEGER PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES nova_workflows(id), local_day TEXT NOT NULL, claimed_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS nova_workflow_schedule_attempt_day ON nova_workflow_schedule_attempts(local_day);`;
 
 type Interval = "hourly" | "daily";
 type Row = { workflow_id: string; enabled: number; interval: Interval; daily_time: string; input: string; last_run_at: string | null; next_run_at: string | null };
@@ -22,14 +29,7 @@ function localDay(date: Date): string {
 export class DesktopWorkflowScheduler {
   constructor(private readonly data: DesktopData, private readonly runner: DesktopWorkflowRunner, private readonly now: () => number = Date.now) {}
   private db() {
-    this.data.workflows();
-    const db = this.data.pulseDatabase();
-    db.exec(`CREATE TABLE IF NOT EXISTS nova_workflow_schedules (workflow_id TEXT PRIMARY KEY REFERENCES nova_workflows(id), enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), interval TEXT NOT NULL CHECK(interval IN ('hourly','daily')), daily_time TEXT NOT NULL, input TEXT NOT NULL DEFAULT '', last_run_at TEXT, next_run_at TEXT);
-      CREATE TABLE IF NOT EXISTS nova_workflow_schedule_settings (id INTEGER PRIMARY KEY CHECK(id=1), daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 100));
-      INSERT OR IGNORE INTO nova_workflow_schedule_settings(id,daily_limit) VALUES(1,10);
-      CREATE TABLE IF NOT EXISTS nova_workflow_schedule_attempts (id INTEGER PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES nova_workflows(id), local_day TEXT NOT NULL, claimed_at TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS nova_workflow_schedule_attempt_day ON nova_workflow_schedule_attempts(local_day);`);
-    return db;
+    return ensureSchema(this.data.studioDatabase(), "nova-workflow-schedules", SCHEDULE_SCHEMA);
   }
   status() {
     const db = this.db();

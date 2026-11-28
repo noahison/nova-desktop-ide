@@ -49,59 +49,59 @@
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
 
-    /* NOVA editorial tokens */
-    --color-page: #0D0E12;
-    --color-panel: #16171D;
-    --color-raised: #1D1E26;
-    --color-line: #252730;
-    --color-ink: #EDEDEF;
-    --color-ink-2: #9898A2;
-    --color-ink-3: #606069;
-    --color-amber: #E5A93B;
-    --color-amber-dim: #2A2213;
+    /* Cursor / Linear precision */
+    --color-page: #09090B;
+    --color-panel: #0E0E11;
+    --color-raised: #16161A;
+    --color-line: rgba(255, 255, 255, 0.08);
+    --color-ink: #ECECEE;
+    --color-ink-2: #A1A1AA;
+    --color-ink-3: #71717A;
+    --color-amber: #A1A1AA;
+    --color-amber-dim: #16161A;
     --color-ok: #34D399;
-    --color-sky: #7AA2F7;
-    --color-sage: #7FD1A8;
-    --color-coral: #F2937E;
-    --color-teal: #5EC4C4;
-    --color-rose: #E58FB0;
+    --color-sky: #67E8F9;
+    --color-sage: #86EFAC;
+    --color-coral: #F0AB9A;
+    --color-teal: #5EEAD4;
+    --color-rose: #F0ABCC;
     --color-warn: #FBBF24;
     --color-err: #F87171;
 }
 
 :root, .dark {
-    --background: #0D0E12;
-    --foreground: #EDEDEF;
-    --card: #16171D;
-    --card-foreground: #EDEDEF;
-    --popover: #141418;
-    --popover-foreground: #EDEDEF;
-    --primary: #E5A93B;
-    --primary-foreground: #0D0E12;
-    --secondary: #1D1E26;
-    --secondary-foreground: #EDEDEF;
-    --muted: #1D1E26;
-    --muted-foreground: #9898A2;
-    --accent: #1D1E26;
-    --accent-foreground: #EDEDEF;
+    --background: #09090B;
+    --foreground: #ECECEE;
+    --card: #0E0E11;
+    --card-foreground: #ECECEE;
+    --popover: #0E0E11;
+    --popover-foreground: #ECECEE;
+    --primary: #E4E4E7;
+    --primary-foreground: #09090B;
+    --secondary: #16161A;
+    --secondary-foreground: #ECECEE;
+    --muted: #16161A;
+    --muted-foreground: #A1A1AA;
+    --accent: #16161A;
+    --accent-foreground: #ECECEE;
     --destructive: #F87171;
-    --border: #252730;
-    --input: #252730;
-    --ring: #E5A93B;
-    --chart-1: #E5A93B;
-    --chart-2: #9898A2;
-    --chart-3: #606069;
+    --border: rgba(255, 255, 255, 0.08);
+    --input: rgba(255, 255, 255, 0.08);
+    --ring: #67E8F9;
+    --chart-1: #E4E4E7;
+    --chart-2: #A1A1AA;
+    --chart-3: #71717A;
     --chart-4: #34D399;
     --chart-5: #F87171;
-    --radius: 0.625rem;
-    --sidebar: #16171D;
-    --sidebar-foreground: #EDEDEF;
-    --sidebar-primary: #E5A93B;
-    --sidebar-primary-foreground: #0D0E12;
-    --sidebar-accent: #1D1E26;
-    --sidebar-accent-foreground: #EDEDEF;
-    --sidebar-border: #252730;
-    --sidebar-ring: #E5A93B;
+    --radius: 0.25rem;
+    --sidebar: #0E0E11;
+    --sidebar-foreground: #ECECEE;
+    --sidebar-primary: #E4E4E7;
+    --sidebar-primary-foreground: #09090B;
+    --sidebar-accent: #16161A;
+    --sidebar-accent-foreground: #ECECEE;
+    --sidebar-border: rgba(255, 255, 255, 0.08);
+    --sidebar-ring: #67E8F9;
     color-scheme: dark;
 }
 
@@ -117,12 +117,12 @@
     @apply font-sans;
   }
   ::selection {
-    background: #E5A93B33;
+    background: rgba(103, 232, 249, 0.28);
   }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #252730; border-radius: 6px; border: 3px solid #0D0E12; }
-  ::-webkit-scrollbar-thumb:hover { background: #33333A; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 6px; border: 3px solid #09090B; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
 }
 
 @layer components {
@@ -133,17 +133,15 @@
     font-variant-numeric: tabular-nums;
   }
   .bento {
-    @apply rounded-2xl border border-line bg-panel;
-    box-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -18px rgb(0 0 0 / 0.6);
+    @apply border border-line bg-panel;
+    border-radius: 0;
+    box-shadow: none;
   }
   .bento-hover {
-    transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 200ms ease-out, box-shadow 200ms ease-out;
+    transition: background-color 150ms ease-out;
   }
   .bento-hover:hover {
     @apply bg-raised;
-    border-color: #30323D;
-    transform: translateY(-2px);
-    box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 40px -20px rgb(0 0 0 / 0.8);
   }
   .bento table thead th {
     @apply py-3.5 text-[11px] font-medium uppercase tracking-[0.1em] text-ink-3;
@@ -155,7 +153,7 @@
     transition: background-color 120ms ease-out;
   }
   .bento table tbody tr:hover {
-    background-color: #1D1E26;
+    background-color: #16161A;
   }
   .bento table td:first-child, .bento table th:first-child { padding-left: 12px; }
   .glow-amber {
@@ -171,7 +169,7 @@
     inset: -1px;
     z-index: -1;
     border-radius: inherit;
-    background: radial-gradient(60% 80% at 20% 0%, rgb(229 169 59 / 0.08), transparent 70%);
+    background: radial-gradient(60% 80% at 20% 0%, rgb(103 232 249 / 0.06), transparent 70%);
     pointer-events: none;
   }
   .tint {

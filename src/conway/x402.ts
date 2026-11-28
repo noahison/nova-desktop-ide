@@ -15,6 +15,7 @@ import {
 import { base, baseSepolia } from "viem/chains";
 import { ResilientHttpClient } from "./http-client.js";
 import type { ChainType } from "../identity/chain.js";
+import { caught } from "../core/caught.js";
 
 const x402HttpClient = new ResilientHttpClient();
 
@@ -234,8 +235,8 @@ async function getSolanaUsdcBalance(address: string): Promise<number> {
     }
 
     return totalBalance;
-  } catch (err: any) {
-    throw new Error(`Solana USDC balance check failed: ${err?.message || String(err)}`);
+  } catch (err: unknown) {
+    throw new Error(`Solana USDC balance check failed: ${caught(err).message || String(err)}`);
   }
 }
 
@@ -277,12 +278,12 @@ export async function getUsdcBalanceDetailed(
       network,
       ok: true,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       balance: 0,
       network,
       ok: false,
-      error: err?.message || String(err),
+      error: caught(err).message || String(err),
     };
   }
 }
@@ -376,10 +377,10 @@ export async function x402Fetch(
         parsed.requirement,
         parsed.x402Version,
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         success: false,
-        error: `Failed to sign payment: ${err?.message || String(err)}`,
+        error: `Failed to sign payment: ${caught(err).message || String(err)}`,
         status: initialResp.status,
       };
     }
@@ -402,8 +403,8 @@ export async function x402Fetch(
 
     const data = await paidResp.json().catch(() => paidResp.text());
     return { success: paidResp.ok, response: data, status: paidResp.status };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: caught(err).message };
   }
 }
 

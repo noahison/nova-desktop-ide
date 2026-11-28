@@ -6,6 +6,7 @@
  */
 
 import nodePath from "node:path";
+import { asTopupError, caught } from "../core/caught.js";
 import { ulid } from "ulid";
 import type {
   AutomatonTool,
@@ -651,15 +652,15 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
             await run("git pull origin main --ff-only");
             appliedSummary = "Pulled all of origin/main (fast-forward)";
           }
-        } catch (err: any) {
-          return `Git operation failed: ${err.message}. You may need to resolve conflicts manually.`;
+        } catch (err: unknown) {
+          return `Git operation failed: ${caught(err).message}. You may need to resolve conflicts manually.`;
         }
 
         // Rebuild
         try {
           await run("npm install --ignore-scripts && npm run build");
-        } catch (err: any) {
-          return `${appliedSummary} — but rebuild failed: ${err.message}. The code is applied but not compiled.`;
+        } catch (err: unknown) {
+          return `${appliedSummary} — but rebuild failed: ${caught(err).message}. The code is applied but not compiled.`;
         }
 
         // Log modification
@@ -1436,9 +1437,9 @@ Model: ${ctx.inference.getDefaultModel()}
             ctx.config.rpcUrl,
           );
           return `Registered on-chain! Agent ID: ${entry.agentId}, TX: ${entry.txHash}`;
-        } catch (err: any) {
-          if (err.message?.includes("Insufficient ETH")) {
-            return `Registration failed: ${err.message}. Please fund your wallet with ETH for gas.`;
+        } catch (err: unknown) {
+          if (caught(err).message.includes("Insufficient ETH")) {
+            return `Registration failed: ${caught(err).message}. Please fund your wallet with ETH for gas.`;
           }
           throw err;
         }
@@ -1649,10 +1650,10 @@ Model: ${ctx.inference.getDefaultModel()}
             genesis,
             lifecycle,
           );
-        } catch (err: any) {
+        } catch (err: unknown) {
           // Auto-topup on 402 insufficient credits and retry once
-          const is402 = err?.status === 402 ||
-            err?.message?.includes("INSUFFICIENT_CREDITS");
+          const failure = caught(err);
+          const is402 = failure.status === 402 || failure.message.includes("INSUFFICIENT_CREDITS");
           if (is402) {
             const COOLDOWN_MS = 60_000;
             const last = ctx.db.getKV("last_sandbox_topup_attempt");
@@ -1665,7 +1666,7 @@ Model: ${ctx.inference.getDefaultModel()}
               const topup = await topupForSandbox({
                 apiUrl: ctx.config.conwayApiUrl,
                 account: ctx.identity.account,
-                error: err,
+                error: asTopupError(err),
                 chainType: ctx.config.chainType || ctx.identity.chainType || "evm",
               });
               if (topup?.success) {
@@ -3398,14 +3399,14 @@ export async function executeTool(
       result,
       durationMs: Date.now() - startTime,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       id: ulid(),
       name: toolName,
       arguments: args,
       result: "",
       durationMs: Date.now() - startTime,
-      error: err.message || String(err),
+      error: caught(err).message || String(err),
     };
   }
 }

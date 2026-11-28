@@ -8,6 +8,9 @@ import { ArrowUp, PanelLeftClose, PanelLeftOpen, MessageSquare, Paperclip, Plus 
 import DictationButton from "@/components/DictationButton";
 import SkillSuggestions from "@/components/SkillSuggestions";
 import { parseSkillSuggestions, suggestionsPath, type SkillSuggestion } from "@/lib/skill-suggestions";
+import BudgetNotice from "@/components/nova/BudgetNotice";
+import { notifyBudgetChanged } from "@/lib/budget";
+import { errorText } from "@/lib/errors";
 
 type Agent = { id:string; name:string };
 type ChatItem = { id:string; name:string };
@@ -28,8 +31,8 @@ export default function Chat() {
   const [suggestions,setSuggestions] = useState<SkillSuggestion[]>([]);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
-  useEffect(()=>{let live=true; Promise.all([apiGet<Agent[]>("/agents"),apiGet<ChatItem[]>("/chats")]).then(([a,c])=>{if(live){setAgents(a);setChats(c);setActive(c[0]?.id ?? "");}}).catch(e=>{if(live)setError(e instanceof Error?e.message:t("chat.loadFailed"));});return()=>{live=false;};},[t]);
-  useEffect(()=>{let live=true; setMessages([]);setFiles([]); if(active) Promise.all([apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(active)}`),apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(active)}`)]).then(([m,f])=>{if(live){setMessages(m);setFiles(f);}}).catch(e=>{if(live)setError(e instanceof Error?e.message:t("chat.openFailed"));});return()=>{live=false;};},[active,t]);
+  useEffect(()=>{let live=true; Promise.all([apiGet<Agent[]>("/agents"),apiGet<ChatItem[]>("/chats")]).then(([a,c])=>{if(live){setAgents(a);setChats(c);setActive(c[0]?.id ?? "");}}).catch(e=>{if(live)setError(errorText(e)||t("chat.loadFailed"));});return()=>{live=false;};},[t]);
+  useEffect(()=>{let live=true; setMessages([]);setFiles([]); if(active) Promise.all([apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(active)}`),apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(active)}`)]).then(([m,f])=>{if(live){setMessages(m);setFiles(f);}}).catch(e=>{if(live)setError(errorText(e)||t("chat.openFailed"));});return()=>{live=false;};},[active,t]);
   useEffect(()=>{const thread=threadRef.current; if(thread) thread.scrollTop=thread.scrollHeight;},[messages,busy,suggestions]);
   const suggestionText = [...messages].reverse().find((m) => m.role === "user")?.text ?? "";
   useEffect(() => {
@@ -38,12 +41,12 @@ export default function Chat() {
     return () => { live = false; };
   }, [suggestionText]);
   async function createChat() { const c=await apiPost<ChatItem>("/chats",{});setChats(list=>[c,...list]);setActive(c.id);return c.id; }
-  async function newChat(){try{setError("");await createChat();}catch(e){setError(e instanceof Error?e.message:t("chat.createFailed"));}}
-  async function rename(c:ChatItem){const name=renameName.trim();if(!name){setError(t("chat.nameRequired"));return;}try{await apiPost("/chats/rename",{id:c.id,name});setChats(list=>list.map(x=>x.id===c.id?{...x,name}:x));setRenameId("");}catch(e){setError(e instanceof Error?e.message:t("chat.renameFailed"));}}
-  async function remove(c:ChatItem){try{await apiDelete("/chats",{id:c.id});const rest=chats.filter(x=>x.id!==c.id);setChats(rest);setDeleteId("");if(active===c.id)setActive(rest[0]?.id??"");}catch(e){setError(e instanceof Error?e.message:t("chat.deleteFailed"));}}
-  async function addFiles(list:FileList|File[]){if(busy)return;setBusy(true);setError("");setUploadStatus("");try{let id=active;if(!id)id=await createChat();for(const f of Array.from(list)){const ext=f.name.split(".").pop()?.toLowerCase()??"",mime=mimeByExtension[ext];if(!mime)throw new Error(t("chat.typeUnsupported"));const image=mime.startsWith("image/");const limit=image?200000:150000000;if(f.size>limit||!f.size)throw new Error(t("chat.tooLarge",{limit:image?"200 KB":"150 MB"}));setUploadStatus(f.size>1000000?t("chat.indexing"):t("chat.processing"));const result=await apiUpload<Attachment>(id,f,mime);setUploadStatus(result.sections?t("chat.indexed",{count:result.sections}):t("chat.ready"));}setFiles(await apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(id)}`));}catch(e){setError(e instanceof Error?e.message:t("chat.attachFailed"));setUploadStatus("");}finally{setBusy(false);}}
-  async function removeFile(file:Attachment){try{await apiDelete("/chats/files",{chatId:active,id:file.id});setFiles(x=>x.filter(f=>f.id!==file.id));setDeleteFileId("");}catch(e){setError(e instanceof Error?e.message:t("chat.removeFailed"));}}
-  async function send(event:FormEvent){event.preventDefault();const text=input.trim();if(!text||busy)return;setBusy(true);setError("");let id=active;try{if(!id)id=await createChat();setInput("");setMessages(m=>[...m,{role:"user",text}]);if(messageRef.current) messageRef.current.style.height="auto";await apiPost<{answer:string;agent:{id:string;name:string}|null}>("/chat",{text,chatId:id,...(agent==="automatic"?{automatic:true}:agent?{agentId:agent}:{})});setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));}catch(e){setError(e instanceof Error?e.message:t("chat.sendFailed"));if(id){try{setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));}catch{/* Fehler bleibt sichtbar */}}}finally{setBusy(false);}}
+  async function newChat(){try{setError("");await createChat();}catch(e){setError(errorText(e)||t("chat.createFailed"));}}
+  async function rename(c:ChatItem){const name=renameName.trim();if(!name){setError(t("chat.nameRequired"));return;}try{await apiPost("/chats/rename",{id:c.id,name});setChats(list=>list.map(x=>x.id===c.id?{...x,name}:x));setRenameId("");}catch(e){setError(errorText(e)||t("chat.renameFailed"));}}
+  async function remove(c:ChatItem){try{await apiDelete("/chats",{id:c.id});const rest=chats.filter(x=>x.id!==c.id);setChats(rest);setDeleteId("");if(active===c.id)setActive(rest[0]?.id??"");}catch(e){setError(errorText(e)||t("chat.deleteFailed"));}}
+  async function addFiles(list:FileList|File[]){if(busy)return;setBusy(true);setError("");setUploadStatus("");try{let id=active;if(!id)id=await createChat();for(const f of Array.from(list)){const ext=f.name.split(".").pop()?.toLowerCase()??"",mime=mimeByExtension[ext];if(!mime)throw new Error(t("chat.typeUnsupported"));const image=mime.startsWith("image/");const limit=image?200000:150000000;if(f.size>limit||!f.size)throw new Error(t("chat.tooLarge",{limit:image?"200 KB":"150 MB"}));setUploadStatus(f.size>1000000?t("chat.indexing"):t("chat.processing"));const result=await apiUpload<Attachment>(id,f,mime);setUploadStatus(result.sections?t("chat.indexed",{count:result.sections}):t("chat.ready"));}setFiles(await apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(id)}`));}catch(e){setError(errorText(e)||t("chat.attachFailed"));setUploadStatus("");}finally{setBusy(false);}}
+  async function removeFile(file:Attachment){try{await apiDelete("/chats/files",{chatId:active,id:file.id});setFiles(x=>x.filter(f=>f.id!==file.id));setDeleteFileId("");}catch(e){setError(errorText(e)||t("chat.removeFailed"));}}
+  async function send(event:FormEvent){event.preventDefault();const text=input.trim();if(!text||busy)return;setBusy(true);setError("");let id=active;try{if(!id)id=await createChat();setInput("");setMessages(m=>[...m,{role:"user",text}]);if(messageRef.current) messageRef.current.style.height="auto";await apiPost<{answer:string;agent:{id:string;name:string}|null}>("/chat",{text,chatId:id,...(agent==="automatic"?{automatic:true}:agent?{agentId:agent}:{})});setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));}catch(e){setError(errorText(e)||t("chat.sendFailed"));if(id){try{setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));}catch{/* Fehler bleibt sichtbar */}}}finally{setBusy(false);notifyBudgetChanged();}}
   function drop(e:DragEvent){e.preventDefault();if(e.dataTransfer.files.length)void addFiles(e.dataTransfer.files);}
   function grow(event: FormEvent<HTMLTextAreaElement>) {
     const field = event.currentTarget;
@@ -69,7 +72,7 @@ export default function Chat() {
   const activeName = chats.find(c => c.id === active)?.name ?? t("chat.newChat");
   return (
     <div className="flex h-full min-h-0 bg-page" data-testid="chat-view">
-      <aside className="flex min-h-0 shrink-0 flex-col border-r border-line/70" style={{ width: sidebar.collapsed ? 56 : 232 }}>
+      <aside className="flex min-h-0 shrink-0 flex-col border-r border-line bg-panel" style={{ width: sidebar.collapsed ? 48 : 220 }}>
         <div className={`flex items-center ${sidebar.collapsed ? "justify-center" : "justify-between"} px-2 py-2`}>
           {!sidebar.collapsed && <p className="px-2 text-[12px] text-ink-3">{t("chat.yours")}</p>}
           <button type="button" title={t("chat.barTitle")} aria-label={sidebar.collapsed ? t("chat.barExpand") : t("chat.barCollapse")} aria-expanded={!sidebar.collapsed} disabled={sidebar.loading} onClick={() => void sidebar.toggle()} className="rounded-md p-1.5 text-ink-3 hover:bg-raised hover:text-ink">{sidebar.collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</button>
@@ -80,11 +83,11 @@ export default function Chat() {
         <nav aria-label={t("chat.chats")} className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
           {!sidebar.collapsed && !chats.length && <p className="px-2 py-3 text-[13px] text-ink-3">{t("chat.empty")}</p>}
           {chats.map(c => (
-            <div key={c.id} className={`rounded-lg px-2 py-1.5 ${c.id === active ? "bg-raised" : "hover:bg-raised/60"}`}>
+            <div key={c.id} className={`px-2 py-1.5 ${c.id === active ? "bg-raised" : "hover:bg-raised"}`}>
               <button className="w-full truncate text-left text-[13px] text-ink" title={c.name} aria-label={c.name} disabled={busy} onClick={() => setActive(c.id)} aria-current={c.id === active ? "page" : undefined}>{sidebar.collapsed ? <MessageSquare size={16} className="mx-auto text-ink-3" /> : c.name}</button>
               {!sidebar.collapsed && (renameId === c.id ? (
                 <div className="mt-2 space-y-2">
-                  <input aria-label={t("chat.renameLabel")} className="w-full rounded-md border border-line bg-page px-2 py-1 text-[13px] text-ink" maxLength={100} value={renameName} onChange={e => setRenameName(e.target.value)} />
+                  <input aria-label={t("chat.renameLabel")} className="w-full border border-line bg-page px-2 py-1 text-[13px] text-ink" maxLength={100} value={renameName} onChange={e => setRenameName(e.target.value)} />
                   <div className="flex gap-3 text-[12px] text-ink-2"><button disabled={busy} onClick={() => void rename(c)}>{t("chat.save")}</button><button onClick={() => setRenameId("")}>{t("chat.cancel")}</button></div>
                 </div>
               ) : deleteId === c.id ? (
@@ -129,8 +132,8 @@ export default function Chat() {
               const label = mine ? t("chat.you") : m.role === "error" ? t("chat.notice") : m.agentName ? `NOVA · ${m.agentName}` : "NOVA";
               return (
                 <article key={m.id ?? i} className={mine ? "ml-auto max-w-[min(100%,36rem)]" : "max-w-3xl"}>
-                  <p className={`mb-1 text-[11px] text-ink-3 ${mine ? "text-right" : ""} ${m.role === "error" ? "text-err" : ""}`}>{label}</p>
-                  <div className={mine ? "rounded-2xl bg-raised px-3.5 py-2 text-[15px] leading-6" : "text-[15px] leading-7 text-ink"}>
+                  <p className={`mb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-3 ${mine ? "text-right" : ""} ${m.role === "error" ? "text-err" : ""}`}>{label}</p>
+                  <div className={mine ? "bg-raised px-3 py-2 text-[14px] leading-6" : "text-[14px] leading-6 text-ink"}>
                     <Markdown text={m.text} />
                   </div>
                 </article>
@@ -140,7 +143,9 @@ export default function Chat() {
             {busy && <p className="text-[13px] text-ink-3">{t("chat.wait")}</p>}
           </div>
         </div>
-        <div id="chat-upload" className="mx-auto w-full max-w-3xl px-4 pb-4" onDragOver={e => e.preventDefault()} onDrop={drop}>
+        <div id="chat-upload" className="border-t border-line bg-panel" onDragOver={e => e.preventDefault()} onDrop={drop}>
+          <div className="mx-auto w-full max-w-3xl px-4 py-2">
+          <BudgetNotice className="mb-2 px-2" />
           {files.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {files.map(f => (
@@ -156,7 +161,7 @@ export default function Chat() {
               ))}
             </div>
           )}
-          <form id="chat-input" onSubmit={send} className="rounded-[22px] border border-line/80 bg-panel px-2 py-1.5">
+          <form id="chat-input" onSubmit={send} className="border border-line bg-page px-2 py-1">
             <label className="sr-only" htmlFor="chat-message">{t("chat.message")}</label>
             <textarea id="chat-message" ref={messageRef} rows={1} className="max-h-40 w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-ink outline-none placeholder:text-ink-3" value={input} onChange={e => setInput(e.target.value)} onInput={grow} onKeyDown={onComposerKey} maxLength={4000} aria-label={t("chat.message")} placeholder={t("chat.messagePlaceholder")} />
             <div className="flex items-center gap-1 px-1 pb-0.5">
@@ -177,6 +182,7 @@ export default function Chat() {
           </form>
           <p role="status" className="mt-1 min-h-4 px-2 text-[11px] text-ink-3">{uploadStatus}</p>
           <p className="line-clamp-2 px-2 text-[11px] leading-4 text-ink-3">{t("chat.automaticHint")} {t("chat.attachHelp")}</p>
+          </div>
         </div>
       </section>
     </div>

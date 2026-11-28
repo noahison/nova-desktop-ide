@@ -16,7 +16,7 @@ jobs:
       - run: npm ci --prefix nova-frontend --no-audit --no-fund
       - run: npm --prefix nova-frontend run build
       - run: npm --prefix nova-frontend exec vitest run
-      - run: pnpm run typecheck
+      - run: pnpm run typecheck:all
       - name: Run tests
         timeout-minutes: 10
         run: |

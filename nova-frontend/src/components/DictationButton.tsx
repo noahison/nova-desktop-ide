@@ -2,10 +2,21 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Mic } from "lucide-react";
 import { btn } from "@/components/nova/primitives";
-import { apiGet, apiPost } from "@/lib/api";
+import { ApiError, apiGet, apiPost } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { createMicrophoneCapture, type PcmCapture } from "@/lib/local-capture";
 import { composeDictation, createWebSpeechSession, DictationSession, type DictationPhase } from "@/lib/speech-dictation";
 import i18n, { speechLocale } from "@/lib/i18n";
+
+const ENGINE_ISSUES = new Set(["missing_binary", "missing_model", "invalid_override", "removed"]);
+
+/** Backend codes with a localized message; `fallback` means the local engine is unusable for now. */
+const LOCAL_FAILURES: Record<string, { code: string; fallback: boolean }> = {
+  not_configured: { code: "local-unavailable", fallback: true },
+  model_invalid: { code: "model-invalid", fallback: true },
+  busy: { code: "local-busy", fallback: false },
+  storage: { code: "storage", fallback: false },
+};
 
 export default function DictationButton({
   fieldRef,
@@ -27,6 +38,7 @@ export default function DictationButton({
   const [foreignError, setForeignError] = useState("");
   const errorCodeRef = useRef("");
   const [offline, setOffline] = useState(false);
+  const [engineIssue, setEngineIssue] = useState("");
   const options = useRef({ fieldRef, getValue, setValue, maxLength });
   options.current = { fieldRef, getValue, setValue, maxLength };
   const session = useRef<DictationSession | null>(null);
@@ -79,9 +91,13 @@ export default function DictationButton({
       if (field) { field.value = next.value; field.setSelectionRange(next.caret, next.caret); }
       if (mounted.current) { setPhase("inactive"); setErrorCode(""); setForeignError(""); }
     } catch (error) {
+      const known = error instanceof ApiError && error.code ? LOCAL_FAILURES[error.code] : undefined;
+      if (known?.fallback) localReady.current = false;
       if (mounted.current) {
         setPhase("inactive");
-        setErrorCode(""); setForeignError(error instanceof Error && error.message ? error.message : i18n.t("dictation.errors.local-failed"));
+        if (known?.fallback) setOffline(false);
+        if (known) { setForeignError(""); setErrorCode(known.code); }
+        else { setErrorCode(""); setForeignError(errorText(error) || i18n.t("dictation.errors.local-failed")); }
       }
     } finally { localMode.current = "idle"; }
   }
@@ -108,8 +124,10 @@ export default function DictationButton({
   }
   useEffect(() => {
     let alive = true;
-    apiGet<{ local?: { ready?: boolean } }>("/dictation").then((status) => {
-      if (alive && status?.local?.ready === true) { localReady.current = true; setOffline(true); }
+    apiGet<{ local?: { ready?: boolean; issue?: unknown } }>("/dictation").then((status) => {
+      if (!alive) return;
+      if (status?.local?.ready === true) { localReady.current = true; setOffline(true); }
+      else if (typeof status?.local?.issue === "string" && ENGINE_ISSUES.has(status.local.issue)) setEngineIssue(status.local.issue);
     }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -138,7 +156,7 @@ export default function DictationButton({
 
   const { t } = useTranslation();
   const appearance = compact
-    ? `grid size-8 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-raised hover:text-ink disabled:opacity-40 ${phase === "inactive" ? "" : "bg-amber/15 text-amber"}`
+    ? `grid size-8 shrink-0 place-items-center text-ink-3 transition-colors hover:bg-raised hover:text-ink disabled:opacity-40 ${phase === "inactive" ? "" : "bg-sky/15 text-sky"}`
     : phase === "active" ? btn.primary : phase === "listening" ? `${btn.ghost} border-amber text-amber` : btn.ghost;
   const error = errorCode ? t(`dictation.errors.${errorCode}`) : foreignError;
   return (
@@ -150,7 +168,7 @@ export default function DictationButton({
         data-state={phase}
         aria-pressed={phase !== "inactive"}
         aria-label={phase === "inactive" ? t("dictation.start") : t("dictation.stop")}
-        title={offline ? t("dictation.titleLocal") : t("dictation.titleWindow")}
+        title={offline ? t("dictation.titleLocal") : engineIssue ? `${t("dictation.titleWindow")} ${t(`dictation.engine.${engineIssue}`)}` : t("dictation.titleWindow")}
         disabled={disabled}
         onClick={() => {
           if (localReady.current) { void startLocal(); return; }

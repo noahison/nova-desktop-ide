@@ -3,6 +3,7 @@ import {Link} from "react-router-dom";
 import {useTranslation} from "react-i18next";
 import {ArrowRight,CheckCircle2,FileText,FolderKanban,ListTodo} from "lucide-react";
 import {apiGet} from "@/lib/api";
+import {errorText} from "@/lib/errors";
 import {formatLocale} from "@/lib/i18n";
 import {useMode} from "@/lib/mode";
 import {Bento,CardHead,IconBadge,Pill,Ring} from "@/components/nova/visual";
@@ -13,7 +14,7 @@ const FILTERS=["all","pending","running","completed","failed","blocked"] as cons
 export default function Projects(){
  const {t}=useTranslation();
  const {isPro}=useMode();const [tasks,setTasks]=useState<Task[]>([]);const [docs,setDocs]=useState<Doc[]>([]);const [error,setError]=useState("");const [loaded,setLoaded]=useState(false);const [selected,setSelected]=useState("");const [filter,setFilter]=useState("all");
- useEffect(()=>{let live=true;Promise.all([apiGet<Task[]>("/tasks"),apiGet<Doc[]>("/documents")]).then(([taskRows,d])=>{if(live){setTasks(taskRows);setDocs(d.filter(x=>x.collection==="projects"));setLoaded(true)}}).catch(e=>{if(live){setError(e instanceof Error?e.message:t("projects.unavailable"));setLoaded(true)}});return()=>{live=false}},[t]);
+ useEffect(()=>{let live=true;Promise.all([apiGet<Task[]>("/tasks"),apiGet<Doc[]>("/documents")]).then(([taskRows,d])=>{if(live){setTasks(taskRows);setDocs(d.filter(x=>x.collection==="projects"));setLoaded(true)}}).catch(e=>{if(live){setError(errorText(e)||t("projects.unavailable"));setLoaded(true)}});return()=>{live=false}},[t]);
  const chosen=docs.find(d=>d.id===selected);const done=tasks.filter(task=>task.status==="completed").length;const pct=tasks.length?Math.round(done/tasks.length*100):0;const visible=useMemo(()=>filter==="all"?tasks:tasks.filter(task=>task.status===filter),[tasks,filter]);
  const statusLabel=(status:string)=>t(`projects.status.${status}`,{defaultValue:status});
  return <div className="space-y-6"><PageHeader eyebrow={t("projects.eyebrow")} title={t("projects.title")} description={t("projects.description")} actions={<Link to="/knowledge" className={btn.ghost}>{t("nav.knowledge")} <ArrowRight className="size-4"/></Link>}/>{error&&<p role="alert" className="text-err">{error}</p>}

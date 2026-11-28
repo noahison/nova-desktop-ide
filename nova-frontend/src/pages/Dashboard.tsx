@@ -3,6 +3,7 @@ import {Link, useNavigate} from "react-router-dom";
 import {useTranslation} from "react-i18next";
 import {Activity, ArrowRight, Bot, CircleCheck, Coins, FolderKanban, MessageSquare, Newspaper, ShieldCheck, Sparkles, Zap} from "lucide-react";
 import {apiGet} from "@/lib/api";
+import {errorText} from "@/lib/errors";
 import {useMode} from "@/lib/mode";
 import {btn} from "@/components/nova/primitives";
 import {Bento, CardHead, IconBadge, Pill, Ring, StatCard, ThickBar} from "@/components/nova/visual";
@@ -18,7 +19,7 @@ export default function Dashboard(){
  const {t}=useTranslation();
  const {isPro}=useMode(); const navigate=useNavigate();
  const [status,setStatus]=useState<Status|null>(null); const [logs,setLogs]=useState<Log[]>([]); const [agents,setAgents]=useState<Agent[]>([]); const [tasks,setTasks]=useState<Task[]>([]); const [docs,setDocs]=useState<Doc[]>([]); const [error,setError]=useState(""); const [q,setQ]=useState(""); const [loaded,setLoaded]=useState(false);
- useEffect(()=>{let alive=true;const refresh=async()=>{try{const [s,l,a,taskRows,d]=await Promise.all([apiGet<Status>("/status"),apiGet<Log[]>("/logs"),apiGet<Agent[]>("/agents"),apiGet<Task[]>("/tasks"),apiGet<Doc[]>("/documents")]);if(alive){setStatus(s);setLogs(l);setAgents(a);setTasks(taskRows);setDocs(d.filter(x=>x.collection==="projects"));setError("");setLoaded(true)}}catch(e){if(alive){setError(e instanceof Error?e.message:t("dashboard.unavailable"));setLoaded(true)}}};void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>{alive=false;window.clearInterval(timer)}},[t]);
+ useEffect(()=>{let alive=true;const refresh=async()=>{try{const [s,l,a,taskRows,d]=await Promise.all([apiGet<Status>("/status"),apiGet<Log[]>("/logs"),apiGet<Agent[]>("/agents"),apiGet<Task[]>("/tasks"),apiGet<Doc[]>("/documents")]);if(alive){setStatus(s);setLogs(l);setAgents(a);setTasks(taskRows);setDocs(d.filter(x=>x.collection==="projects"));setError("");setLoaded(true)}}catch(e){if(alive){setError(errorText(e)||t("dashboard.unavailable"));setLoaded(true)}}};void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>{alive=false;window.clearInterval(timer)}},[t]);
  const completed=tasks.filter(task=>task.status==="completed").length;const pct=tasks.length?Math.round(completed/tasks.length*100):0;const budget=status?.monthlyLimitUsd?Math.min(100,Math.round(status.monthlyEstimatedUsd/status.monthlyLimitUsd*100)):0;
  function ask(e:FormEvent){e.preventDefault();if(q.trim())navigate(`/chat?q=${encodeURIComponent(q.trim())}`)}
  const quick=[{icon:Bot,label:t("dashboard.assistants"),value:loaded&&!error?String(agents.length):"—",to:"/assistants"},{icon:FolderKanban,label:t("dashboard.docs"),value:loaded&&!error?String(docs.length):"—",to:"/projects"},{icon:MessageSquare,label:t("dashboard.tasks"),value:loaded&&!error?String(tasks.length):"—",to:"/chat"}];

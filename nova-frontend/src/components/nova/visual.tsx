@@ -1,7 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useMode } from "@/lib/mode";
 import type { Tone } from "@/components/nova/primitives";
 
 export const HUES = {
@@ -43,20 +42,19 @@ export function Bento({
       type={as === "button" ? "button" : undefined}
       onClick={onClick}
       data-testid={testId}
-      className={cn("bento animate-fade-up p-6 text-left", hover && "bento-hover cursor-pointer", glow && "glow-hero", className)}
+      className={cn("bento animate-fade-up p-4 text-left", hover && "bento-hover cursor-pointer", glow && "glow-hero", className)}
     >
       {children}
     </Tag>
   );
 }
 
-export function CardHead({ title, icon: Icon, action, hue = "neutral" }: { title: string; icon?: LucideIcon; action?: ReactNode; hue?: Hue }) {
-  const { isPro } = useMode();
+export function CardHead({ title, icon: Icon, action }: { title: string; icon?: LucideIcon; action?: ReactNode; hue?: Hue }) {
   return (
-    <div className="mb-6 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-3">
-        {Icon && <IconBadge icon={Icon} hue={hue} size={isPro ? "sm" : "md"} />}
-        <h3 className={cn("font-semibold tracking-[-0.01em] text-ink", isPro ? "text-[16px]" : "text-[21px]")}>{title}</h3>
+    <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        {Icon && <Icon className="size-3.5 text-ink-3" strokeWidth={1.6} />}
+        <h3 className="text-[13px] font-medium text-ink">{title}</h3>
       </div>
       {action}
     </div>

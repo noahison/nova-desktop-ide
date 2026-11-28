@@ -23,7 +23,7 @@ function NotFound() {
     <div className="py-20" data-testid="not-found">
       <div className="micro-label mb-2">404</div>
       <h1 className="text-[24px] font-medium">{t("shell.missingTitle")}</h1>
-      <Link to="/" className="mt-4 inline-block text-[13px] text-amber hover:underline" data-testid="not-found-home-link">
+      <Link to="/" className="mt-4 inline-block text-[13px] text-ink-2 hover:text-ink" data-testid="not-found-home-link">
         {t("shell.missingHome")}
       </Link>
     </div>
@@ -42,7 +42,7 @@ function ShellRoutes() {
         <Route path="/pulse" element={<Pulse />} />
         <Route path="/knowledge" element={<Knowledge />} />
         <Route path="/orchestrator" element={<ProOnly label={t("nav.orchestrator")}><Orchestrator /></ProOnly>} />
-        <Route path="/automation" element={<ProOnly label={t("nav.automation")}><Automation /></ProOnly>} />
+        <Route path="/automation" element={<Automation />} />
         <Route path="/prompts" element={<ProOnly label={t("nav.prompts")}><PromptStudio /></ProOnly>} />
         <Route path="/code" element={<CodeAgent />} />
         <Route path="/routing" element={<ProOnly label={t("nav.routing")}><Routing /></ProOnly>} />

@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell, Tray } from "electron";
 import { isDevToolsToggle } from "./devtools.js";
 import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
-import { fork, type ChildProcess } from "node:child_process";
+import { sendToBackend, startBackend } from "./backend-process.js";
+import type { SafeStorageLike } from "./vault-bridge.js";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,7 +37,7 @@ function updateTray(): void {
   tray?.setContextMenu(Menu.buildFromTemplate([
     {label: copy.open, click: showWindow},
     {type: "separator"},
-    {label: copy.background, type: "checkbox", checked: monitorActive, click: item => { if (backend?.connected) backend.send({type: "desktop-monitor-set", active: item.checked}); }},
+    {label: copy.background, type: "checkbox", checked: monitorActive, click: item => { if (backend) sendToBackend(backend, {type: "desktop-monitor-set", active: item.checked}); }},
     {type: "separator"},
     {label: copy.quit, click: () => { stopping = true; app.quit(); }},
   ]));
@@ -68,58 +70,32 @@ function writeSmokeResult(result: Record<string, unknown>): void {
   }
 }
 
-function startBackend(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-    mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
-    const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
-    const child = fork(path.join(appRoot, "dist", "desktop-backend.js"), [], {
-      execPath: process.execPath,
-      cwd: app.getPath("userData"),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", AUTOMATON_USER_DATA_DIR: app.getPath("userData"), AUTOMATON_DESKTOP_TOKEN: token, AUTOMATON_DESKTOP_SMOKE_TEST: smokeTest ? "1" : "0", AUTOMATON_WHISPER_DIR: whisperDir },
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-    });
-    backend = child;
-    let settled = false;
-    const timer = setTimeout(() => finish(new Error("Der Hintergrunddienst ist nicht rechtzeitig gestartet.")), 15_000);
-    function finish(error?: Error, port?: number) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) { child.kill(); reject(error); } else resolve(port!);
-    }
-    child.on("error", () => finish(new Error("Der Hintergrunddienst konnte nicht gestartet werden.")));
-    child.on("exit", () => {
-      if (!settled) finish(new Error("Der Hintergrunddienst wurde unerwartet beendet."));
-      else if (!stopping) { dialog.showErrorBox("Local Agent Command Center", "Der Hintergrunddienst wurde beendet. Bitte starte die App neu."); app.quit(); }
-    });
-    child.on("message", (message: unknown) => {
-      if (typeof message !== "object" || message === null) return;
-      const value = message as { type?: unknown; port?: unknown; sqliteVerified?: unknown; vaultVerified?: unknown; id?: unknown; operation?: unknown; value?: unknown; status?: {active?: unknown}; message?: unknown };
-      if (value.type === "desktop-monitor-status" && typeof value.status?.active === "boolean") { monitorActive = value.status.active; updateTray(); return; }
-      if (value.type === "desktop-notification" && typeof value.message === "string" && value.message.length <= 200 && Notification.isSupported()) { new Notification({title: "Automaton", body: value.message}).show(); return; }
-      if (value.type === "vault-request" && typeof value.id === "string" && /^[a-f0-9]{32}$/.test(value.id)) {
-        const reply = (result: unknown, ok: boolean) => { if (child.connected) child.send({ type: "vault-response", id: value.id, ok, result }); };
-        try {
-          const available = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
-          if (value.operation === "available") reply(available, true);
-          else if (!available) throw new Error("Secure OS storage unavailable");
-          else if (value.operation === "encrypt" && typeof value.value === "string" && value.value.length <= 512) reply(safeStorage.encryptString(value.value).toString("base64"), true);
-          else if (value.operation === "decrypt" && typeof value.value === "string" && value.value.length <= 16384 && /^[A-Za-z0-9+/]+={0,2}$/.test(value.value)) reply(safeStorage.decryptString(Buffer.from(value.value, "base64")), true);
-          else throw new Error("Invalid vault request");
-        } catch { reply(null, false); }
-        return;
-      }
-      if (value.type === "desktop-ready" && typeof value.port === "number" && Number.isInteger(value.port) && value.port > 0 && value.port <= 65535) {
-        if (smokeTest && (value.sqliteVerified !== true || value.vaultVerified !== true)) finish(new Error("SQLite or safeStorage self-test failed"));
-        else finish(undefined, value.port);
-      }
-    });
+const vaultStorage: SafeStorageLike = {
+  isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+  selectedStorageBackend: () => process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : undefined,
+  encryptString: (value) => safeStorage.encryptString(value),
+  decryptString: (value) => safeStorage.decryptString(value),
+};
+
+async function launchBackend(): Promise<number> {
+  const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
+  const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
+  const { child, ready } = startBackend({ appRoot, userData: app.getPath("userData"), token, whisperDir, smokeTest, storage: vaultStorage }, {
+    onMonitorStatus: (active) => { monitorActive = active; updateTray(); },
+    onNotification: (message) => { if (Notification.isSupported()) new Notification({ title: "Automaton", body: message }).show(); },
+    onExit: () => {
+      if (stopping) return;
+      dialog.showErrorBox("Local Agent Command Center", "Der Hintergrunddienst wurde beendet. Bitte starte die App neu.");
+      app.quit();
+    },
   });
+  backend = child;
+  return ready;
 }
 
 async function start(): Promise<void> {
-  const port = await startBackend();
+  const port = await launchBackend();
   const url = `http://127.0.0.1:${port}/${token}`;
   window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { preload: path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.js"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true } });
   if (!smokeTest) {

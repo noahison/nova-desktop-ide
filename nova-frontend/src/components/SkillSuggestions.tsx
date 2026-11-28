@@ -17,7 +17,7 @@ export default function SkillSuggestions({ items, disabled, onPick }: { items: S
           key={item.id}
           type="button"
           disabled={disabled}
-          className="rounded-full border border-line/80 px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
+          className="rounded-sm border border-line px-2 py-0.5 font-mono text-[11px] text-ink-2 transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
           aria-label={t("chat.suggestions.apply", { label: item.label })}
           onClick={() => onPick(item.prompt)}
         >

@@ -1,7 +1,9 @@
 import { afterEach } from "vitest";
 import i18n from "./lib/i18n";
+import { queryClient } from "./lib/queryClient";
 
 afterEach(async () => {
+  queryClient.clear();
   if (!i18n.resolvedLanguage?.startsWith("de")) await i18n.changeLanguage("de");
   try { window.localStorage.removeItem("nova.locale"); } catch { /* some tests replace localStorage */ }
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiGet, apiPost } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { btn } from "@/components/nova/primitives";
 import DictationButton from "@/components/DictationButton";
 import SkillSuggestions from "@/components/SkillSuggestions";
@@ -50,7 +51,7 @@ export default function WorkflowPrompt({ onSaved }: { onSaved: (workflow: Genera
   }, [prompt]);
   const examples = examplesFrom(t("workflow.examples", { returnObjects: true }));
   function show(error: unknown): string {
-    const text = error instanceof Error ? error.message : "";
+    const text = errorText(error);
     if (!text || text === INCOMPLETE_WORKFLOW_MESSAGE) return t("workflow.incomplete");
     return text;
   }
@@ -70,10 +71,10 @@ export default function WorkflowPrompt({ onSaved }: { onSaved: (workflow: Genera
     } finally { setBusy(false); }
   }
   return (
-    <section id="workflow-prompt" aria-label={t("workflow.region")} className="border-b border-line bg-panel px-4 py-4" data-testid="workflow-prompt">
-      <label className="block text-sm font-medium text-ink" htmlFor="workflow-prompt-input">{t("workflow.title")}</label>
-      <p className="mb-3 mt-1 text-sm text-ink-2">{t("workflow.body")}</p>
-      <textarea ref={promptRef} id="workflow-prompt-input" className="min-h-20 w-full rounded-lg border border-line bg-page p-3 text-sm text-ink" placeholder={t("workflow.placeholder")} maxLength={2000} value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} />
+    <section id="workflow-prompt" aria-label={t("workflow.region")} className="border-b border-line bg-panel px-4 py-3" data-testid="workflow-prompt">
+      <label className="block text-[13px] font-medium text-ink" htmlFor="workflow-prompt-input">{t("workflow.title")}</label>
+      <p className="mb-2 mt-1 text-[13px] text-ink-3">{t("workflow.body")}</p>
+      <textarea ref={promptRef} id="workflow-prompt-input" className="min-h-16 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none focus:border-sky/50" placeholder={t("workflow.placeholder")} maxLength={2000} value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {examples.map(example => <button key={example} type="button" className={btn.ghost} disabled={busy} onClick={() => setPrompt(example)}>{example}</button>)}
         <SkillSuggestions items={routines} disabled={busy} onPick={setPrompt} />

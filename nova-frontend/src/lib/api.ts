@@ -9,16 +9,31 @@ function apiBase(): string {
   }
   return `/${match[1]}/api`;
 }
+function field(body: unknown, key: string): string | undefined {
+  if (!body || typeof body !== "object" || !(key in body)) return undefined;
+  const value = (body as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/** Budget failures carry a machine-readable reason, so they can be shown in the UI language. */
+function localizedMessage(status: number, body: unknown): string {
+  const reason = field(body, "code") === "budget_error" ? field(body, "reason") : undefined;
+  if (reason && i18n.exists(`budget.reasons.${reason}`)) return i18n.t(`budget.reasons.${reason}`);
+  return field(body, "error") ?? i18n.t("api.failed", { status });
+}
+
 export class ApiError extends Error {
   status: number;
   body: unknown;
   constructor(status: number, body: unknown) {
-    const message = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : i18n.t("api.failed", { status });
-    super(message);
+    super(localizedMessage(status, body));
     this.name = "ApiError";
     this.status = status;
     this.body = body;
   }
+  /** Stable backend error code such as `budget_error`, `not_configured` or `busy`. */
+  get code(): string | undefined { return field(this.body, "code"); }
+  get reason(): string | undefined { return field(this.body, "reason"); }
 }
 async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
   if (!/^\/[a-z0-9/_-]+(?:\?[^#]*)?$/.test(path)) throw new Error(i18n.t("api.path"));

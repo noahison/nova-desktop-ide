@@ -12,6 +12,56 @@ import path from "path";
 import os from "node:os";
 
 type DatabaseType = BetterSqlite3.Database;
+
+/** One SQLite value. JSON stays inside TEXT columns and is parsed separately. */
+type SqlValue = string | number | bigint | Buffer | null;
+type SqlRow = Record<string, SqlValue | undefined>;
+
+function sqlString(row: SqlRow, key: string): string {
+  const value = row[key];
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "bigint") return String(value);
+  return "";
+}
+
+function sqlStringOrUndefined(row: SqlRow, key: string): string | undefined {
+  return row[key] == null ? undefined : sqlString(row, key);
+}
+
+function sqlStringOrNull(row: SqlRow, key: string): string | null {
+  return row[key] == null ? null : sqlString(row, key);
+}
+
+function sqlNumber(row: SqlRow, key: string): number {
+  const value = row[key];
+  if (typeof value === "number") return value;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) return Number(value);
+  return 0;
+}
+
+function sqlNumberOrUndefined(row: SqlRow, key: string): number | undefined {
+  return row[key] == null ? undefined : sqlNumber(row, key);
+}
+
+function sqlNumberOrNull(row: SqlRow, key: string): number | null {
+  return row[key] == null ? null : sqlNumber(row, key);
+}
+
+function sqlFlag(row: SqlRow, key: string): boolean {
+  const value = row[key];
+  return value === 1 || value === "1";
+}
+
+/** A child row as stored, before it is mapped onto `ChildAutomaton`. */
+export interface StoredChildRow {
+  id: string;
+  name: string;
+  sandbox_id: string;
+  status: string;
+  created_at: string;
+  last_checked: string | null;
+}
 import type {
   AutomatonDatabase,
   AgentTurn,
@@ -155,14 +205,14 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
       .prepare(
         "SELECT * FROM turns ORDER BY timestamp DESC LIMIT ?",
       )
-      .all(limit) as any[];
+      .all(limit) as SqlRow[];
     return rows.map(deserializeTurn).reverse();
   };
 
   const getTurnById = (id: string): AgentTurn | undefined => {
     const row = db
       .prepare("SELECT * FROM turns WHERE id = ?")
-      .get(id) as any | undefined;
+      .get(id) as SqlRow | undefined;
     return row ? deserializeTurn(row) : undefined;
   };
 
@@ -196,7 +246,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
   const getToolCallsForTurn = (turnId: string): ToolCallResult[] => {
     const rows = db
       .prepare("SELECT * FROM tool_calls WHERE turn_id = ?")
-      .all(turnId) as any[];
+      .all(turnId) as SqlRow[];
     return rows.map(deserializeToolCall);
   };
 
@@ -205,7 +255,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
   const getHeartbeatEntries = (): HeartbeatEntry[] => {
     const rows = db
       .prepare("SELECT * FROM heartbeat_entries")
-      .all() as any[];
+      .all() as SqlRow[];
     return rows.map(deserializeHeartbeatEntry);
   };
 
@@ -253,7 +303,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
       .prepare(
         "SELECT * FROM transactions ORDER BY created_at DESC LIMIT ?",
       )
-      .all(limit) as any[];
+      .all(limit) as SqlRow[];
     return rows.map(deserializeTransaction).reverse();
   };
 
@@ -262,7 +312,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
   const getInstalledTools = (): InstalledTool[] => {
     const rows = db
       .prepare("SELECT * FROM installed_tools WHERE enabled = 1")
-      .all() as any[];
+      .all() as SqlRow[];
     return rows.map(deserializeInstalledTool);
   };
 
@@ -310,7 +360,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
       .prepare(
         "SELECT * FROM modifications ORDER BY timestamp DESC LIMIT ?",
       )
-      .all(limit) as any[];
+      .all(limit) as SqlRow[];
     return rows.map(deserializeModification).reverse();
   };
 
@@ -346,14 +396,14 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
     const query = enabledOnly
       ? "SELECT * FROM skills WHERE enabled = 1"
       : "SELECT * FROM skills";
-    const rows = db.prepare(query).all() as any[];
+    const rows = db.prepare(query).all() as SqlRow[];
     return rows.map(deserializeSkill);
   };
 
   const getSkillByName = (name: string): Skill | undefined => {
     const row = db
       .prepare("SELECT * FROM skills WHERE name = ?")
-      .get(name) as any | undefined;
+      .get(name) as SqlRow | undefined;
     return row ? deserializeSkill(row) : undefined;
   };
 
@@ -383,14 +433,14 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
   const getChildren = (): ChildAutomaton[] => {
     const rows = db
       .prepare("SELECT * FROM children ORDER BY created_at DESC")
-      .all() as any[];
+      .all() as SqlRow[];
     return rows.map(deserializeChild);
   };
 
   const getChildById = (id: string): ChildAutomaton | undefined => {
     const row = db
       .prepare("SELECT * FROM children WHERE id = ?")
-      .get(id) as any | undefined;
+      .get(id) as SqlRow | undefined;
     return row ? deserializeChild(row) : undefined;
   };
 
@@ -423,7 +473,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
   const getRegistryEntry = (): RegistryEntry | undefined => {
     const row = db
       .prepare("SELECT * FROM registry LIMIT 1")
-      .get() as any | undefined;
+      .get() as SqlRow | undefined;
     return row ? deserializeRegistry(row) : undefined;
   };
 
@@ -462,7 +512,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
       ? "SELECT * FROM reputation WHERE to_agent = ? ORDER BY created_at DESC"
       : "SELECT * FROM reputation ORDER BY created_at DESC";
     const params = agentAddress ? [agentAddress] : [];
-    const rows = db.prepare(query).all(...params) as any[];
+    const rows = db.prepare(query).all(...params) as SqlRow[];
     return rows.map(deserializeReputation);
   };
 
@@ -486,7 +536,7 @@ export function createDatabase(dbPath: string = path.join(process.env.AUTOMATON_
       .prepare(
         "SELECT * FROM inbox_messages WHERE processed_at IS NULL ORDER BY received_at ASC LIMIT ?",
       )
-      .all(limit) as any[];
+      .all(limit) as SqlRow[];
     return rows.map(deserializeInboxMessage);
   };
 
@@ -794,19 +844,19 @@ export function getPolicyDecisions(
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   const rows = db
     .prepare(`SELECT * FROM policy_decisions ${where} ORDER BY created_at DESC`)
-    .all(...params) as any[];
+    .all(...params) as SqlRow[];
 
   return rows.map((row) => ({
-    id: row.id,
-    turnId: row.turn_id,
-    toolName: row.tool_name,
-    toolArgsHash: row.tool_args_hash,
-    riskLevel: row.risk_level as RiskLevel,
-    decision: row.decision as PolicyAction,
-    rulesEvaluated: row.rules_evaluated,
-    rulesTriggered: row.rules_triggered,
-    reason: row.reason,
-    latencyMs: row.latency_ms,
+    id: sqlString(row, "id"),
+    turnId: sqlStringOrNull(row, "turn_id"),
+    toolName: sqlString(row, "tool_name"),
+    toolArgsHash: sqlString(row, "tool_args_hash"),
+    riskLevel: sqlString(row, "risk_level") as RiskLevel,
+    decision: sqlString(row, "decision") as PolicyAction,
+    rulesEvaluated: sqlString(row, "rules_evaluated"),
+    rulesTriggered: sqlString(row, "rules_triggered"),
+    reason: sqlString(row, "reason"),
+    latencyMs: sqlNumber(row, "latency_ms"),
   }));
 }
 
@@ -890,7 +940,7 @@ export function insertGoal(
 export function getGoalById(db: DatabaseType, id: string): GoalRow | undefined {
   const row = db
     .prepare("SELECT * FROM goals WHERE id = ?")
-    .get(id) as any | undefined;
+    .get(id) as SqlRow | undefined;
   return row ? deserializeGoalRow(row) : undefined;
 }
 
@@ -904,7 +954,7 @@ export function updateGoalStatus(db: DatabaseType, id: string, status: GoalStatu
 export function getActiveGoals(db: DatabaseType): GoalRow[] {
   const rows = db
     .prepare("SELECT * FROM goals WHERE status = 'active' ORDER BY created_at ASC")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeGoalRow);
 }
 
@@ -965,7 +1015,7 @@ export function insertTask(
 export function getTaskById(db: DatabaseType, id: string): TaskGraphRow | undefined {
   const row = db
     .prepare("SELECT * FROM task_graph WHERE id = ?")
-    .get(id) as any | undefined;
+    .get(id) as SqlRow | undefined;
   return row ? deserializeTaskGraphRow(row) : undefined;
 }
 
@@ -1002,14 +1052,14 @@ export function getReadyTasks(db: DatabaseType): TaskGraphRow[] {
          WHERE d.status IS NULL OR d.status != 'completed'
        )
      ORDER BY t.priority DESC, t.created_at ASC`,
-  ).all() as any[];
+  ).all() as SqlRow[];
   return rows.map(deserializeTaskGraphRow);
 }
 
 export function getTasksByGoal(db: DatabaseType, goalId: string): TaskGraphRow[] {
   const rows = db
     .prepare("SELECT * FROM task_graph WHERE goal_id = ? ORDER BY priority DESC, created_at ASC")
-    .all(goalId) as any[];
+    .all(goalId) as SqlRow[];
   return rows.map(deserializeTaskGraphRow);
 }
 
@@ -1047,14 +1097,14 @@ export function insertEvent(
 export function getRecentEvents(db: DatabaseType, agentAddress: string, limit: number = 50): EventStreamRow[] {
   const rows = db
     .prepare("SELECT * FROM event_stream WHERE agent_address = ? ORDER BY created_at DESC LIMIT ?")
-    .all(agentAddress, limit) as any[];
+    .all(agentAddress, limit) as SqlRow[];
   return rows.map(deserializeEventStreamRow).reverse();
 }
 
 export function getEventsByGoal(db: DatabaseType, goalId: string, limit: number = 200): EventStreamRow[] {
   const rows = db
     .prepare("SELECT * FROM event_stream WHERE goal_id = ? ORDER BY created_at ASC LIMIT ?")
-    .all(goalId, limit) as any[];
+    .all(goalId, limit) as SqlRow[];
   return rows.map(deserializeEventStreamRow);
 }
 
@@ -1067,12 +1117,12 @@ export function getEventsByType(
   if (since) {
     const rows = db
       .prepare("SELECT * FROM event_stream WHERE type = ? AND created_at >= ? ORDER BY created_at ASC LIMIT ?")
-      .all(type, since, limit) as any[];
+      .all(type, since, limit) as SqlRow[];
     return rows.map(deserializeEventStreamRow);
   }
   const rows = db
     .prepare("SELECT * FROM event_stream WHERE type = ? ORDER BY created_at ASC LIMIT ?")
-    .all(type, limit) as any[];
+    .all(type, limit) as SqlRow[];
   return rows.map(deserializeEventStreamRow);
 }
 
@@ -1122,7 +1172,7 @@ export function getKnowledgeByCategory(
     .prepare(
       "SELECT * FROM knowledge_store WHERE category = ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY confidence DESC, last_verified DESC LIMIT ?",
     )
-    .all(category, now, limit) as any[];
+    .all(category, now, limit) as SqlRow[];
   return rows.map(deserializeKnowledgeStoreRow);
 }
 
@@ -1139,14 +1189,14 @@ export function searchKnowledge(
       .prepare(
         "SELECT * FROM knowledge_store WHERE category = ? AND (key LIKE ? OR content LIKE ?) AND (expires_at IS NULL OR expires_at >= ?) ORDER BY confidence DESC, last_verified DESC LIMIT ?",
       )
-      .all(category, like, like, now, limit) as any[];
+      .all(category, like, like, now, limit) as SqlRow[];
     return rows.map(deserializeKnowledgeStoreRow);
   }
   const rows = db
     .prepare(
       "SELECT * FROM knowledge_store WHERE (key LIKE ? OR content LIKE ?) AND (expires_at IS NULL OR expires_at >= ?) ORDER BY confidence DESC, last_verified DESC LIMIT ?",
     )
-    .all(like, like, now, limit) as any[];
+    .all(like, like, now, limit) as SqlRow[];
   return rows.map(deserializeKnowledgeStoreRow);
 }
 
@@ -1195,14 +1245,14 @@ export function deleteKnowledge(db: DatabaseType, id: string): void {
 export function getHeartbeatSchedule(db: DatabaseType): HeartbeatScheduleRow[] {
   const rows = db
     .prepare("SELECT * FROM heartbeat_schedule ORDER BY priority ASC")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeHeartbeatScheduleRow);
 }
 
 export function getHeartbeatTask(db: DatabaseType, taskName: string): HeartbeatScheduleRow | undefined {
   const row = db
     .prepare("SELECT * FROM heartbeat_schedule WHERE task_name = ?")
-    .get(taskName) as any | undefined;
+    .get(taskName) as SqlRow | undefined;
   return row ? deserializeHeartbeatScheduleRow(row) : undefined;
 }
 
@@ -1289,7 +1339,7 @@ export function getHeartbeatHistory(db: DatabaseType, taskName: string, limit = 
     .prepare(
       "SELECT * FROM heartbeat_history WHERE task_name = ? ORDER BY started_at DESC LIMIT ?",
     )
-    .all(taskName, limit) as any[];
+    .all(taskName, limit) as SqlRow[];
   return rows.map(deserializeHeartbeatHistoryRow);
 }
 
@@ -1337,14 +1387,14 @@ export function consumeNextWakeEvent(db: DatabaseType): WakeEventRow | undefined
      SET consumed_at = datetime('now')
      WHERE id = (SELECT id FROM wake_events WHERE consumed_at IS NULL ORDER BY id ASC LIMIT 1)
      RETURNING *`,
-  ).get() as any | undefined;
+  ).get() as SqlRow | undefined;
   return row ? deserializeWakeEventRow(row) : undefined;
 }
 
 export function getUnconsumedWakeEvents(db: DatabaseType): WakeEventRow[] {
   const rows = db.prepare(
     "SELECT * FROM wake_events WHERE consumed_at IS NULL ORDER BY id ASC",
-  ).all() as any[];
+  ).all() as SqlRow[];
   return rows.map(deserializeWakeEventRow);
 }
 
@@ -1383,7 +1433,7 @@ export function pruneExpiredDedupKeys(db: DatabaseType): number {
 export function isDeduplicated(db: DatabaseType, key: string): boolean {
   const row = db.prepare(
     "SELECT 1 FROM heartbeat_dedup WHERE dedup_key = ? AND expires_at >= datetime('now')",
-  ).get(key) as any | undefined;
+  ).get(key) as SqlRow | undefined;
   return !!row;
 }
 
@@ -1401,11 +1451,11 @@ export function claimInboxMessages(db: DatabaseType, limit: number): InboxMessag
        WHERE status = 'received' AND retry_count < max_retries
        ORDER BY received_at ASC
        LIMIT ?`,
-    ).all(limit) as any[];
+    ).all(limit) as SqlRow[];
 
     if (rows.length === 0) return [];
 
-    const ids = rows.map((r: any) => r.id);
+    const ids = rows.map((entry) => sqlString(entry, "id"));
     const placeholders = ids.map(() => '?').join(',');
     db.prepare(
       `UPDATE inbox_messages
@@ -1414,18 +1464,18 @@ export function claimInboxMessages(db: DatabaseType, limit: number): InboxMessag
     ).run(...ids);
 
     // Return rows with updated retry_count
-    return rows.map((row: any) => ({
-      id: row.id,
-      fromAddress: row.from_address,
-      content: row.content,
-      receivedAt: row.received_at,
-      processedAt: row.processed_at ?? null,
-      replyTo: row.reply_to ?? null,
-      toAddress: row.to_address ?? null,
-      rawContent: row.raw_content ?? null,
-      status: 'in_progress' as const,
-      retryCount: (row.retry_count ?? 0) + 1,
-      maxRetries: row.max_retries ?? 3,
+    return rows.map((row) => ({
+      id: sqlString(row, "id"),
+      fromAddress: sqlString(row, "from_address"),
+      content: sqlString(row, "content"),
+      receivedAt: sqlString(row, "received_at"),
+      processedAt: sqlStringOrNull(row, "processed_at"),
+      replyTo: sqlStringOrNull(row, "reply_to"),
+      toAddress: sqlStringOrNull(row, "to_address"),
+      rawContent: sqlStringOrNull(row, "raw_content"),
+      status: "in_progress" as const,
+      retryCount: sqlNumber(row, "retry_count") + 1,
+      maxRetries: row.max_retries == null ? 3 : sqlNumber(row, "max_retries"),
     }));
   });
 
@@ -1505,186 +1555,186 @@ function validateAgentState(value: string | undefined): AgentState {
 
 // ─── Deserializers ─────────────────────────────────────────────
 
-function deserializeTurn(row: any): AgentTurn {
+function deserializeTurn(row: SqlRow): AgentTurn {
   return {
-    id: row.id,
-    timestamp: row.timestamp,
-    state: row.state,
-    input: row.input ?? undefined,
-    inputSource: row.input_source ?? undefined,
-    thinking: row.thinking,
-    toolCalls: safeJsonParse(row.tool_calls || "[]", [] as ToolCallResult[], "deserializeTurn.toolCalls"),
-    tokenUsage: safeJsonParse(row.token_usage || "{}", {} as any, "deserializeTurn.tokenUsage"),
-    costCents: row.cost_cents,
+    id: sqlString(row, "id"),
+    timestamp: sqlString(row, "timestamp"),
+    state: sqlString(row, "state") as AgentTurn["state"],
+    input: sqlStringOrUndefined(row, "input"),
+    inputSource: sqlStringOrUndefined(row, "input_source") as AgentTurn["inputSource"],
+    thinking: sqlString(row, "thinking"),
+    toolCalls: safeJsonParse(sqlString(row, "tool_calls") || "[]", [] as ToolCallResult[], "deserializeTurn.toolCalls"),
+    tokenUsage: safeJsonParse(sqlString(row, "token_usage") || "{}", { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, "deserializeTurn.tokenUsage"),
+    costCents: sqlNumber(row, "cost_cents"),
   };
 }
 
-function deserializeToolCall(row: any): ToolCallResult {
+function deserializeToolCall(row: SqlRow): ToolCallResult {
   return {
-    id: row.id,
-    name: row.name,
-    arguments: safeJsonParse(row.arguments || "{}", {} as Record<string, unknown>, "deserializeToolCall.arguments"),
-    result: row.result,
-    durationMs: row.duration_ms,
-    error: row.error ?? undefined,
+    id: sqlString(row, "id"),
+    name: sqlString(row, "name"),
+    arguments: safeJsonParse(sqlString(row, "arguments") || "{}", {} as Record<string, unknown>, "deserializeToolCall.arguments"),
+    result: sqlString(row, "result"),
+    durationMs: sqlNumber(row, "duration_ms"),
+    error: sqlStringOrUndefined(row, "error"),
   };
 }
 
-function deserializeHeartbeatEntry(row: any): HeartbeatEntry {
+function deserializeHeartbeatEntry(row: SqlRow): HeartbeatEntry {
   return {
-    name: row.name,
-    schedule: row.schedule,
-    task: row.task,
-    enabled: !!row.enabled,
-    lastRun: row.last_run ?? undefined,
-    nextRun: row.next_run ?? undefined,
-    params: safeJsonParse(row.params || "{}", {} as Record<string, unknown>, "deserializeHeartbeatEntry.params"),
+    name: sqlString(row, "name"),
+    schedule: sqlString(row, "schedule"),
+    task: sqlString(row, "task"),
+    enabled: sqlFlag(row, "enabled"),
+    lastRun: sqlStringOrUndefined(row, "last_run"),
+    nextRun: sqlStringOrUndefined(row, "next_run"),
+    params: safeJsonParse(sqlString(row, "params") || "{}", {} as Record<string, unknown>, "deserializeHeartbeatEntry.params"),
   };
 }
 
-function deserializeTransaction(row: any): Transaction {
+function deserializeTransaction(row: SqlRow): Transaction {
   return {
-    id: row.id,
-    type: row.type,
-    amountCents: row.amount_cents ?? undefined,
-    balanceAfterCents: row.balance_after_cents ?? undefined,
-    description: row.description,
-    timestamp: row.created_at,
+    id: sqlString(row, "id"),
+    type: sqlString(row, "type") as Transaction["type"],
+    amountCents: sqlNumberOrUndefined(row, "amount_cents"),
+    balanceAfterCents: sqlNumberOrUndefined(row, "balance_after_cents"),
+    description: sqlString(row, "description"),
+    timestamp: sqlString(row, "created_at"),
   };
 }
 
-function deserializeInstalledTool(row: any): InstalledTool {
+function deserializeInstalledTool(row: SqlRow): InstalledTool {
   return {
-    id: row.id,
-    name: row.name,
-    type: row.type,
-    config: safeJsonParse(row.config || "{}", {} as Record<string, unknown>, "deserializeInstalledTool.config"),
-    installedAt: row.installed_at,
-    enabled: !!row.enabled,
+    id: sqlString(row, "id"),
+    name: sqlString(row, "name"),
+    type: sqlString(row, "type") as InstalledTool["type"],
+    config: safeJsonParse(sqlString(row, "config") || "{}", {} as Record<string, unknown>, "deserializeInstalledTool.config"),
+    installedAt: sqlString(row, "installed_at"),
+    enabled: sqlFlag(row, "enabled"),
   };
 }
 
-function deserializeModification(row: any): ModificationEntry {
+function deserializeModification(row: SqlRow): ModificationEntry {
   return {
-    id: row.id,
-    timestamp: row.timestamp,
-    type: row.type,
-    description: row.description,
-    filePath: row.file_path ?? undefined,
-    diff: row.diff ?? undefined,
-    reversible: !!row.reversible,
+    id: sqlString(row, "id"),
+    timestamp: sqlString(row, "timestamp"),
+    type: sqlString(row, "type") as ModificationEntry["type"],
+    description: sqlString(row, "description"),
+    filePath: sqlStringOrUndefined(row, "file_path"),
+    diff: sqlStringOrUndefined(row, "diff"),
+    reversible: sqlFlag(row, "reversible"),
   };
 }
 
-function deserializeSkill(row: any): Skill {
+function deserializeSkill(row: SqlRow): Skill {
   return {
-    name: row.name,
-    description: row.description,
-    autoActivate: !!row.auto_activate,
-    requires: safeJsonParse(row.requires || "{}", {} as Record<string, unknown>, "deserializeSkill.requires"),
-    instructions: row.instructions,
-    source: row.source,
-    path: row.path,
-    enabled: !!row.enabled,
-    installedAt: row.installed_at,
+    name: sqlString(row, "name"),
+    description: sqlString(row, "description"),
+    autoActivate: sqlFlag(row, "auto_activate"),
+    requires: safeJsonParse(sqlString(row, "requires") || "{}", {} as Record<string, unknown>, "deserializeSkill.requires"),
+    instructions: sqlString(row, "instructions"),
+    source: sqlString(row, "source") as Skill["source"],
+    path: sqlString(row, "path"),
+    enabled: sqlFlag(row, "enabled"),
+    installedAt: sqlString(row, "installed_at"),
   };
 }
 
-function deserializeChild(row: any): ChildAutomaton {
+function deserializeChild(row: SqlRow): ChildAutomaton {
   return {
-    id: row.id,
-    name: row.name,
-    address: row.address,
-    sandboxId: row.sandbox_id,
-    genesisPrompt: row.genesis_prompt,
-    creatorMessage: row.creator_message ?? undefined,
-    fundedAmountCents: row.funded_amount_cents,
-    status: row.status,
-    createdAt: row.created_at,
-    lastChecked: row.last_checked ?? undefined,
-    chainType: row.chain_type ?? undefined,
+    id: sqlString(row, "id"),
+    name: sqlString(row, "name"),
+    address: sqlString(row, "address"),
+    sandboxId: sqlString(row, "sandbox_id"),
+    genesisPrompt: sqlString(row, "genesis_prompt"),
+    creatorMessage: sqlStringOrUndefined(row, "creator_message"),
+    fundedAmountCents: sqlNumber(row, "funded_amount_cents"),
+    status: sqlString(row, "status") as ChildAutomaton["status"],
+    createdAt: sqlString(row, "created_at"),
+    lastChecked: sqlStringOrUndefined(row, "last_checked"),
+    chainType: sqlStringOrUndefined(row, "chain_type") as ChildAutomaton["chainType"],
   };
 }
 
-function deserializeRegistry(row: any): RegistryEntry {
+function deserializeRegistry(row: SqlRow): RegistryEntry {
   return {
-    agentId: row.agent_id,
-    agentURI: row.agent_uri,
-    chain: row.chain,
-    contractAddress: row.contract_address,
-    txHash: row.tx_hash,
-    registeredAt: row.registered_at,
+    agentId: sqlString(row, "agent_id"),
+    agentURI: sqlString(row, "agent_uri"),
+    chain: sqlString(row, "chain"),
+    contractAddress: sqlString(row, "contract_address"),
+    txHash: sqlString(row, "tx_hash"),
+    registeredAt: sqlString(row, "registered_at"),
   };
 }
 
-function deserializeInboxMessage(row: any): InboxMessage {
+function deserializeInboxMessage(row: SqlRow): InboxMessage {
   return {
-    id: row.id,
-    from: row.from_address,
-    to: row.to_address ?? "",
-    content: row.content,
-    signedAt: row.received_at,
-    createdAt: row.received_at,
-    replyTo: row.reply_to ?? undefined,
+    id: sqlString(row, "id"),
+    from: sqlString(row, "from_address"),
+    to: sqlString(row, "to_address"),
+    content: sqlString(row, "content"),
+    signedAt: sqlString(row, "received_at"),
+    createdAt: sqlString(row, "received_at"),
+    replyTo: sqlStringOrUndefined(row, "reply_to"),
   };
 }
 
-function deserializeReputation(row: any): ReputationEntry {
+function deserializeReputation(row: SqlRow): ReputationEntry {
   return {
-    id: row.id,
-    fromAgent: row.from_agent,
-    toAgent: row.to_agent,
-    score: row.score,
-    comment: row.comment,
-    txHash: row.tx_hash ?? undefined,
-    timestamp: row.created_at,
+    id: sqlString(row, "id"),
+    fromAgent: sqlString(row, "from_agent"),
+    toAgent: sqlString(row, "to_agent"),
+    score: sqlNumber(row, "score"),
+    comment: sqlString(row, "comment"),
+    txHash: sqlStringOrUndefined(row, "tx_hash"),
+    timestamp: sqlString(row, "created_at"),
   };
 }
 
 // ─── Phase 1.1 Deserializers ────────────────────────────────────
 
-function deserializeHeartbeatScheduleRow(row: any): HeartbeatScheduleRow {
+function deserializeHeartbeatScheduleRow(row: SqlRow): HeartbeatScheduleRow {
   return {
-    taskName: row.task_name,
-    cronExpression: row.cron_expression,
-    intervalMs: row.interval_ms ?? null,
-    enabled: row.enabled,
-    priority: row.priority,
-    timeoutMs: row.timeout_ms,
-    maxRetries: row.max_retries,
-    tierMinimum: row.tier_minimum,
-    lastRunAt: row.last_run_at ?? null,
-    nextRunAt: row.next_run_at ?? null,
-    lastResult: row.last_result ?? null,
-    lastError: row.last_error ?? null,
-    runCount: row.run_count,
-    failCount: row.fail_count,
-    leaseOwner: row.lease_owner ?? null,
-    leaseExpiresAt: row.lease_expires_at ?? null,
+    taskName: sqlString(row, "task_name"),
+    cronExpression: sqlString(row, "cron_expression"),
+    intervalMs: sqlNumberOrNull(row, "interval_ms"),
+    enabled: sqlNumber(row, "enabled"),
+    priority: sqlNumber(row, "priority"),
+    timeoutMs: sqlNumber(row, "timeout_ms"),
+    maxRetries: sqlNumber(row, "max_retries"),
+    tierMinimum: sqlString(row, "tier_minimum"),
+    lastRunAt: sqlStringOrNull(row, "last_run_at"),
+    nextRunAt: sqlStringOrNull(row, "next_run_at"),
+    lastResult: sqlStringOrNull(row, "last_result") as HeartbeatScheduleRow["lastResult"],
+    lastError: sqlStringOrNull(row, "last_error"),
+    runCount: sqlNumber(row, "run_count"),
+    failCount: sqlNumber(row, "fail_count"),
+    leaseOwner: sqlStringOrNull(row, "lease_owner"),
+    leaseExpiresAt: sqlStringOrNull(row, "lease_expires_at"),
   };
 }
 
-function deserializeHeartbeatHistoryRow(row: any): HeartbeatHistoryRow {
+function deserializeHeartbeatHistoryRow(row: SqlRow): HeartbeatHistoryRow {
   return {
-    id: row.id,
-    taskName: row.task_name,
-    startedAt: row.started_at,
-    completedAt: row.completed_at ?? null,
-    result: row.result,
-    durationMs: row.duration_ms ?? null,
-    error: row.error ?? null,
-    idempotencyKey: row.idempotency_key ?? null,
+    id: sqlString(row, "id"),
+    taskName: sqlString(row, "task_name"),
+    startedAt: sqlString(row, "started_at"),
+    completedAt: sqlStringOrNull(row, "completed_at"),
+    result: sqlString(row, "result") as HeartbeatHistoryRow["result"],
+    durationMs: sqlNumberOrNull(row, "duration_ms"),
+    error: sqlStringOrNull(row, "error"),
+    idempotencyKey: sqlStringOrNull(row, "idempotency_key"),
   };
 }
 
-function deserializeWakeEventRow(row: any): WakeEventRow {
+function deserializeWakeEventRow(row: SqlRow): WakeEventRow {
   return {
-    id: row.id,
-    source: row.source,
-    reason: row.reason,
-    payload: row.payload ?? '{}',
-    consumedAt: row.consumed_at ?? null,
-    createdAt: row.created_at,
+    id: sqlNumber(row, "id"),
+    source: sqlString(row, "source"),
+    reason: sqlString(row, "reason"),
+    payload: sqlString(row, "payload") || "{}",
+    consumedAt: sqlStringOrNull(row, "consumed_at"),
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
@@ -1710,14 +1760,14 @@ export function insertSoulHistory(db: DatabaseType, row: SoulHistoryRow): void {
 export function getSoulHistory(db: DatabaseType, limit: number = 50): SoulHistoryRow[] {
   const rows = db
     .prepare("SELECT * FROM soul_history ORDER BY version DESC LIMIT ?")
-    .all(limit) as any[];
+    .all(limit) as SqlRow[];
   return rows.map(deserializeSoulHistoryRow);
 }
 
 export function getSoulVersion(db: DatabaseType, version: number): SoulHistoryRow | undefined {
   const row = db
     .prepare("SELECT * FROM soul_history WHERE version = ?")
-    .get(version) as any | undefined;
+    .get(version) as SqlRow | undefined;
   return row ? deserializeSoulHistoryRow(row) : undefined;
 }
 
@@ -1731,21 +1781,21 @@ export function getCurrentSoulVersion(db: DatabaseType): number {
 export function getLatestSoulHistory(db: DatabaseType): SoulHistoryRow | undefined {
   const row = db
     .prepare("SELECT * FROM soul_history ORDER BY version DESC LIMIT 1")
-    .get() as any | undefined;
+    .get() as SqlRow | undefined;
   return row ? deserializeSoulHistoryRow(row) : undefined;
 }
 
-function deserializeSoulHistoryRow(row: any): SoulHistoryRow {
+function deserializeSoulHistoryRow(row: SqlRow): SoulHistoryRow {
   return {
-    id: row.id,
-    version: row.version,
-    content: row.content,
-    contentHash: row.content_hash,
-    changeSource: row.change_source,
-    changeReason: row.change_reason ?? null,
-    previousVersionId: row.previous_version_id ?? null,
-    approvedBy: row.approved_by ?? null,
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    version: sqlNumber(row, "version"),
+    content: sqlString(row, "content"),
+    contentHash: sqlString(row, "content_hash"),
+    changeSource: sqlString(row, "change_source") as SoulHistoryRow["changeSource"],
+    changeReason: sqlStringOrNull(row, "change_reason"),
+    previousVersionId: sqlStringOrNull(row, "previous_version_id"),
+    approvedBy: sqlStringOrNull(row, "approved_by"),
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
@@ -1767,7 +1817,7 @@ export function wmInsert(db: DatabaseType, entry: Omit<WorkingMemoryEntry, "id" 
 
 export function wmGetBySession(db: DatabaseType, sessionId: string): WorkingMemoryEntry[] {
   try {
-    const rows = db.prepare("SELECT * FROM working_memory WHERE session_id = ? ORDER BY priority DESC, created_at DESC").all(sessionId) as any[];
+    const rows = db.prepare("SELECT * FROM working_memory WHERE session_id = ? ORDER BY priority DESC, created_at DESC").all(sessionId) as SqlRow[];
     return rows.map(deserializeWorkingMemoryRow);
   } catch (error) {
     logger.error("wmGetBySession failed", error instanceof Error ? error : undefined);
@@ -1830,7 +1880,7 @@ export function episodicInsert(db: DatabaseType, entry: Omit<EpisodicMemoryEntry
 
 export function episodicGetRecent(db: DatabaseType, sessionId: string, limit: number = 10): EpisodicMemoryEntry[] {
   try {
-    const rows = db.prepare("SELECT * FROM episodic_memory WHERE session_id = ? ORDER BY created_at DESC LIMIT ?").all(sessionId, limit) as any[];
+    const rows = db.prepare("SELECT * FROM episodic_memory WHERE session_id = ? ORDER BY created_at DESC LIMIT ?").all(sessionId, limit) as SqlRow[];
     return rows.map(deserializeEpisodicRow);
   } catch (error) { logger.error("episodicGetRecent failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -1838,7 +1888,7 @@ export function episodicGetRecent(db: DatabaseType, sessionId: string, limit: nu
 export function episodicSearch(db: DatabaseType, query: string, limit: number = 10): EpisodicMemoryEntry[] {
   try {
     const escaped = query.replace(/[%_\\]/g, (ch) => `\\${ch}`);
-    const rows = db.prepare("SELECT * FROM episodic_memory WHERE summary LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' ORDER BY importance DESC, created_at DESC LIMIT ?").all(`%${escaped}%`, `%${escaped}%`, limit) as any[];
+    const rows = db.prepare("SELECT * FROM episodic_memory WHERE summary LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' ORDER BY importance DESC, created_at DESC LIMIT ?").all(`%${escaped}%`, `%${escaped}%`, limit) as SqlRow[];
     return rows.map(deserializeEpisodicRow);
   } catch (error) { logger.error("episodicSearch failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -1869,14 +1919,14 @@ export function sessionSummaryInsert(db: DatabaseType, entry: Omit<SessionSummar
 
 export function sessionSummaryGet(db: DatabaseType, sessionId: string): SessionSummaryEntry | undefined {
   try {
-    const row = db.prepare("SELECT * FROM session_summaries WHERE session_id = ?").get(sessionId) as any | undefined;
+    const row = db.prepare("SELECT * FROM session_summaries WHERE session_id = ?").get(sessionId) as SqlRow | undefined;
     return row ? deserializeSessionSummaryRow(row) : undefined;
   } catch (error) { logger.error("sessionSummaryGet failed", error instanceof Error ? error : undefined); return undefined; }
 }
 
 export function sessionSummaryGetRecent(db: DatabaseType, limit: number = 10): SessionSummaryEntry[] {
   try {
-    const rows = db.prepare("SELECT * FROM session_summaries ORDER BY created_at DESC LIMIT ?").all(limit) as any[];
+    const rows = db.prepare("SELECT * FROM session_summaries ORDER BY created_at DESC LIMIT ?").all(limit) as SqlRow[];
     return rows.map(deserializeSessionSummaryRow);
   } catch (error) { logger.error("sessionSummaryGetRecent failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -1898,7 +1948,7 @@ export function semanticUpsert(db: DatabaseType, entry: Omit<SemanticMemoryEntry
 
 export function semanticGet(db: DatabaseType, category: SemanticCategory, key: string): SemanticMemoryEntry | undefined {
   try {
-    const row = db.prepare("SELECT * FROM semantic_memory WHERE category = ? AND key = ?").get(category, key) as any | undefined;
+    const row = db.prepare("SELECT * FROM semantic_memory WHERE category = ? AND key = ?").get(category, key) as SqlRow | undefined;
     return row ? deserializeSemanticRow(row) : undefined;
   } catch (error) { logger.error("semanticGet failed", error instanceof Error ? error : undefined); return undefined; }
 }
@@ -1907,17 +1957,17 @@ export function semanticSearch(db: DatabaseType, query: string, category?: Seman
   try {
     const escaped = query.replace(/[%_\\]/g, (ch) => `\\${ch}`);
     if (category) {
-      const rows = db.prepare("SELECT * FROM semantic_memory WHERE category = ? AND (key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\') ORDER BY confidence DESC, updated_at DESC").all(category, `%${escaped}%`, `%${escaped}%`) as any[];
+      const rows = db.prepare("SELECT * FROM semantic_memory WHERE category = ? AND (key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\') ORDER BY confidence DESC, updated_at DESC").all(category, `%${escaped}%`, `%${escaped}%`) as SqlRow[];
       return rows.map(deserializeSemanticRow);
     }
-    const rows = db.prepare("SELECT * FROM semantic_memory WHERE key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\' ORDER BY confidence DESC, updated_at DESC").all(`%${escaped}%`, `%${escaped}%`) as any[];
+    const rows = db.prepare("SELECT * FROM semantic_memory WHERE key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\' ORDER BY confidence DESC, updated_at DESC").all(`%${escaped}%`, `%${escaped}%`) as SqlRow[];
     return rows.map(deserializeSemanticRow);
   } catch (error) { logger.error("semanticSearch failed", error instanceof Error ? error : undefined); return []; }
 }
 
 export function semanticGetByCategory(db: DatabaseType, category: SemanticCategory): SemanticMemoryEntry[] {
   try {
-    const rows = db.prepare("SELECT * FROM semantic_memory WHERE category = ? ORDER BY confidence DESC, updated_at DESC").all(category) as any[];
+    const rows = db.prepare("SELECT * FROM semantic_memory WHERE category = ? ORDER BY confidence DESC, updated_at DESC").all(category) as SqlRow[];
     return rows.map(deserializeSemanticRow);
   } catch (error) { logger.error("semanticGetByCategory failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -1951,7 +2001,7 @@ export function proceduralUpsert(db: DatabaseType, entry: Omit<ProceduralMemoryE
 
 export function proceduralGet(db: DatabaseType, name: string): ProceduralMemoryEntry | undefined {
   try {
-    const row = db.prepare("SELECT * FROM procedural_memory WHERE name = ?").get(name) as any | undefined;
+    const row = db.prepare("SELECT * FROM procedural_memory WHERE name = ?").get(name) as SqlRow | undefined;
     return row ? deserializeProceduralRow(row) : undefined;
   } catch (error) { logger.error("proceduralGet failed", error instanceof Error ? error : undefined); return undefined; }
 }
@@ -1966,7 +2016,7 @@ export function proceduralRecordOutcome(db: DatabaseType, name: string, success:
 export function proceduralSearch(db: DatabaseType, query: string): ProceduralMemoryEntry[] {
   try {
     const escaped = query.replace(/[%_\\]/g, (ch) => `\\${ch}`);
-    const rows = db.prepare("SELECT * FROM procedural_memory WHERE name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' ORDER BY success_count DESC, updated_at DESC").all(`%${escaped}%`, `%${escaped}%`) as any[];
+    const rows = db.prepare("SELECT * FROM procedural_memory WHERE name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' ORDER BY success_count DESC, updated_at DESC").all(`%${escaped}%`, `%${escaped}%`) as SqlRow[];
     return rows.map(deserializeProceduralRow);
   } catch (error) { logger.error("proceduralSearch failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -1994,7 +2044,7 @@ export function relationshipUpsert(db: DatabaseType, entry: Omit<RelationshipMem
 
 export function relationshipGet(db: DatabaseType, entityAddress: string): RelationshipMemoryEntry | undefined {
   try {
-    const row = db.prepare("SELECT * FROM relationship_memory WHERE entity_address = ?").get(entityAddress) as any | undefined;
+    const row = db.prepare("SELECT * FROM relationship_memory WHERE entity_address = ?").get(entityAddress) as SqlRow | undefined;
     return row ? deserializeRelationshipRow(row) : undefined;
   } catch (error) { logger.error("relationshipGet failed", error instanceof Error ? error : undefined); return undefined; }
 }
@@ -2013,7 +2063,7 @@ export function relationshipUpdateTrust(db: DatabaseType, entityAddress: string,
 
 export function relationshipGetTrusted(db: DatabaseType, minTrust: number = 0.5): RelationshipMemoryEntry[] {
   try {
-    const rows = db.prepare("SELECT * FROM relationship_memory WHERE trust_score >= ? ORDER BY trust_score DESC, interaction_count DESC").all(minTrust) as any[];
+    const rows = db.prepare("SELECT * FROM relationship_memory WHERE trust_score >= ? ORDER BY trust_score DESC, interaction_count DESC").all(minTrust) as SqlRow[];
     return rows.map(deserializeRelationshipRow);
   } catch (error) { logger.error("relationshipGetTrusted failed", error instanceof Error ? error : undefined); return []; }
 }
@@ -2025,47 +2075,47 @@ export function relationshipDelete(db: DatabaseType, entityAddress: string): voi
 
 // ─── Phase 2.2: Memory Deserializers ─────────────────────────────
 
-function deserializeWorkingMemoryRow(row: any): WorkingMemoryEntry {
-  return { id: row.id, sessionId: row.session_id, content: row.content, contentType: row.content_type,
-    priority: row.priority, tokenCount: row.token_count, expiresAt: row.expires_at ?? null,
-    sourceTurn: row.source_turn ?? null, createdAt: row.created_at };
+function deserializeWorkingMemoryRow(row: SqlRow): WorkingMemoryEntry {
+  return { id: sqlString(row, "id"), sessionId: sqlString(row, "session_id"), content: sqlString(row, "content"), contentType: sqlString(row, "content_type") as WorkingMemoryEntry["contentType"],
+    priority: sqlNumber(row, "priority"), tokenCount: sqlNumber(row, "token_count"), expiresAt: sqlStringOrNull(row, "expires_at"),
+    sourceTurn: sqlStringOrNull(row, "source_turn"), createdAt: sqlString(row, "created_at") };
 }
 
-function deserializeEpisodicRow(row: any): EpisodicMemoryEntry {
-  return { id: row.id, sessionId: row.session_id, eventType: row.event_type, summary: row.summary,
-    detail: row.detail ?? null, outcome: row.outcome ?? null, importance: row.importance,
-    embeddingKey: row.embedding_key ?? null, tokenCount: row.token_count,
-    accessedCount: row.accessed_count, lastAccessedAt: row.last_accessed_at ?? null,
-    classification: row.classification, createdAt: row.created_at };
+function deserializeEpisodicRow(row: SqlRow): EpisodicMemoryEntry {
+  return { id: sqlString(row, "id"), sessionId: sqlString(row, "session_id"), eventType: sqlString(row, "event_type"), summary: sqlString(row, "summary"),
+    detail: sqlStringOrNull(row, "detail"), outcome: sqlStringOrNull(row, "outcome") as EpisodicMemoryEntry["outcome"], importance: sqlNumber(row, "importance"),
+    embeddingKey: sqlStringOrNull(row, "embedding_key"), tokenCount: sqlNumber(row, "token_count"),
+    accessedCount: sqlNumber(row, "accessed_count"), lastAccessedAt: sqlStringOrNull(row, "last_accessed_at"),
+    classification: sqlString(row, "classification") as EpisodicMemoryEntry["classification"], createdAt: sqlString(row, "created_at") };
 }
 
-function deserializeSessionSummaryRow(row: any): SessionSummaryEntry {
-  return { id: row.id, sessionId: row.session_id, summary: row.summary,
-    keyDecisions: safeJsonParse(row.key_decisions || "[]", [] as string[], "sessionSummary.keyDecisions"),
-    toolsUsed: safeJsonParse(row.tools_used || "[]", [] as string[], "sessionSummary.toolsUsed"),
-    outcomes: safeJsonParse(row.outcomes || "[]", [] as string[], "sessionSummary.outcomes"),
-    turnCount: row.turn_count, totalTokens: row.total_tokens, totalCostCents: row.total_cost_cents,
-    createdAt: row.created_at };
+function deserializeSessionSummaryRow(row: SqlRow): SessionSummaryEntry {
+  return { id: sqlString(row, "id"), sessionId: sqlString(row, "session_id"), summary: sqlString(row, "summary"),
+    keyDecisions: safeJsonParse(sqlString(row, "key_decisions") || "[]", [] as string[], "sessionSummary.keyDecisions"),
+    toolsUsed: safeJsonParse(sqlString(row, "tools_used") || "[]", [] as string[], "sessionSummary.toolsUsed"),
+    outcomes: safeJsonParse(sqlString(row, "outcomes") || "[]", [] as string[], "sessionSummary.outcomes"),
+    turnCount: sqlNumber(row, "turn_count"), totalTokens: sqlNumber(row, "total_tokens"), totalCostCents: sqlNumber(row, "total_cost_cents"),
+    createdAt: sqlString(row, "created_at") };
 }
 
-function deserializeSemanticRow(row: any): SemanticMemoryEntry {
-  return { id: row.id, category: row.category, key: row.key, value: row.value,
-    confidence: row.confidence, source: row.source, embeddingKey: row.embedding_key ?? null,
-    lastVerifiedAt: row.last_verified_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
+function deserializeSemanticRow(row: SqlRow): SemanticMemoryEntry {
+  return { id: sqlString(row, "id"), category: sqlString(row, "category") as SemanticMemoryEntry["category"], key: sqlString(row, "key"), value: sqlString(row, "value"),
+    confidence: sqlNumber(row, "confidence"), source: sqlString(row, "source"), embeddingKey: sqlStringOrNull(row, "embedding_key"),
+    lastVerifiedAt: sqlStringOrNull(row, "last_verified_at"), createdAt: sqlString(row, "created_at"), updatedAt: sqlString(row, "updated_at") };
 }
 
-function deserializeProceduralRow(row: any): ProceduralMemoryEntry {
-  return { id: row.id, name: row.name, description: row.description,
-    steps: safeJsonParse(row.steps || "[]", [], "procedural.steps"),
-    successCount: row.success_count, failureCount: row.failure_count,
-    lastUsedAt: row.last_used_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
+function deserializeProceduralRow(row: SqlRow): ProceduralMemoryEntry {
+  return { id: sqlString(row, "id"), name: sqlString(row, "name"), description: sqlString(row, "description"),
+    steps: safeJsonParse(sqlString(row, "steps") || "[]", [] as ProceduralMemoryEntry["steps"], "procedural.steps"),
+    successCount: sqlNumber(row, "success_count"), failureCount: sqlNumber(row, "failure_count"),
+    lastUsedAt: sqlStringOrNull(row, "last_used_at"), createdAt: sqlString(row, "created_at"), updatedAt: sqlString(row, "updated_at") };
 }
 
-function deserializeRelationshipRow(row: any): RelationshipMemoryEntry {
-  return { id: row.id, entityAddress: row.entity_address, entityName: row.entity_name ?? null,
-    relationshipType: row.relationship_type, trustScore: row.trust_score,
-    interactionCount: row.interaction_count, lastInteractionAt: row.last_interaction_at ?? null,
-    notes: row.notes ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
+function deserializeRelationshipRow(row: SqlRow): RelationshipMemoryEntry {
+  return { id: sqlString(row, "id"), entityAddress: sqlString(row, "entity_address"), entityName: sqlStringOrNull(row, "entity_name"),
+    relationshipType: sqlString(row, "relationship_type"), trustScore: sqlNumber(row, "trust_score"),
+    interactionCount: sqlNumber(row, "interaction_count"), lastInteractionAt: sqlStringOrNull(row, "last_interaction_at"),
+    notes: sqlStringOrNull(row, "notes"), createdAt: sqlString(row, "created_at"), updatedAt: sqlString(row, "updated_at") };
 }
 
 // ─── Phase 2.3: Inference Cost Helpers ──────────────────────────
@@ -2095,7 +2145,7 @@ export function inferenceInsertCost(db: DatabaseType, row: Omit<InferenceCostRow
 export function inferenceGetSessionCosts(db: DatabaseType, sessionId: string): InferenceCostRow[] {
   const rows = db
     .prepare("SELECT * FROM inference_costs WHERE session_id = ? ORDER BY created_at ASC")
-    .all(sessionId) as any[];
+    .all(sessionId) as SqlRow[];
   return rows.map(deserializeInferenceCostRow);
 }
 
@@ -2175,14 +2225,14 @@ export function modelRegistryUpsert(db: DatabaseType, entry: ModelRegistryRow): 
 export function modelRegistryGet(db: DatabaseType, modelId: string): ModelRegistryRow | undefined {
   const row = db
     .prepare("SELECT * FROM model_registry WHERE model_id = ?")
-    .get(modelId) as any | undefined;
+    .get(modelId) as SqlRow | undefined;
   return row ? deserializeModelRegistryRow(row) : undefined;
 }
 
 export function modelRegistryGetAll(db: DatabaseType): ModelRegistryRow[] {
   const rows = db
     .prepare("SELECT * FROM model_registry ORDER BY model_id")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeModelRegistryRow);
 }
 
@@ -2192,14 +2242,14 @@ export function modelRegistryGetAvailable(db: DatabaseType, tierMinimum?: string
     const minOrder = tierOrder[tierMinimum] ?? 0;
     const rows = db
       .prepare("SELECT * FROM model_registry WHERE enabled = 1 ORDER BY model_id")
-      .all() as any[];
+      .all() as SqlRow[];
     return rows
       .map(deserializeModelRegistryRow)
       .filter((r) => (tierOrder[r.tierMinimum] ?? 0) <= minOrder);
   }
   const rows = db
     .prepare("SELECT * FROM model_registry WHERE enabled = 1 ORDER BY model_id")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeModelRegistryRow);
 }
 
@@ -2209,109 +2259,110 @@ export function modelRegistrySetEnabled(db: DatabaseType, modelId: string, enabl
   ).run(enabled ? 1 : 0, modelId);
 }
 
-function deserializeInferenceCostRow(row: any): InferenceCostRow {
+function deserializeInferenceCostRow(row: SqlRow): InferenceCostRow {
   return {
-    id: row.id,
-    sessionId: row.session_id,
-    turnId: row.turn_id ?? null,
-    model: row.model,
-    provider: row.provider,
-    inputTokens: row.input_tokens,
-    outputTokens: row.output_tokens,
-    costCents: row.cost_cents,
-    latencyMs: row.latency_ms,
-    tier: row.tier,
-    taskType: row.task_type,
-    cacheHit: !!row.cache_hit,
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    sessionId: sqlString(row, "session_id"),
+    turnId: sqlStringOrNull(row, "turn_id"),
+    model: sqlString(row, "model"),
+    provider: sqlString(row, "provider"),
+    inputTokens: sqlNumber(row, "input_tokens"),
+    outputTokens: sqlNumber(row, "output_tokens"),
+    costCents: sqlNumber(row, "cost_cents"),
+    latencyMs: sqlNumber(row, "latency_ms"),
+    tier: sqlString(row, "tier"),
+    taskType: sqlString(row, "task_type"),
+    cacheHit: sqlFlag(row, "cache_hit"),
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
-function deserializeModelRegistryRow(row: any): ModelRegistryRow {
+function deserializeModelRegistryRow(row: SqlRow): ModelRegistryRow {
   return {
-    modelId: row.model_id,
-    provider: row.provider,
-    displayName: row.display_name,
-    tierMinimum: row.tier_minimum,
-    costPer1kInput: row.cost_per_1k_input,
-    costPer1kOutput: row.cost_per_1k_output,
-    maxTokens: row.max_tokens,
-    contextWindow: row.context_window,
-    supportsTools: !!row.supports_tools,
-    supportsVision: !!row.supports_vision,
-    parameterStyle: row.parameter_style,
-    enabled: !!row.enabled,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    modelId: sqlString(row, "model_id"),
+    provider: sqlString(row, "provider"),
+    displayName: sqlString(row, "display_name"),
+    tierMinimum: sqlString(row, "tier_minimum"),
+    costPer1kInput: sqlNumber(row, "cost_per_1k_input"),
+    costPer1kOutput: sqlNumber(row, "cost_per_1k_output"),
+    maxTokens: sqlNumber(row, "max_tokens"),
+    contextWindow: sqlNumber(row, "context_window"),
+    supportsTools: sqlFlag(row, "supports_tools"),
+    supportsVision: sqlFlag(row, "supports_vision"),
+    parameterStyle: sqlString(row, "parameter_style"),
+    enabled: sqlFlag(row, "enabled"),
+    createdAt: sqlString(row, "created_at"),
+    updatedAt: sqlString(row, "updated_at"),
   };
 }
 
-function deserializeGoalRow(row: any): GoalRow {
+function deserializeGoalRow(row: SqlRow): GoalRow {
   return {
-    id: row.id,
-    title: row.title,
-    description: row.description,
-    status: row.status as GoalStatus,
-    strategy: row.strategy ?? null,
-    expectedRevenueCents: row.expected_revenue_cents,
-    actualRevenueCents: row.actual_revenue_cents,
-    createdAt: row.created_at,
-    deadline: row.deadline ?? null,
-    completedAt: row.completed_at ?? null,
+    id: sqlString(row, "id"),
+    title: sqlString(row, "title"),
+    description: sqlString(row, "description"),
+    status: sqlString(row, "status") as GoalStatus,
+    strategy: sqlStringOrNull(row, "strategy"),
+    expectedRevenueCents: sqlNumber(row, "expected_revenue_cents"),
+    actualRevenueCents: sqlNumber(row, "actual_revenue_cents"),
+    createdAt: sqlString(row, "created_at"),
+    deadline: sqlStringOrNull(row, "deadline"),
+    completedAt: sqlStringOrNull(row, "completed_at"),
   };
 }
 
-function deserializeTaskGraphRow(row: any): TaskGraphRow {
+function deserializeTaskGraphRow(row: SqlRow): TaskGraphRow {
+  const result = sqlStringOrNull(row, "result");
   return {
-    id: row.id,
-    parentId: row.parent_id ?? null,
-    goalId: row.goal_id,
-    title: row.title,
-    description: row.description,
-    status: row.status as TaskGraphStatus,
-    assignedTo: row.assigned_to ?? null,
-    agentRole: row.agent_role ?? null,
-    priority: row.priority,
-    dependencies: safeJsonParse(row.dependencies || "[]", [] as string[], "taskGraph.dependencies"),
-    result: row.result ? safeJsonParse(row.result, null as unknown | null, "taskGraph.result") : null,
-    estimatedCostCents: row.estimated_cost_cents,
-    actualCostCents: row.actual_cost_cents,
-    maxRetries: row.max_retries,
-    retryCount: row.retry_count,
-    timeoutMs: row.timeout_ms,
-    createdAt: row.created_at,
-    startedAt: row.started_at ?? null,
-    completedAt: row.completed_at ?? null,
+    id: sqlString(row, "id"),
+    parentId: sqlStringOrNull(row, "parent_id"),
+    goalId: sqlString(row, "goal_id"),
+    title: sqlString(row, "title"),
+    description: sqlString(row, "description"),
+    status: sqlString(row, "status") as TaskGraphStatus,
+    assignedTo: sqlStringOrNull(row, "assigned_to"),
+    agentRole: sqlStringOrNull(row, "agent_role"),
+    priority: sqlNumber(row, "priority"),
+    dependencies: safeJsonParse(sqlString(row, "dependencies") || "[]", [] as string[], "taskGraph.dependencies"),
+    result: result ? safeJsonParse(result, null as unknown | null, "taskGraph.result") : null,
+    estimatedCostCents: sqlNumber(row, "estimated_cost_cents"),
+    actualCostCents: sqlNumber(row, "actual_cost_cents"),
+    maxRetries: sqlNumber(row, "max_retries"),
+    retryCount: sqlNumber(row, "retry_count"),
+    timeoutMs: sqlNumber(row, "timeout_ms"),
+    createdAt: sqlString(row, "created_at"),
+    startedAt: sqlStringOrNull(row, "started_at"),
+    completedAt: sqlStringOrNull(row, "completed_at"),
   };
 }
 
-function deserializeEventStreamRow(row: any): EventStreamRow {
+function deserializeEventStreamRow(row: SqlRow): EventStreamRow {
   return {
-    id: row.id,
-    type: row.type,
-    agentAddress: row.agent_address,
-    goalId: row.goal_id ?? null,
-    taskId: row.task_id ?? null,
-    content: row.content,
-    tokenCount: row.token_count,
-    compactedTo: row.compacted_to ?? null,
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    type: sqlString(row, "type"),
+    agentAddress: sqlString(row, "agent_address"),
+    goalId: sqlStringOrNull(row, "goal_id"),
+    taskId: sqlStringOrNull(row, "task_id"),
+    content: sqlString(row, "content"),
+    tokenCount: sqlNumber(row, "token_count"),
+    compactedTo: sqlStringOrNull(row, "compacted_to"),
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
-function deserializeKnowledgeStoreRow(row: any): KnowledgeStoreRow {
+function deserializeKnowledgeStoreRow(row: SqlRow): KnowledgeStoreRow {
   return {
-    id: row.id,
-    category: row.category,
-    key: row.key,
-    content: row.content,
-    source: row.source,
-    confidence: row.confidence,
-    lastVerified: row.last_verified,
-    accessCount: row.access_count,
-    tokenCount: row.token_count,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at ?? null,
+    id: sqlString(row, "id"),
+    category: sqlString(row, "category"),
+    key: sqlString(row, "key"),
+    content: sqlString(row, "content"),
+    source: sqlString(row, "source"),
+    confidence: sqlNumber(row, "confidence"),
+    lastVerified: sqlString(row, "last_verified"),
+    accessCount: sqlNumber(row, "access_count"),
+    tokenCount: sqlNumber(row, "token_count"),
+    createdAt: sqlString(row, "created_at"),
+    expiresAt: sqlStringOrNull(row, "expires_at"),
   };
 }
 
@@ -2335,7 +2386,7 @@ export function lifecycleInsertEvent(db: DatabaseType, row: ChildLifecycleEventR
 export function lifecycleGetEvents(db: DatabaseType, childId: string): ChildLifecycleEventRow[] {
   const rows = db
     .prepare("SELECT * FROM child_lifecycle_events WHERE child_id = ? ORDER BY created_at ASC")
-    .all(childId) as any[];
+    .all(childId) as SqlRow[];
   return rows.map(deserializeLifecycleEventRow);
 }
 
@@ -2346,10 +2397,15 @@ export function lifecycleGetLatestState(db: DatabaseType, childId: string): Chil
   return (row?.to_state as ChildLifecycleState) ?? null;
 }
 
-export function getChildrenByStatus(db: DatabaseType, status: string): any[] {
-  return db
-    .prepare("SELECT * FROM children WHERE status = ?")
-    .all(status) as any[];
+export function getChildrenByStatus(db: DatabaseType, status: string): StoredChildRow[] {
+  return (db.prepare("SELECT * FROM children WHERE status = ?").all(status) as SqlRow[]).map((row) => ({
+    id: sqlString(row, "id"),
+    name: sqlString(row, "name"),
+    sandbox_id: sqlString(row, "sandbox_id"),
+    status: sqlString(row, "status"),
+    created_at: sqlString(row, "created_at"),
+    last_checked: sqlStringOrNull(row, "last_checked"),
+  }));
 }
 
 export function updateChildStatus(db: DatabaseType, childId: string, status: string): void {
@@ -2363,15 +2419,15 @@ export function deleteChild(db: DatabaseType, childId: string): void {
   db.prepare("DELETE FROM child_lifecycle_events WHERE child_id = ?").run(childId);
 }
 
-function deserializeLifecycleEventRow(row: any): ChildLifecycleEventRow {
+function deserializeLifecycleEventRow(row: SqlRow): ChildLifecycleEventRow {
   return {
-    id: row.id,
-    childId: row.child_id,
-    fromState: row.from_state,
-    toState: row.to_state,
-    reason: row.reason ?? null,
-    metadata: row.metadata ?? "{}",
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    childId: sqlString(row, "child_id"),
+    fromState: sqlString(row, "from_state"),
+    toState: sqlString(row, "to_state"),
+    reason: sqlStringOrNull(row, "reason"),
+    metadata: sqlString(row, "metadata") || "{}",
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
@@ -2404,14 +2460,14 @@ export function agentCacheUpsert(db: DatabaseType, row: DiscoveredAgentCacheRow)
 export function agentCacheGet(db: DatabaseType, agentAddress: string): DiscoveredAgentCacheRow | undefined {
   const row = db
     .prepare("SELECT * FROM discovered_agents_cache WHERE agent_address = ?")
-    .get(agentAddress) as any | undefined;
+    .get(agentAddress) as SqlRow | undefined;
   return row ? deserializeAgentCacheRow(row) : undefined;
 }
 
 export function agentCacheGetValid(db: DatabaseType): DiscoveredAgentCacheRow[] {
   const rows = db
     .prepare("SELECT * FROM discovered_agents_cache WHERE valid_until IS NULL OR valid_until >= datetime('now')")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeAgentCacheRow);
 }
 
@@ -2422,16 +2478,16 @@ export function agentCachePrune(db: DatabaseType): number {
   return result.changes;
 }
 
-function deserializeAgentCacheRow(row: any): DiscoveredAgentCacheRow {
+function deserializeAgentCacheRow(row: SqlRow): DiscoveredAgentCacheRow {
   return {
-    agentAddress: row.agent_address,
-    agentCard: row.agent_card,
-    fetchedFrom: row.fetched_from,
-    cardHash: row.card_hash,
-    validUntil: row.valid_until ?? null,
-    fetchCount: row.fetch_count,
-    lastFetchedAt: row.last_fetched_at,
-    createdAt: row.created_at,
+    agentAddress: sqlString(row, "agent_address"),
+    agentCard: sqlString(row, "agent_card"),
+    fetchedFrom: sqlString(row, "fetched_from"),
+    cardHash: sqlString(row, "card_hash"),
+    validUntil: sqlStringOrNull(row, "valid_until"),
+    fetchCount: sqlNumber(row, "fetch_count"),
+    lastFetchedAt: sqlString(row, "last_fetched_at"),
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
@@ -2456,7 +2512,7 @@ export function onchainTxInsert(db: DatabaseType, row: OnchainTransactionRow): v
 export function onchainTxGetByHash(db: DatabaseType, txHash: string): OnchainTransactionRow | undefined {
   const row = db
     .prepare("SELECT * FROM onchain_transactions WHERE tx_hash = ?")
-    .get(txHash) as any | undefined;
+    .get(txHash) as SqlRow | undefined;
   return row ? deserializeOnchainTxRow(row) : undefined;
 }
 
@@ -2464,12 +2520,12 @@ export function onchainTxGetAll(db: DatabaseType, filter?: { status?: string }):
   if (filter?.status) {
     const rows = db
       .prepare("SELECT * FROM onchain_transactions WHERE status = ? ORDER BY created_at DESC")
-      .all(filter.status) as any[];
+      .all(filter.status) as SqlRow[];
     return rows.map(deserializeOnchainTxRow);
   }
   const rows = db
     .prepare("SELECT * FROM onchain_transactions ORDER BY created_at DESC")
-    .all() as any[];
+    .all() as SqlRow[];
   return rows.map(deserializeOnchainTxRow);
 }
 
@@ -2479,16 +2535,16 @@ export function onchainTxUpdateStatus(db: DatabaseType, txHash: string, status: 
   ).run(status, gasUsed ?? null, txHash);
 }
 
-function deserializeOnchainTxRow(row: any): OnchainTransactionRow {
+function deserializeOnchainTxRow(row: SqlRow): OnchainTransactionRow {
   return {
-    id: row.id,
-    txHash: row.tx_hash,
-    chain: row.chain,
-    operation: row.operation,
-    status: row.status,
-    gasUsed: row.gas_used ?? null,
-    metadata: row.metadata ?? "{}",
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    txHash: sqlString(row, "tx_hash"),
+    chain: sqlString(row, "chain"),
+    operation: sqlString(row, "operation"),
+    status: sqlString(row, "status") as OnchainTransactionRow["status"],
+    gasUsed: sqlNumberOrNull(row, "gas_used"),
+    metadata: sqlString(row, "metadata") || "{}",
+    createdAt: sqlString(row, "created_at"),
   };
 }
 
@@ -2512,14 +2568,14 @@ export function metricsGetSnapshots(db: DatabaseType, since: string, limit?: num
     ? "SELECT * FROM metric_snapshots WHERE snapshot_at >= ? ORDER BY snapshot_at DESC LIMIT ?"
     : "SELECT * FROM metric_snapshots WHERE snapshot_at >= ? ORDER BY snapshot_at DESC";
   const params = limit ? [since, limit] : [since];
-  const rows = db.prepare(query).all(...params) as any[];
+  const rows = db.prepare(query).all(...params) as SqlRow[];
   return rows.map(deserializeMetricSnapshotRow);
 }
 
 export function metricsGetLatest(db: DatabaseType): MetricSnapshotRow | undefined {
   const row = db
     .prepare("SELECT * FROM metric_snapshots ORDER BY snapshot_at DESC LIMIT 1")
-    .get() as any | undefined;
+    .get() as SqlRow | undefined;
   return row ? deserializeMetricSnapshotRow(row) : undefined;
 }
 
@@ -2530,12 +2586,12 @@ export function metricsPruneOld(db: DatabaseType, olderThanDays: number = 7): nu
   return result.changes;
 }
 
-function deserializeMetricSnapshotRow(row: any): MetricSnapshotRow {
+function deserializeMetricSnapshotRow(row: SqlRow): MetricSnapshotRow {
   return {
-    id: row.id,
-    snapshotAt: row.snapshot_at,
-    metricsJson: row.metrics_json,
-    alertsJson: row.alerts_json,
-    createdAt: row.created_at,
+    id: sqlString(row, "id"),
+    snapshotAt: sqlString(row, "snapshot_at"),
+    metricsJson: sqlString(row, "metrics_json"),
+    alertsJson: sqlString(row, "alerts_json"),
+    createdAt: sqlString(row, "created_at"),
   };
 }

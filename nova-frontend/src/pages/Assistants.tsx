@@ -3,6 +3,7 @@ import {Link} from "react-router-dom";
 import {useTranslation} from "react-i18next";
 import {ArrowRight,Bot,PenLine,Plus,Sparkles,Wrench} from "lucide-react";
 import {apiGet,apiPost} from "@/lib/api";
+import {errorText} from "@/lib/errors";
 import {useMode} from "@/lib/mode";
 import {Bento,CardHead,IconBadge,Pill} from "@/components/nova/visual";
 import {PageHeader,btn} from "@/components/nova/primitives";
@@ -11,10 +12,10 @@ const blank={name:"",description:"",systemPrompt:"",model:"",skills:""};
 export default function Assistants(){
  const {t}=useTranslation();
  const {isPro}=useMode();const [items,setItems]=useState<Agent[]>([]);const [edit,setEdit]=useState("");const [draft,setDraft]=useState(blank);const [notice,setNotice]=useState("");const [loaded,setLoaded]=useState(false);const [saving,setSaving]=useState(false);const [editing,setEditing]=useState(false);const [defaultModel,setDefaultModel]=useState("");
- async function load(){try{setItems(await apiGet<Agent[]>("/agents"));setLoaded(true)}catch(e){setLoaded(true);setNotice(e instanceof Error?e.message:t("assistants.loadFailed"))}}
+ async function load(){try{setItems(await apiGet<Agent[]>("/agents"));setLoaded(true)}catch(e){setLoaded(true);setNotice(errorText(e)||t("assistants.loadFailed"))}}
  useEffect(()=>{void load();void apiGet<{model:string}>("/config").then(c=>setDefaultModel(c.model)).catch(()=>setNotice(t("assistants.connectionFailed")))},[t]);
  function select(id:string){const a=items.find(x=>x.id===id);setEdit(id);setDraft(a?{name:a.name,description:a.description,systemPrompt:a.systemPrompt,model:a.model,skills:a.skills.join(", ")}:blank);setEditing(true);setNotice("");window.setTimeout(()=>document.getElementById("agent-editor")?.scrollIntoView({behavior:"smooth"}),0)}
- async function save(e:FormEvent){e.preventDefault();if(saving)return;if(!isPro&&!edit&&!defaultModel){setNotice(t("assistants.notReady"));return}setSaving(true);try{const a=await apiPost<Agent>("/agents",{...(edit?{id:edit}:{}),...draft,model:!isPro&&!edit?defaultModel:draft.model,systemPrompt:!isPro&&!edit?t("assistants.generatedPrompt",{name:draft.name,task:draft.description||t("assistants.defaultTask")}):draft.systemPrompt,skills:draft.skills.split(",").map(s=>s.trim()).filter(Boolean)});await load();setEdit(a.id);setNotice(t("assistants.saved"))}catch(e){setNotice(e instanceof Error?e.message:t("assistants.saveFailed"))}finally{setSaving(false)}}
+ async function save(e:FormEvent){e.preventDefault();if(saving)return;if(!isPro&&!edit&&!defaultModel){setNotice(t("assistants.notReady"));return}setSaving(true);try{const a=await apiPost<Agent>("/agents",{...(edit?{id:edit}:{}),...draft,model:!isPro&&!edit?defaultModel:draft.model,systemPrompt:!isPro&&!edit?t("assistants.generatedPrompt",{name:draft.name,task:draft.description||t("assistants.defaultTask")}):draft.systemPrompt,skills:draft.skills.split(",").map(s=>s.trim()).filter(Boolean)});await load();setEdit(a.id);setNotice(t("assistants.saved"))}catch(e){setNotice(errorText(e)||t("assistants.saveFailed"))}finally{setSaving(false)}}
  const field="mt-2 w-full rounded-lg border border-line bg-page p-3 text-ink outline-none focus:border-amber";
  const fields=[["name",t("assistants.name")],["description",t("assistants.descriptionLabel")],...(isPro?[["model",t("assistants.model")],["skills",t("assistants.skills")]] as const:[])] as const;
  return <div className="space-y-6"><PageHeader eyebrow={t("assistants.eyebrow")} title={t("nav.assistants")} description={t("assistants.description")} actions={<button type="button" className={btn.primary} onClick={()=>select("")}><Plus className="size-4"/> {t("assistants.create")}</button>}/>

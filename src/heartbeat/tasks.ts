@@ -15,6 +15,7 @@ import type {
   HeartbeatTaskFn,
   SurvivalTier,
 } from "../types.js";
+import { caught } from "../core/caught.js";
 import type { HealthMonitor as ColonyHealthMonitor } from "../orchestration/health-monitor.js";
 import { sanitizeInput } from "../agent/injection-defense.js";
 import { getSurvivalTier } from "../conway/credits.js";
@@ -220,12 +221,12 @@ export const BUILTIN_TASKS: Record<string, HeartbeatTaskFn> = {
       // Clear previous error/backoff on success.
       taskCtx.db.deleteKV("last_social_inbox_error");
       taskCtx.db.deleteKV("social_inbox_backoff_until");
-    } catch (err: any) {
+    } catch (err: unknown) {
       taskCtx.db.setKV(
         "last_social_inbox_error",
         JSON.stringify({
-          message: err?.message || String(err),
-          stack: err?.stack,
+          message: caught(err).message || String(err),
+          stack: caught(err).stack,
           timestamp: new Date().toISOString(),
         }),
       );
@@ -298,10 +299,10 @@ export const BUILTIN_TASKS: Record<string, HeartbeatTaskFn> = {
         taskCtx.db.deleteKV("upstream_prev_behind");
       }
       return { shouldWake: false };
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Not a git repo or no remote -- silently skip
       taskCtx.db.setKV("upstream_status", JSON.stringify({
-        error: err.message,
+        error: caught(err).message,
         checkedAt: new Date().toISOString(),
       }));
       return { shouldWake: false };
@@ -415,14 +416,14 @@ export const BUILTIN_TASKS: Record<string, HeartbeatTaskFn> = {
         }
         return { shouldWake: false };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Only wake on first failure, not repeated failures
       const prevStatus = taskCtx.db.getKV("health_check_status");
       if (prevStatus !== "failing") {
         taskCtx.db.setKV("health_check_status", "failing");
         return {
           shouldWake: true,
-          message: `Health check failed: ${err.message}`,
+          message: `Health check failed: ${caught(err).message}`,
         };
       }
       return { shouldWake: false };

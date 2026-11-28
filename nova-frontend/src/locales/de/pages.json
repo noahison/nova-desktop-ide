@@ -422,7 +422,12 @@
     "unknownPrices": "Unbekannte Preise mit Ersatzschätzung zulassen",
     "estimateNote": "Die Ersatzschätzung ist keine Preisgarantie. Monats- und Tageslimits sind lokale Schätzungen, keine Anbieterlimits.",
     "daily": "Tageslimit USD (optional)",
-    "save": "Speichern"
+    "save": "Speichern",
+    "dailyInvalid": "Das Tageslimit muss größer als 0 und höchstens {{limit}} USD sein – oder leer bleiben.",
+    "priceInvalid": "Preise müssen Zahlen zwischen 0 und 100000 sein.",
+    "usage": "Verbrauch (Schätzung): {{month}} von {{limit}} in diesem Monat · heute {{today}}",
+    "usageDaily": "Verbrauch (Schätzung): {{month}} von {{limit}} in diesem Monat · heute {{today}} von {{dailyLimit}}",
+    "usageUnavailable": "Verbrauch derzeit nicht lesbar."
   },
   "automation": {
     "unavailable": "Workflows nicht verfügbar.",

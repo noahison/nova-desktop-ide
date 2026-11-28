@@ -6,6 +6,7 @@
  */
 
 import path from "node:path";
+import { asTopupError, caught } from "../core/caught.js";
 import type {
   AutomatonIdentity,
   AutomatonConfig,
@@ -241,10 +242,9 @@ export async function runAgentLoop(
                 name: child.name,
                 sandboxId: child.sandboxId,
               };
-            } catch (sandboxError: any) {
-              // If the error is a 402 (insufficient credits), attempt topup and retry once
-              const is402 = sandboxError?.status === 402 ||
-                sandboxError?.message?.includes("INSUFFICIENT_CREDITS");
+            } catch (sandboxError: unknown) {
+              const failure = caught(sandboxError);
+              const is402 = failure.status === 402 || failure.message.includes("INSUFFICIENT_CREDITS");
 
               if (is402) {
                 const SANDBOX_TOPUP_COOLDOWN_MS = 60_000;
@@ -259,7 +259,7 @@ export async function runAgentLoop(
                     const topupResult = await topupForSandbox({
                       apiUrl: config.conwayApiUrl,
                       account: identity.account,
-                      error: sandboxError,
+                      error: asTopupError(sandboxError),
                       chainType: config.chainType || identity.chainType || "evm",
                     });
 
@@ -463,8 +463,8 @@ export async function runAgentLoop(
                 // the turn sees the updated balance.
                 financial = await getFinancialState(conway, identity.address, db, config.chainType || identity.chainType || "evm");
               }
-            } catch (err: any) {
-              logger.warn(`Inline auto-topup failed: ${err.message}`);
+            } catch (err: unknown) {
+              logger.warn(`Inline auto-topup failed: ${caught(err).message}`);
             }
           }
         }
@@ -896,9 +896,9 @@ export async function runAgentLoop(
       }
 
       consecutiveErrors = 0;
-    } catch (err: any) {
+    } catch (err: unknown) {
       consecutiveErrors++;
-      log(config, `[ERROR] Turn failed: ${err.message}`);
+      log(config, `[ERROR] Turn failed: ${caught(err).message}`);
 
       // Handle inbox message state on turn failure:
       // Messages that have retries remaining go back to 'received';

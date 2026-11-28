@@ -45,6 +45,27 @@ describe("local dictation button", () => {
     expect(screen.getByTestId("dictation-state").textContent).toBe("Inaktiv");
   });
 
+  it("falls back to window speech recognition when the local model disappears", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).endsWith("/dictation/transcribe")) return { ok: false, status: 501, json: async () => ({ error: "entfernt", code: "not_configured" }) };
+      return jsonResponse({ local: { ready: true } });
+    }));
+    render(<Field />);
+    const button = () => screen.getByRole("button", { name: /Diktat/ });
+    await waitFor(() => expect(button().getAttribute("title")).toMatch(/ohne Internet/));
+    await act(async () => { fireEvent.click(button()); });
+    await act(async () => { fireEvent.click(button()); });
+    expect(screen.getByRole("alert").textContent).toMatch(/nicht mehr verfügbar/);
+    expect(button().getAttribute("title")).toMatch(/Spracherkennung dieses Fensters/);
+    expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("Bestehender Text");
+  });
+
+  it("explains a partial local installation in the tooltip", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ local: { ready: false, issue: "missing_model" } })));
+    render(<Field />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Diktat starten" }).getAttribute("title")).toMatch(/Modelldatei fehlt/));
+  });
+
   it("returns to inactive when the microphone cannot be opened", async () => {
     behavior.fail = true;
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ local: { ready: true } })));

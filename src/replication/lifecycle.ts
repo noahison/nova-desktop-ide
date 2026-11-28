@@ -95,7 +95,7 @@ export class ChildLifecycle {
    */
   getChildrenInState(state: ChildLifecycleState): Array<{ id: string; name: string; sandboxId: string; status: string; createdAt: string; lastChecked: string | null }> {
     const rows = getChildrenByStatus(this.db, state);
-    return rows.map((row: any) => ({
+    return rows.map((row) => ({
       id: row.id,
       name: row.name,
       sandboxId: row.sandbox_id,

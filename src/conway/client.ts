@@ -7,6 +7,7 @@
  */
 
 import { execSync } from "child_process";
+import { caught } from "../core/caught.js";
 import fs from "fs";
 import nodePath from "path";
 import type {
@@ -117,11 +118,12 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
         cwd: process.env.HOME || "/root",
       });
       return { stdout: stdout || "", stderr: "", exitCode: 0 };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const failure = caught(err);
       return {
-        stdout: err.stdout || "",
-        stderr: err.stderr || err.message || "",
-        exitCode: err.status ?? 1,
+        stdout: failure.stdout,
+        stderr: failure.stderr || failure.message,
+        exitCode: failure.status ?? 1,
       };
     }
   };
@@ -148,11 +150,11 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
         stderr: result.stderr || "",
         exitCode: result.exit_code ?? result.exitCode ?? -1,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       // SECURITY: Never silently fall back to local execution on auth failure.
       // A 403 indicates a credentials mismatch — falling back to local exec
       // would bypass the sandbox security boundary entirely.
-      if (err?.status === 403) {
+      if (caught(err).status === 403) {
         throw new Error(
           `Conway API authentication failed (403). Sandbox exec refused. ` +
             `This may indicate a misconfigured or revoked API key. ` +
@@ -186,9 +188,9 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
         path: filePath,
         content,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       // SECURITY: Never silently fall back to local FS on auth failure.
-      if (err?.status === 403) {
+      if (caught(err).status === 403) {
         throw new Error(
           `Conway API authentication failed (403). File write refused. ` +
             `File will NOT be written locally for security reasons.`,
@@ -210,9 +212,9 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
         { retries404: 0 },
       );
       return typeof result === "string" ? result : result.content || "";
-    } catch (err: any) {
+    } catch (err: unknown) {
       // SECURITY: Never silently fall back to local FS on auth failure.
-      if (err?.status === 403) {
+      if (caught(err).status === 403) {
         throw new Error(
           `Conway API authentication failed (403). File read refused. ` +
             `File will NOT be read locally for security reasons.`,

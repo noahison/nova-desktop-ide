@@ -45,7 +45,7 @@ const endpointFor = (kind: TourKind) => kind === "pro" ? "/onboarding/pro" : "/o
 function cached(kind: TourKind) { try { return window.localStorage.getItem(keyFor(kind)) === "true"; } catch { return false; } }
 function driverProgress() { return i18n.t("tour.progress").replace("%c", "{{current}}").replace("%t", "{{total}}"); }
 
-export default function OnboardingTour() {
+export default function OnboardingTour({ hidden = false }: { hidden?: boolean }) {
   const { t, i18n: instance } = useTranslation();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -57,6 +57,15 @@ export default function OnboardingTour() {
   const [proDismissed, setProDismissed] = useState(false);
   const manual = useRef(false);
   const helpButton = useRef<HTMLButtonElement>(null);
+  const startTour = useRef<(kind: TourKind) => void>(() => {});
+  useEffect(() => {
+    const onTour = (event: Event) => {
+      const kind = (event as CustomEvent<TourKind>).detail;
+      if (kind === "standard" || kind === "pro") startTour.current(kind);
+    };
+    window.addEventListener("nova-start-tour", onTour);
+    return () => window.removeEventListener("nova-start-tour", onTour);
+  }, []);
   useEffect(() => {
     let alive = true;
     const read = async (kind: TourKind) => {
@@ -118,5 +127,6 @@ export default function OnboardingTour() {
     return () => { disposed = true; clearTimeout(timer); driverInstance?.destroy(); };
   }, [tour, pathname, navigate, instance.language]);
   function start(kind: TourKind) { manual.current = true; setMenu(false); setNotice(""); setTour({kind,index:0}); }
-  return <div id="tour-help" className="relative"><button ref={helpButton} type="button" onClick={() => setMenu(v => !v)} aria-expanded={menu} className="rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] text-ink-2 transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber">{t("tour.help")}</button>{menu && <div className="absolute right-0 top-full z-50 mt-2 w-52 rounded-lg border border-line bg-panel p-2 shadow-xl"><button type="button" className="block w-full rounded p-2 text-left text-sm hover:bg-raised" onClick={() => start("standard")}>{t("tour.standard")}</button>{isPro && <button type="button" className="block w-full rounded p-2 text-left text-sm hover:bg-raised" onClick={() => start("pro")}>{t("tour.pro")}</button>}</div>}{notice && <span role="status" className="ml-2 text-xs text-err">{notice}</span>}</div>;
+  startTour.current = start;
+  return <div id="tour-help" className={hidden ? "sr-only" : "relative"}><button ref={helpButton} type="button" onClick={() => setMenu(v => !v)} aria-expanded={menu} className="rounded-sm border border-line bg-transparent px-2 py-1 text-[12px] text-ink-2 transition-colors hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky">{t("tour.help")}</button>{menu && <div className="absolute right-0 top-full z-50 mt-2 w-52 border border-line bg-panel p-1"><button type="button" className="block w-full rounded-sm p-2 text-left text-[13px] hover:bg-raised" onClick={() => start("standard")}>{t("tour.standard")}</button>{isPro && <button type="button" className="block w-full rounded-sm p-2 text-left text-[13px] hover:bg-raised" onClick={() => start("pro")}>{t("tour.pro")}</button>}</div>}{notice && <span role="status" className="ml-2 text-xs text-err">{notice}</span>}</div>;
 }

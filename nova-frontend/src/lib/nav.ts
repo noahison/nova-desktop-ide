@@ -34,7 +34,7 @@ export const NAV: NavItem[] = [
   { id: "pulse", path: "/pulse", icon: Newspaper, group: "workspace" },
   { id: "knowledge", path: "/knowledge", icon: Library, group: "workspace" },
   { id: "orchestrator", path: "/orchestrator", icon: Network, group: "build", pro: true },
-  { id: "automation", path: "/automation", icon: Workflow, group: "build", pro: true },
+  { id: "automation", path: "/automation", icon: Workflow, group: "build" },
   { id: "prompts", path: "/prompts", icon: FileCode2, group: "build", pro: true },
   { id: "code", path: "/code", icon: Code2, group: "build" },
   { id: "routing", path: "/routing", icon: RouteIcon, group: "operate", pro: true },

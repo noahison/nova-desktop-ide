@@ -59,11 +59,9 @@ let workflowScheduler: DesktopWorkflowScheduler | undefined;
 let previousNotice = "";
 const configuredInterval = Number(process.env.AUTOMATON_DESKTOP_HEARTBEAT_MS || 600_000);
 const monitor = new DesktopMonitor(async () => {
-  const tasks = monitoringData.tasks() as {status: string}[];
+  const pending = monitoringData.tasks().filter(task => task.status === "pending" || task.status === "ready").length;
   const status = await monitoringData.status();
-  const pending = tasks.filter(task => ["pending", "ready"].includes(task.status)).length;
-  const budget = status.monthlyEstimatedUsd >= status.monthlyLimitUsd || (status.dailyLimitUsd !== null && status.dailyEstimatedUsd >= status.dailyLimitUsd);
-  const notice = budget ? "Das lokale KI-Budget ist erreicht." : pending ? `${pending} Aufgaben warten auf Prüfung.` : "";
+  const notice = status.budgetState === "exhausted" ? "Das lokale KI-Budget ist erreicht." : pending ? `${pending} Aufgaben warten auf Prüfung.` : "";
   if (notice && notice !== previousNotice && process.connected) process.send?.({type:"desktop-notification", message:notice});
   previousNotice = notice;
   workflowScheduler?.runIfDue(() => monitor.status().active);

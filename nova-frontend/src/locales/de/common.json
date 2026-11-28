@@ -105,8 +105,40 @@
       "start-failed": "Diktat konnte nicht gestartet werden.",
       "rapid-end": "Spracherkennung beendet sich sofort. Bitte Mikrofon und Berechtigung prüfen.",
       "resume-failed": "Diktat konnte nicht fortgesetzt werden.",
-      "local-failed": "Die lokale Transkription ist fehlgeschlagen."
+      "local-failed": "Die lokale Transkription ist fehlgeschlagen.",
+      "local-unavailable": "Das lokale Whisper-Modell ist nicht mehr verfügbar. Das nächste Diktat nutzt die Spracherkennung dieses Fensters.",
+      "local-busy": "Eine lokale Transkription läuft bereits. Bitte kurz warten.",
+      "model-invalid": "Die lokale Whisper-Modelldatei ist beschädigt oder passt nicht zum Programm. Das nächste Diktat nutzt die Spracherkennung dieses Fensters.",
+      "storage": "Die Aufnahme konnte nicht zwischengespeichert werden. Bitte freien Speicherplatz prüfen."
+    },
+    "engine": {
+      "missing_binary": "Lokales Whisper unvollständig: Das Programm whisper-cli fehlt.",
+      "missing_model": "Lokales Whisper unvollständig: Die Modelldatei fehlt.",
+      "invalid_override": "Lokales Whisper: Die konfigurierten Pfade sind ungültig.",
+      "removed": "Lokales Whisper: Die Dateien wurden seit dem Start entfernt."
     }
+  },
+  "budget": {
+    "warning": "Lokales Monatsbudget zu {{percent}} % genutzt ({{used}} von {{limit}}).",
+    "warningDaily": "Tageslimit zu {{percent}} % genutzt ({{used}} von {{limit}}).",
+    "exhausted": "Lokales Monatsbudget erreicht. Neue KI-Anfragen werden blockiert.",
+    "exhaustedDaily": "Tageslimit erreicht. Neue KI-Anfragen werden bis morgen blockiert.",
+    "adjust": "Einstellungen",
+    "reasons": {
+      "monthly_limit": "Das lokale Monatsbudget ist ausgeschöpft. Es wurde keine Anfrage gesendet.",
+      "daily_limit": "Das lokale Tageslimit ist erreicht. Es wurde keine Anfrage gesendet. Das Limit lässt sich in den Einstellungen anpassen.",
+      "insufficient": "Das verbleibende lokale Budget reicht für diese Anfrage nicht aus. Es wurde keine Anfrage gesendet.",
+      "run_allowance": "Das Token-Kontingent dieses Laufs ist aufgebraucht. Es wurde keine Anfrage gesendet.",
+      "ledger_invalid": "Das lokale Kostenprotokoll ist beschädigt oder unlesbar. Es wurde keine Anfrage gesendet.",
+      "ledger_busy": "Das lokale Kostenprotokoll ist gerade gesperrt. Bitte gleich erneut versuchen.",
+      "ledger_unwritable": "Das lokale Kostenprotokoll konnte nicht gespeichert werden. Bitte Speicherplatz und Berechtigungen prüfen."
+    }
+  },
+  "errorBoundary": {
+    "eyebrow": "Ansicht unterbrochen",
+    "title": "Diese Ansicht konnte nicht angezeigt werden.",
+    "body": "Deine Daten bleiben lokal gespeichert und sind nicht betroffen. Lade die Ansicht neu oder wechsle in einen anderen Bereich.",
+    "retry": "Ansicht neu laden"
   },
   "workflow": {
     "region": "Routine aus Beschreibung",

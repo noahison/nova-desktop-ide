@@ -13,14 +13,14 @@ const docTypes = new Set(["application/pdf", "application/vnd.openxmlformats-off
 export type ChatAgent = { id: string; name: string; description: string; systemPrompt: string; model: string; skills: string[] };
 
 /** Local, deterministic routing: no hidden provider request, no skill activation. */
-export function routeChatAgent(text: string, agents: ChatAgent[]): ChatAgent | undefined {
+export function routeChatAgent<T extends ChatAgent>(text: string, agents: T[]): T | undefined {
   const categories = [
     { words: /\b(code|coding|programm|python|javascript|typescript|software|debug|entwick|funktion|fehler|sql|html|css)\w*/i, terms: /code|programm|software|entwick|developer|engineering|debug|technik|python|typescript|javascript/i },
     { words: /\b(recherch|research|such|quelle|analyse|analys|fakten|bericht)\w*/i, terms: /recherch|research|analys|quelle|forsch|wissen/i },
     { words: /\b(kreativ|creative|schreib|text|geschichte|werbung|marketing|social|entwurf)\w*/i, terms: /kreativ|creative|schreib|text|autor|marketing|social|content/i },
   ];
   const matched = categories.filter(c => c.words.test(text));
-  let best: ChatAgent | undefined, high = 0;
+  let best: T | undefined, high = 0;
   for (const agent of agents) {
     const profile = `${agent.name} ${agent.description} ${agent.systemPrompt}`;
     const score = matched.reduce((n, c) => n + (c.terms.test(profile) ? 1 : 0), 0);

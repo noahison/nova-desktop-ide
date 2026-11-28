@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { apiGet, apiPost } from "@/lib/api";
 import { useMode } from "@/lib/mode";
 import Automation from "@/pages/Automation";
@@ -39,11 +38,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); window.location.hash = ""; vi.restoreAllMocks(); });
-
-function StudioRoute() {
-  const location = useLocation();
-  return <div>Studio {location.pathname} {location.search}</div>;
-}
 
 describe("Text-to-Automation", () => {
   it("fills an example, shows the spinner and renders the saved chain without starting it", async () => {
@@ -93,16 +87,20 @@ describe("Text-to-Automation", () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it("opens the saved routine from setup without posting a run", async () => {
+  it("builds a routine in Automationen and does not post a run from settings", async () => {
     const setMode = vi.fn();
     vi.mocked(useMode).mockReturnValue({ isPro: false, setMode, loading: false } as unknown as ReturnType<typeof useMode>);
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(apiPost).mockResolvedValue(generated);
-    render(<MemoryRouter initialEntries={["/settings"]}><Routes><Route path="/settings" element={<Settings />} /><Route path="/automation" element={<StudioRoute />} /></Routes></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Prüfe regelmäßig neue Dateien im Ordner" }));
+    const settings = render(<Settings />);
+    expect(screen.queryByRole("button", { name: "Routine automatisch bauen" })).toBeNull();
+    expect(screen.queryByPlaceholderText("Beschreibe deine gewünschte Routine in eigenen Worten...")).toBeNull();
+    settings.unmount();
+    render(<Automation />);
+    fireEvent.click(screen.getByRole("button", { name: "Prüfe regelmäßig neue Dateien im Ordner" }));
     fireEvent.click(screen.getByRole("button", { name: "Routine automatisch bauen" }));
-    expect(await screen.findByText(`Studio /automation ?workflow=${workflowId}`)).toBeTruthy();
-    expect(setMode).toHaveBeenCalledWith("pro");
+    expect(await screen.findByText("Zusammenfassen")).toBeTruthy();
+    expect(setMode).not.toHaveBeenCalled();
     expect(apiPost).toHaveBeenCalledWith("/workflows/generate", { prompt: "Prüfe regelmäßig neue Dateien im Ordner" });
     expect(apiPost).not.toHaveBeenCalledWith("/workflows/run", expect.anything());
   });

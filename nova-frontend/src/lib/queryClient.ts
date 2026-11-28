@@ -1,4 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
 
-// Exported so lib/session can wipe it at session boundaries — cached data outlives logout.
-export const queryClient = new QueryClient();
+// One client for the whole window. Local requests are not retried: the backend
+// already answered, and a retry would only repeat a rejected write.
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false, refetchOnWindowFocus: false, structuralSharing: true },
+  },
+});

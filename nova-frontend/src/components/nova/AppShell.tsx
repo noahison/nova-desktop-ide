@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Search, ChevronRight, Lock, Command, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useSidebarPreference } from "@/lib/sidebar";
+import { Search, Lock } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import CelebrationLayer from "@/components/nova/Celebration";
+import ErrorBoundary from "@/components/nova/ErrorBoundary";
 import OnboardingTour from "@/components/OnboardingTour";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -13,127 +13,81 @@ import { NAV, findNav, type NavItem } from "@/lib/nav";
 import { Kbd } from "@/components/nova/primitives";
 import LanguageSelect from "@/components/LanguageSelect";
 
+const ACTIVITY = ["chat", "code", "automation"] as const;
+
 function ModeSwitch() {
   const { t } = useTranslation();
   const { mode, setMode, loading, error } = useMode();
-  const opts: { value: Mode; label: string }[] = [
-    { value: "simple", label: t("shell.simple") },
-    { value: "pro", label: t("shell.pro") },
+  const opts: { value: Mode; label: string; mark: string }[] = [
+    { value: "simple", label: t("shell.simple"), mark: "S" },
+    { value: "pro", label: t("shell.pro"), mark: "P" },
   ];
   return (
-    <div className="relative grid grid-cols-2 rounded-lg border border-line bg-page p-0.5" data-testid="mode-toggle" role="tablist" aria-label={t("shell.modeLabel")}>
-      <span
-        className={cn(
-          "absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md border border-line bg-raised transition-transform duration-200 ease-out",
-          mode === "pro" && "translate-x-full",
-        )}
-        aria-hidden
-      />
+    <div className="grid grid-cols-2 border-t border-line" data-testid="mode-toggle" role="tablist" aria-label={t("shell.modeLabel")}>
       {opts.map((o) => (
         <button
           key={o.value}
           type="button"
           role="tab"
           aria-selected={mode === o.value}
+          aria-label={o.label}
           data-testid={`mode-toggle-${o.value}`}
           onClick={() => setMode(o.value)}
           disabled={loading}
-          title={error ?? undefined}
+          title={error ?? o.label}
           className={cn(
-            "relative z-10 flex h-8 items-center justify-center gap-1.5 text-[13px] font-medium transition-colors duration-150",
-            mode === o.value ? "text-ink" : "text-ink-3 hover:text-ink-2",
+            "h-7 font-mono text-[10px] tracking-wide transition-colors",
+            mode === o.value ? "bg-raised text-ink" : "text-ink-3 hover:bg-raised hover:text-ink",
           )}
         >
-          {o.value === "pro" && <span className={cn("size-1.5 rounded-full", mode === "pro" ? "bg-amber" : "bg-ink-3")} />}
-          {o.label}
+          {o.mark}
         </button>
       ))}
     </div>
   );
 }
 
-function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+function ActivityButton({ id }: { id: string }) {
   const { t } = useTranslation();
+  const item = NAV.find((n) => n.id === id);
+  if (!item) return null;
   const Icon = item.icon;
   const label = t(`nav.${item.id}`);
   return (
     <NavLink
       to={item.path}
-      end={item.path === "/"}
       data-testid={`nav-${item.id}`}
       aria-label={label}
       title={label}
       className={({ isActive }) =>
         cn(
-          "group relative flex h-11 items-center gap-3 rounded-lg px-2 text-[14.5px] transition-colors duration-150",
-          isActive ? "bg-raised text-ink" : "text-ink-2 hover:bg-raised hover:text-ink",
+          "grid h-10 w-12 place-items-center border-l-2 transition-colors",
+          isActive ? "border-sky bg-raised text-ink" : "border-transparent text-ink-3 hover:bg-raised hover:text-ink",
         )
       }
     >
-      {({ isActive }) => (
-        <>
-          {isActive && <span className="absolute -left-3 top-1/2 h-4 w-px -translate-y-1/2 bg-amber" />}
-          <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg border transition-colors duration-150", isActive ? "border-amber/30 bg-amber-dim text-amber" : "border-line bg-page/40 text-ink-3 group-hover:text-ink-2")}>
-            <Icon className="size-[15px]" strokeWidth={1.75} />
-          </span>
-          {!collapsed && <span className="truncate">{label}</span>}
-        </>
-      )}
+      <Icon className="size-[18px]" strokeWidth={1.6} />
     </NavLink>
   );
 }
 
-function Sidebar({collapsed,loading,onToggle}: {collapsed:boolean;loading:boolean;onToggle:()=>void}) {
-  const { t } = useTranslation();
-  const { isPro, error } = useMode();
-  const groups: NavItem["group"][] = ["workspace", "build", "operate", "system"];
+function ActivityBar() {
+  const { error } = useMode();
   return (
-    <aside id="tour-mode" className="flex h-screen flex-col border-r border-line bg-panel" data-testid="sidebar">
-      <div className={cn("flex h-14 items-center gap-2 border-b border-line",collapsed ? "justify-center px-1" : "px-4")}> 
-        <button type="button" title={t("shell.sidebarTitle")} aria-label={collapsed?t("shell.sidebarExpand"):t("shell.sidebarCollapse")} aria-expanded={!collapsed} disabled={loading} onClick={onToggle} className="shrink-0 rounded p-1 text-ink-2 hover:bg-raised">{collapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>
-        {!collapsed && <>
-        <div className="grid size-6 place-items-center rounded-[5px] border border-amber/40 bg-amber-dim">
-          <span className="block size-2 rotate-45 bg-amber" />
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="text-[15px] font-semibold tracking-[0.18em] text-ink">NOVA</span>
-          <span className="text-[12px] text-ink-3">{t("shell.brand")}</span>
-        </div>
-        </>}
-      </div>
-
-      {!collapsed && <div className="px-4 pt-4">
-        <ModeSwitch />
-        {error && <p role="alert" className="mt-2 text-xs text-err">{error}</p>}
-        <p className="mt-2 px-0.5 text-[12px] leading-relaxed text-ink-3" data-testid="mode-description">
-          {isPro ? t("shell.modePro") : t("shell.modeSimple")}
-        </p>
-      </div>}
-
-      <nav className={cn("mt-4 flex-1 overflow-y-auto pb-4",collapsed ? "px-2" : "px-4")}>
-        {groups.map((g) => {
-          const items = NAV.filter((n) => n.group === g && (isPro || !n.pro));
-          if (!items.length) return null;
-          return (
-            <div key={g} className="mb-5 animate-fade-up">
-              {!collapsed && <div className="micro-label mb-1.5 px-2.5 text-[10px]">{t(`shell.groups.${g}`)}</div>}
-              <div className="flex flex-col gap-px">
-                {items.map((n) => (
-                  <NavRow key={n.id} item={n} collapsed={collapsed} />
-                ))}
-              </div>
-            </div>
-          );
-        })}
+    <aside id="tour-mode" className="flex h-screen w-12 flex-col border-r border-line bg-panel" data-testid="sidebar">
+      <div className="grid h-9 place-items-center border-b border-line font-mono text-[11px] tracking-widest text-ink-3">N</div>
+      <nav className="flex flex-1 flex-col" aria-label="NOVA">
+        {ACTIVITY.map((id) => <ActivityButton key={id} id={id} />)}
       </nav>
-
-      {!collapsed && <div className="border-t border-line px-5 py-4 text-xs text-ink-3">{t("shell.localFoot")}</div>}
+      {error && <p role="alert" className="sr-only">{error}</p>}
+      <ModeSwitch />
+      <ActivityButton id="settings" />
     </aside>
   );
 }
 
 function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { isPro, setMode } = useMode();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
@@ -149,18 +103,22 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
     onOpenChange(false);
     setQ("");
   };
+  const startTour = (kind: "standard" | "pro") => {
+    window.dispatchEvent(new CustomEvent("nova-start-tour", { detail: kind }));
+    onOpenChange(false);
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="max-w-lg gap-0 overflow-hidden border-line bg-panel p-0" data-testid="command-palette">
+      <DialogContent showCloseButton={false} className="max-w-lg gap-0 overflow-hidden rounded-md border border-line bg-panel p-0 shadow-none ring-0" data-testid="command-palette">
         <DialogTitle className="sr-only">{t("shell.paletteTitle")}</DialogTitle>
-        <div className="flex items-center gap-2 border-b border-line px-4">
-          <Search className="size-4 text-ink-3" strokeWidth={1.6} />
+        <div className="flex items-center gap-2 border-b border-line px-3">
+          <Search className="size-3.5 text-ink-3" strokeWidth={1.6} />
           <input
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={t("shell.palettePlaceholder")}
-            className="h-12 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3"
+            className="h-10 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
             data-testid="command-palette-input"
             onKeyDown={(e) => {
               if (e.key === "Enter" && items[0]) go(items[0]);
@@ -168,8 +126,8 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
           />
           <Kbd>esc</Kbd>
         </div>
-        <div className="max-h-80 overflow-y-auto p-1.5">
-          {items.length === 0 && <div className="px-3 py-6 text-[14px] text-ink-3">{t("shell.paletteEmpty")}</div>}
+        <div className="max-h-80 overflow-y-auto p-1">
+          {items.length === 0 && <div className="px-3 py-6 text-[13px] text-ink-3">{t("shell.paletteEmpty")}</div>}
           {items.map((n) => {
             const Icon = n.icon;
             const label = t(`nav.${n.id}`);
@@ -179,15 +137,20 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
                 type="button"
                 onClick={() => go(n)}
                 data-testid={`command-item-${n.id}`}
-                className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-[14px] text-ink-2 transition-colors duration-100 hover:bg-raised hover:text-ink"
+                className="flex w-full items-center gap-3 rounded-sm px-2 py-1.5 text-left text-[13px] text-ink-2 transition-colors hover:bg-raised hover:text-ink"
               >
-                <Icon className="size-4 text-ink-3" strokeWidth={1.6} />
+                <Icon className="size-3.5 text-ink-3" strokeWidth={1.6} />
                 <span className="text-ink">{label}</span>
-                <span className="text-ink-3">{t(`nav.${n.id}Hint`)}</span>
-                {n.pro && <span className="ml-auto text-[10px] uppercase tracking-widest text-amber">Pro</span>}
+                <span className="truncate font-mono text-[11px] text-ink-3">{t(`nav.${n.id}Hint`)}</span>
+                {n.pro && <span className="ml-auto font-mono text-[10px] uppercase tracking-widest text-ink-3">Pro</span>}
               </button>
             );
           })}
+        </div>
+        <div className="flex items-center gap-2 border-t border-line px-2 py-1.5">
+          <button type="button" className="rounded-sm px-2 py-1 text-[12px] text-ink-2 hover:bg-raised hover:text-ink" onClick={() => startTour("standard")}>{t("tour.standard")}</button>
+          {isPro && <button type="button" className="rounded-sm px-2 py-1 text-[12px] text-ink-2 hover:bg-raised hover:text-ink" onClick={() => startTour("pro")}>{t("tour.pro")}</button>}
+          <span className="ml-auto font-mono text-[10px] text-ink-3">{i18n.language.startsWith("en") ? "Ctrl+K" : "Strg+K"}</span>
         </div>
       </DialogContent>
     </Dialog>
@@ -195,37 +158,24 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
 }
 
 function TopBar({ onSearch }: { onSearch: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { pathname } = useLocation();
   const current = findNav(pathname);
+  const shortcut = i18n.language.startsWith("en") ? "Ctrl+K" : "Strg+K";
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-page/90 px-8 backdrop-blur" data-testid="top-bar">
-      <div className="flex min-w-0 items-center gap-2 text-[14px]">
-        <span className="text-ink-3">NOVA</span>
-        <ChevronRight className="size-3.5 text-ink-3" />
-        <span className="text-ink-3">{t(`shell.groups.${current?.group ?? "workspace"}`)}</span>
-        <ChevronRight className="size-3.5 text-ink-3" />
-        <span className="truncate text-ink" data-testid="breadcrumb-current">{current ? t(`nav.${current.id}`) : t("shell.notFoundCrumb")}</span>
-      </div>
-      <div className="flex items-center gap-5">
-        <OnboardingTour />
-        <div className="flex items-center gap-2 whitespace-nowrap text-[13px] text-ink-2" data-testid="system-status">
-          {t("shell.localWorkspace")}
-        </div>
-        <LanguageSelect />
+    <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line bg-page px-3" data-testid="top-bar">
+      <span className="truncate text-[13px] text-ink" data-testid="breadcrumb-current">{current ? t(`nav.${current.id}`) : t("shell.notFoundCrumb")}</span>
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={onSearch}
           data-testid="open-command-palette"
-          className="flex h-8 w-56 items-center gap-2 rounded-md border border-line bg-panel px-2.5 text-[13px] text-ink-3 transition-colors duration-150 hover:bg-raised hover:text-ink-2"
+          aria-label={t("shell.search")}
+          className="flex h-6 items-center rounded-sm border border-line px-1.5 font-mono text-[11px] text-ink-3 transition-colors hover:bg-raised hover:text-ink"
         >
-          <Search className="size-3.5" strokeWidth={1.6} />
-          {t("shell.search")}
-          <span className="ml-auto flex items-center gap-0.5">
-            <Kbd><Command className="size-2.5" /></Kbd>
-            <Kbd>K</Kbd>
-          </span>
+          {shortcut}
         </button>
+        <LanguageSelect />
       </div>
     </header>
   );
@@ -233,13 +183,12 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
 
 export default function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const sidebar = useSidebarPreference("navigation");
   const { pathname } = useLocation();
+  const { error } = useMode();
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [pathname]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); void sidebar.toggle(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
@@ -247,22 +196,25 @@ export default function AppShell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sidebar.collapsed,sidebar.loading]);
+  }, []);
   const chatLayout = pathname === "/chat" || pathname.startsWith("/chat/");
-  const fullBleed = pathname.startsWith("/automation") || chatLayout;
+  const fullBleed = pathname.startsWith("/automation") || pathname.startsWith("/code") || pathname.startsWith("/settings") || chatLayout;
   return (
-    <div className="grid h-screen overflow-hidden bg-page text-ink transition-[grid-template-columns] duration-200" style={{gridTemplateColumns: `${sidebar.collapsed ? 56 : 256}px minmax(0,1fr)`}}>
-      <Sidebar collapsed={sidebar.collapsed} loading={sidebar.loading} onToggle={()=>void sidebar.toggle()} />
+    <div className="grid h-screen grid-cols-[48px_minmax(0,1fr)] overflow-hidden bg-page text-ink">
+      <ActivityBar />
       <div className="flex min-w-0 flex-col overflow-hidden">
         <TopBar onSearch={() => setPaletteOpen(true)} />
-        {sidebar.error && <p role="alert" className="text-err">{sidebar.error}</p>}
-        <main ref={mainRef} className={cn("flex-1", chatLayout ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto", !fullBleed && "px-10 py-8")} data-testid="main-content">
-          <div key={pathname} className={cn(!fullBleed && "mx-auto max-w-[1400px]", fullBleed && "h-full min-h-0", chatLayout && "flex min-h-0 flex-1 flex-col")}>
-            <Outlet />
+        {error && <p role="alert" className="border-b border-line px-3 py-1 text-[12px] text-err">{error}</p>}
+        <main ref={mainRef} className={cn("flex-1", chatLayout || pathname.startsWith("/code") || pathname.startsWith("/automation") ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto", !fullBleed && "px-6 py-5")} data-testid="main-content">
+          <div key={pathname} className={cn(!fullBleed && "mx-auto max-w-[1400px]", fullBleed && "h-full min-h-0", (chatLayout || pathname.startsWith("/code") || pathname.startsWith("/automation")) && "flex min-h-0 flex-1 flex-col")}>
+            <ErrorBoundary>
+              <Outlet />
+            </ErrorBoundary>
           </div>
         </main>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <OnboardingTour hidden />
       <Toaster position="bottom-right" />
       <CelebrationLayer />
     </div>
@@ -276,19 +228,17 @@ export function ProOnly({ children, label }: { children: ReactNode; label: strin
   return (
     <div className="flex min-h-[60vh] items-center animate-fade-up" data-testid="pro-gate">
       <div className="max-w-md">
-        <div className="mb-5 grid size-9 place-items-center rounded-md border border-line bg-panel">
-          <Lock className="size-4 text-amber" strokeWidth={1.6} />
+        <div className="mb-4 grid size-8 place-items-center border border-line bg-panel">
+          <Lock className="size-3.5 text-ink-2" strokeWidth={1.6} />
         </div>
-        <div className="micro-label mb-2">{t("shell.proEyebrow")}</div>
-        <h1 className="text-[24px] font-medium leading-tight tracking-[-0.02em]">{t("shell.proTitle", { label })}</h1>
-        <p className="mt-3 text-[15px] leading-relaxed text-ink-2">
-          {t("shell.proBody")}
-        </p>
+        <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3">{t("shell.proEyebrow")}</div>
+        <h1 className="text-[15px] font-medium leading-tight">{t("shell.proTitle", { label })}</h1>
+        <p className="mt-2 text-[13px] leading-5 text-ink-2">{t("shell.proBody")}</p>
         <button
           type="button"
           onClick={() => setMode("pro")}
           data-testid="pro-gate-switch-button"
-          className="mt-6 inline-flex h-8 items-center rounded-md bg-amber px-3 text-[14px] font-medium text-page transition-colors duration-150 hover:bg-[#EDB654]"
+          className="mt-4 inline-flex h-8 items-center rounded-md bg-ink px-3 text-[13px] font-medium text-page transition-colors hover:bg-white"
         >
           {t("shell.proSwitch")}
         </button>

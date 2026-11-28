@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DesktopData } from "./desktop-data.js";
 import type { LocalProvider } from "./local-provider.js";
+import { executionOrder, type WorkflowEdge as Edge, type WorkflowNode as Node } from "./core/workflow-graph.js";
+import { isUuid } from "./core/validation.js";
 
 type State = "waiting" | "running" | "success" | "error";
-type Node = {id:string;type:string;kind?:string;config?:Record<string,unknown>};
-type Edge = {source:string;target:string};
-type Graph = {nodes:Node[];edges:Edge[]};
 type Run = {id:string;workflowId:string;status:"running"|"success"|"error";nodes:Record<string,{status:State;message?:string;output?:string}>;createdAt:string};
 
 /** Bounded workflow runner. No shell, webhook listener or external dispatch. */
@@ -15,22 +14,13 @@ export class DesktopWorkflowRunner {
   get(id:string) { const run=this.runs.get(id); return run ? structuredClone(run) : undefined; }
   isRunning() { return [...this.runs.values()].some(r => r.status === "running"); }
   start(id:unknown,input:unknown,shouldContinue:()=>boolean=()=>true) {
-    if(typeof id!=="string" || !/^[0-9a-f-]{36}$/.test(id) || typeof input!=="string" || input.length>4000) throw new Error("Ungültige Workflow-Eingabe.");
+    if(!isUuid(id) || typeof input!=="string" || input.length>4000) throw new Error("Ungültige Workflow-Eingabe.");
     if(this.isRunning()) throw new Error("Ein Workflow läuft bereits.");
-    const saved=this.data.workflows().find(x=>x.id===id); if(!saved) throw new Error("Workflow nicht gefunden.");
-    const graph=saved.graph as Graph;
-    if(!Array.isArray(graph.nodes)||!Array.isArray(graph.edges)||!graph.nodes.length||graph.nodes.length>100) throw new Error("Der Workflow enthält keine gültigen Nodes.");
-    const ids=new Set(graph.nodes.map(n=>n.id));
-    if(ids.size!==graph.nodes.length || graph.edges.some(e=>!ids.has(e.source)||!ids.has(e.target)||e.source===e.target)) throw new Error("Ungültiger Workflow-Graph.");
-    const indegree=new Map(graph.nodes.map(n=>[n.id,0]));
-    for(const e of graph.edges) indegree.set(e.target,indegree.get(e.target)!+1);
-    const order:Node[]=[];const queue=graph.nodes.filter(n=>indegree.get(n.id)===0);
-    while(queue.length){const n=queue.shift()!;order.push(n);for(const e of graph.edges.filter(x=>x.source===n.id)){indegree.set(e.target,indegree.get(e.target)!-1);if(indegree.get(e.target)===0)queue.push(graph.nodes.find(x=>x.id===e.target)!);}}
-    if(order.length!==graph.nodes.length) throw new Error("Zyklische Workflows können nicht ausgeführt werden.");
-    if(order.some(n=>!n || typeof n.id!=="string" || typeof n.type!=="string" || (n.kind && n.kind!==n.type))) throw new Error("Ungültiger Node.");
+    const saved=this.data.workflow(id); if(!saved) throw new Error("Workflow nicht gefunden.");
+    const {order,edges}=executionOrder(saved.graph);
     const run:Run={id:randomUUID(),workflowId:id,status:"running",nodes:Object.fromEntries(order.map(n=>[n.id,{status:"waiting" as State}])),createdAt:new Date().toISOString()};
     if(this.runs.size>=100){const old=[...this.runs].find(([,r])=>r.status!=="running");if(old)this.runs.delete(old[0]);}
-    this.runs.set(run.id,run); setImmediate(()=>void this.execute(run,order,graph.edges,input,shouldContinue)); return this.get(run.id)!;
+    this.runs.set(run.id,run); setImmediate(()=>void this.execute(run,order,edges,input,shouldContinue)); return this.get(run.id)!;
   }
   private async execute(run:Run,order:Node[],edges:Edge[],initial:string,shouldContinue:()=>boolean){
     for(const n of order){

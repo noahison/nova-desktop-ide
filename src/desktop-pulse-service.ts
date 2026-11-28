@@ -2,19 +2,19 @@ import { createHash } from "node:crypto";
 import { createLocalOpenRouterProvider } from "./local-provider.js";
 import { filterPulseNews, generatePulse, searchPulseNews, type PulseSource, type PulseTopic } from "./desktop-pulse.js";
 import type { DesktopData } from "./desktop-data.js";
+import { ensureSchema } from "./infrastructure/persistence/sqlite-schema.js";
 
 const HOUR = 3_600_000;
+const PULSE_SCHEMA = `CREATE TABLE IF NOT EXISTS nova_pulse_settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, last_attempt TEXT);
+  INSERT OR IGNORE INTO nova_pulse_settings(id,enabled) VALUES(1,0);
+  CREATE TABLE IF NOT EXISTS nova_pulse_news (key TEXT PRIMARY KEY, title TEXT NOT NULL, snippet TEXT NOT NULL, url TEXT NOT NULL, source TEXT NOT NULL, published_at TEXT NOT NULL, reason TEXT NOT NULL, classified_at TEXT NOT NULL);`;
 /** The background news job is separate from task execution and is opt-in because LLM calls may cost money. */
 export class PulseNewsService {
   private busy = false;
   private lastError: string | null = null;
   constructor(private readonly data: DesktopData, private readonly factory = createLocalOpenRouterProvider, private readonly search: (topics: PulseTopic[]) => Promise<PulseSource[]> = searchPulseNews, private readonly now: () => number = Date.now) {}
   private db() {
-    const db = this.data.pulseDatabase();
-    db.exec(`CREATE TABLE IF NOT EXISTS nova_pulse_settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, last_attempt TEXT);
-      INSERT OR IGNORE INTO nova_pulse_settings(id,enabled) VALUES(1,0);
-      CREATE TABLE IF NOT EXISTS nova_pulse_news (key TEXT PRIMARY KEY, title TEXT NOT NULL, snippet TEXT NOT NULL, url TEXT NOT NULL, source TEXT NOT NULL, published_at TEXT NOT NULL, reason TEXT NOT NULL, classified_at TEXT NOT NULL);`);
-    return db;
+    return ensureSchema(this.data.pulseDatabase(), "nova-pulse", PULSE_SCHEMA);
   }
   status() {
     const s = this.db().prepare("SELECT enabled,last_attempt FROM nova_pulse_settings WHERE id=1").get() as {enabled:number;last_attempt:string|null};

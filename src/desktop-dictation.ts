@@ -25,10 +25,14 @@ export type LocalTranscriptRequest = {
   sampleRate: number;
 };
 
+/** Why a partially present local engine is unusable. Absent when nothing is installed at all. */
+export type WhisperIssue = "missing_binary" | "missing_model" | "invalid_override" | "removed";
+
 export type LocalEngineStatus = {
   engine: "whisper.cpp";
   ready: boolean;
   reason: string;
+  issue?: WhisperIssue;
 };
 
 export type LocalTranscriber = {
@@ -55,28 +59,49 @@ const SAMPLE_RATES = new Set([8000, 16000, 22050, 44100, 48000]);
 const MAX_AUDIO_CHARS = 1_400_000;
 const MAX_AUDIO_BYTES = 1_000_000;
 const NOT_CONFIGURED = "Die lokale Spracherkennung ist in dieser Installation nicht enthalten.";
+const ISSUE_REASONS: Record<WhisperIssue, string> = {
+  missing_binary: "Ein Whisper-Modell ist vorhanden, aber das Programm whisper-cli fehlt. Die lokale Spracherkennung ist deaktiviert.",
+  missing_model: "Das Programm whisper-cli ist vorhanden, aber keine Modelldatei (ggml-*.bin). Die lokale Spracherkennung ist deaktiviert.",
+  invalid_override: "AUTOMATON_WHISPER_BIN und AUTOMATON_WHISPER_MODEL müssen beide auf vorhandene lokale Dateien zeigen.",
+  removed: "Die lokalen Whisper-Dateien wurden seit dem Start entfernt oder verschoben.",
+};
 const MODEL_FILES = ["ggml-tiny-q5_1.bin", "ggml-tiny.bin", "ggml-base-q5_1.bin", "ggml-small.bin"];
 const WINDOWS_BINARIES = ["whisper-cli.exe", "main.exe"];
 const UNIX_BINARIES = ["whisper-cli", "main"];
+const TRANSCRIBE_TIMEOUT_MS = 30_000;
+const MAX_STDOUT_CHARS = 20_000;
+const MAX_STDERR_CHARS = 4_000;
+/** whisper.cpp diagnostics for a missing, truncated or incompatible ggml model. */
+const MODEL_FAILURE = /failed to load model|invalid model|bad magic|not a valid|failed to initialize whisper context/i;
+
+export type LocalDictationCode = "not_configured" | "invalid_audio" | "failed" | "model_invalid" | "storage";
 
 export class LocalDictationError extends Error {
-  readonly code: "not_configured" | "invalid_audio" | "failed";
-  constructor(code: "not_configured" | "invalid_audio" | "failed", message: string) {
+  readonly code: LocalDictationCode;
+  constructor(code: LocalDictationCode, message: string) {
     super(message);
     this.name = "LocalDictationError";
     this.code = code;
   }
 }
 
+export function dictationHttpStatus(code: LocalDictationCode): number {
+  if (code === "invalid_audio") return 400;
+  if (code === "not_configured") return 501;
+  return 500;
+}
+
 export class UnconfiguredLocalTranscriber implements LocalTranscriber {
+  constructor(private readonly issue?: WhisperIssue) {}
   available(): boolean {
     return false;
   }
   describe(): LocalEngineStatus {
-    return { engine: "whisper.cpp", ready: false, reason: NOT_CONFIGURED };
+    if (!this.issue) return { engine: "whisper.cpp", ready: false, reason: NOT_CONFIGURED };
+    return { engine: "whisper.cpp", ready: false, reason: ISSUE_REASONS[this.issue], issue: this.issue };
   }
   async transcribe(_request: LocalTranscriptRequest): Promise<string> {
-    throw new LocalDictationError("not_configured", NOT_CONFIGURED);
+    throw new LocalDictationError("not_configured", this.describe().reason);
   }
 }
 
@@ -114,27 +139,37 @@ function resourcesWhisperDir(): string | null {
   return resources ? path.join(resources, "models", "whisper") : null;
 }
 
-function findBundledWhisper(dir: string, exists: (file: string) => boolean): WhisperPaths | null {
-  if (!dir || !isOfflineModelPath(path.resolve(dir))) return null;
+function findBundledWhisper(dir: string, exists: (file: string) => boolean): { bin?: string; model?: string } {
+  if (!dir || !isOfflineModelPath(path.resolve(dir))) return {};
   const binaries = process.platform === "win32" ? WINDOWS_BINARIES : UNIX_BINARIES;
   const bin = binaries.map((name) => path.join(dir, name)).find((file) => isOfflineModelPath(file) && exists(file));
   const model = MODEL_FILES.map((name) => path.join(dir, name)).find((file) => isOfflineModelPath(file) && exists(file));
-  return bin && model ? { bin, model } : null;
+  return { bin, model };
 }
 
-export function resolveWhisperPaths(env: NodeJS.ProcessEnv, modelDir: string, exists: (file: string) => boolean): WhisperPaths | null {
+/** Locates whisper.cpp and a model, and explains what is missing for a partial installation. */
+export function inspectWhisperSetup(env: NodeJS.ProcessEnv, modelDir: string, exists: (file: string) => boolean): { paths: WhisperPaths | null; issue?: WhisperIssue } {
   const explicitBin = env.AUTOMATON_WHISPER_BIN?.trim();
   const explicitModel = env.AUTOMATON_WHISPER_MODEL?.trim();
   if (explicitBin || explicitModel) {
-    if (!explicitBin || !explicitModel || !isOfflineModelPath(explicitBin) || !isOfflineModelPath(explicitModel) || !exists(explicitBin) || !exists(explicitModel)) return null;
-    return { bin: explicitBin, model: explicitModel };
+    if (!explicitBin || !explicitModel || !isOfflineModelPath(explicitBin) || !isOfflineModelPath(explicitModel) || !exists(explicitBin) || !exists(explicitModel)) return { paths: null, issue: "invalid_override" };
+    return { paths: { bin: explicitBin, model: explicitModel } };
   }
   const dirs = [env.AUTOMATON_WHISPER_DIR, resourcesWhisperDir(), modelDir].filter((dir): dir is string => Boolean(dir));
+  let sawBinary = false, sawModel = false;
   for (const dir of dirs) {
     const found = findBundledWhisper(dir, exists);
-    if (found) return found;
+    if (found.bin && found.model) return { paths: { bin: found.bin, model: found.model } };
+    sawBinary ||= Boolean(found.bin);
+    sawModel ||= Boolean(found.model);
   }
-  return null;
+  if (sawBinary) return { paths: null, issue: "missing_model" };
+  if (sawModel) return { paths: null, issue: "missing_binary" };
+  return { paths: null };
+}
+
+export function resolveWhisperPaths(env: NodeJS.ProcessEnv, modelDir: string, exists: (file: string) => boolean): WhisperPaths | null {
+  return inspectWhisperSetup(env, modelDir, exists).paths;
 }
 
 export function whisperCppArguments(modelPath: string, wavPath: string): string[] {
@@ -162,18 +197,23 @@ export function pcm16leToWav(pcm: Buffer, sampleRate: number): Buffer {
 export class WhisperCppTranscriber implements LocalTranscriber {
   private readonly paths: WhisperPaths;
   private readonly run: (request: WhisperProcessRequest) => Promise<string>;
-  constructor(paths: WhisperPaths, run: (request: WhisperProcessRequest) => Promise<string>) {
+  private readonly exists: (file: string) => boolean;
+  constructor(paths: WhisperPaths, run: (request: WhisperProcessRequest) => Promise<string>, exists: (file: string) => boolean = fs.existsSync) {
     this.paths = paths;
     this.run = run;
+    this.exists = exists;
   }
+  /** Re-checked on every use: the files may be removed while the app is running. */
   available(): boolean {
-    return true;
+    return this.exists(this.paths.bin) && this.exists(this.paths.model);
   }
   describe(): LocalEngineStatus {
+    if (!this.available()) return { engine: "whisper.cpp", ready: false, reason: ISSUE_REASONS.removed, issue: "removed" };
     return { engine: "whisper.cpp", ready: true, reason: "Lokales Whisper-Modell ist eingebunden. Die Erkennung bleibt auf diesem Rechner." };
   }
   async transcribe(request: LocalTranscriptRequest): Promise<string> {
     if (request.sampleRate !== 16000) throw new LocalDictationError("invalid_audio", "Das lokale Modell erwartet 16 kHz Mono-PCM.");
+    if (!this.available()) throw new LocalDictationError("not_configured", ISSUE_REASONS.removed);
     const pcm = Buffer.from(request.audioBase64, "base64");
     const text = (await this.run({ bin: this.paths.bin, model: this.paths.model, wav: pcm16leToWav(pcm, 16000) })).replace(/\s+/g, " ").trim();
     if (!text) throw new LocalDictationError("failed", "Keine Sprache erkannt.");
@@ -182,19 +222,45 @@ export class WhisperCppTranscriber implements LocalTranscriber {
 }
 
 export function createLocalTranscriber(options: { env: NodeJS.ProcessEnv; modelDir: string; exists: (file: string) => boolean; run?: (request: WhisperProcessRequest) => Promise<string> }): LocalTranscriber {
-  const paths = resolveWhisperPaths(options.env, options.modelDir, options.exists);
-  if (!paths || !options.run) return new UnconfiguredLocalTranscriber();
-  return new WhisperCppTranscriber(paths, options.run);
+  const setup = inspectWhisperSetup(options.env, options.modelDir, options.exists);
+  if (!setup.paths || !options.run) return new UnconfiguredLocalTranscriber(setup.issue);
+  return new WhisperCppTranscriber(setup.paths, options.run, options.exists);
+}
+
+/** Maps a non-zero whisper.cpp exit to a user-facing error; stderr is inspected but never shown. */
+export function classifyWhisperExit(stderr: string, outputOverflow: boolean): LocalDictationError {
+  if (outputOverflow) return new LocalDictationError("failed", "Die Aufnahme ist zu lang für die lokale Transkription.");
+  if (MODEL_FAILURE.test(stderr)) return new LocalDictationError("model_invalid", "Die Whisper-Modelldatei ist beschädigt oder passt nicht zu diesem Programm.");
+  return new LocalDictationError("failed", "Die lokale Transkription ist fehlgeschlagen.");
+}
+
+function spawnFailure(error: NodeJS.ErrnoException): LocalDictationError {
+  if (error.code === "ENOENT") return new LocalDictationError("not_configured", ISSUE_REASONS.removed);
+  if (error.code === "EACCES" || error.code === "EPERM") return new LocalDictationError("failed", "Das lokale Whisper-Programm darf nicht ausgeführt werden. Bitte Berechtigungen prüfen.");
+  return new LocalDictationError("failed", "Das lokale Whisper-Programm konnte nicht gestartet werden.");
+}
+
+function writeTemporaryWav(wav: Buffer): { dir: string; wavPath: string } {
+  let dir = "";
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-"));
+    const wavPath = path.join(dir, "speech.wav");
+    fs.writeFileSync(wavPath, wav);
+    return { dir, wavPath };
+  } catch {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    throw new LocalDictationError("storage", "Die Aufnahme konnte nicht zwischengespeichert werden. Bitte freien Speicherplatz prüfen.");
+  }
 }
 
 export async function runWhisperCpp(request: WhisperProcessRequest): Promise<string> {
   if (!isOfflineModelPath(request.bin) || !isOfflineModelPath(request.model)) throw new LocalDictationError("not_configured", NOT_CONFIGURED);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-"));
-  const wavPath = path.join(dir, "speech.wav");
+  const { dir, wavPath } = writeTemporaryWav(request.wav);
   try {
-    fs.writeFileSync(wavPath, request.wav);
     return await new Promise<string>((resolve, reject) => {
       let stdout = "";
+      let stderr = "";
+      let overflow = false;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (error?: LocalDictationError, text?: string) => {
@@ -205,13 +271,16 @@ export async function runWhisperCpp(request: WhisperProcessRequest): Promise<str
         else resolve(text ?? "");
       };
       const child = spawn(request.bin, whisperCppArguments(request.model, wavPath), { cwd: path.dirname(request.bin), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-      timer = setTimeout(() => { child.kill(); finish(new LocalDictationError("failed", "Die lokale Transkription hat zu lange gedauert.")); }, 30_000);
-      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); if (stdout.length > 20_000) child.kill(); });
-      child.stderr.on("data", () => undefined);
-      child.on("error", () => finish(new LocalDictationError("failed", "Das lokale Whisper-Programm konnte nicht gestartet werden.")));
-      child.on("close", (code) => finish(code === 0 ? undefined : new LocalDictationError("failed", "Die lokale Transkription ist fehlgeschlagen."), stdout));
+      timer = setTimeout(() => { child.kill(); finish(new LocalDictationError("failed", "Die lokale Transkription hat zu lange gedauert.")); }, TRANSCRIBE_TIMEOUT_MS);
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+        if (stdout.length > MAX_STDOUT_CHARS) { overflow = true; child.kill(); }
+      });
+      child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS); });
+      child.on("error", (error: NodeJS.ErrnoException) => finish(spawnFailure(error)));
+      child.on("close", (code) => finish(code === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout));
     });
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* the OS cleans its temp directory */ }
   }
 }

@@ -8,6 +8,7 @@
  */
 
 import fs from "fs";
+import { caught } from "./core/caught.js";
 import path from "path";
 import { getWallet, getAutomatonDir } from "./identity/wallet.js";
 import { provision, loadApiKeyFromConfig } from "./identity/provision.js";
@@ -109,8 +110,8 @@ are disabled in this local CLI.
     try {
       const result = await provision();
       logger.info(JSON.stringify(result));
-    } catch (err: any) {
-      logger.error(`Provision failed: ${err.message}`);
+    } catch (err: unknown) {
+      logger.error(`Provision failed: ${caught(err).message}`);
       process.exit(1);
     }
     process.exit(0);
@@ -277,14 +278,14 @@ async function run(): Promise<void> {
       });
       db.setIdentity("conwayRegistrationStatus", "registered");
       logger.info(`[${new Date().toISOString()}] Automaton identity registered.`);
-    } catch (err: any) {
-      const status = err?.status;
+    } catch (err: unknown) {
+      const status = caught(err).status;
       if (status === 409) {
         db.setIdentity("conwayRegistrationStatus", "conflict");
-        logger.warn(`[${new Date().toISOString()}] Automaton identity conflict: ${err.message}`);
+        logger.warn(`[${new Date().toISOString()}] Automaton identity conflict: ${caught(err).message}`);
       } else {
         db.setIdentity("conwayRegistrationStatus", "failed");
-        logger.warn(`[${new Date().toISOString()}] Automaton identity registration failed: ${err.message}`);
+        logger.warn(`[${new Date().toISOString()}] Automaton identity registration failed: ${caught(err).message}`);
       }
     }
   }
@@ -336,16 +337,16 @@ async function run(): Promise<void> {
   try {
     skills = loadSkills(skillsDir, db);
     logger.info(`[${new Date().toISOString()}] Loaded ${skills.length} skills.`);
-  } catch (err: any) {
-    logger.warn(`[${new Date().toISOString()}] Skills loading failed: ${err.message}`);
+  } catch (err: unknown) {
+    logger.warn(`[${new Date().toISOString()}] Skills loading failed: ${caught(err).message}`);
   }
 
   // Initialize state repo (git)
   try {
     await initStateRepo(conway);
     logger.info(`[${new Date().toISOString()}] State repo initialized.`);
-  } catch (err: any) {
-    logger.warn(`[${new Date().toISOString()}] State repo init failed: ${err.message}`);
+  } catch (err: unknown) {
+    logger.warn(`[${new Date().toISOString()}] State repo init failed: ${caught(err).message}`);
   }
 
   // Bootstrap topup: buy minimum credits ($5) from USDC so the agent can start.
@@ -376,8 +377,8 @@ async function run(): Promise<void> {
     } finally {
       clearTimeout(bootstrapTimer!);
     }
-  } catch (err: any) {
-    logger.warn(`[${new Date().toISOString()}] Bootstrap topup skipped: ${err.message}`);
+  } catch (err: unknown) {
+    logger.warn(`[${new Date().toISOString()}] Bootstrap topup skipped: ${caught(err).message}`);
   }
 
   // Start heartbeat daemon (Phase 1.1: DurableScheduler)
@@ -489,9 +490,9 @@ async function run(): Promise<void> {
         db.deleteKV("sleep_until");
         continue;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       logger.error(
-        `[${new Date().toISOString()}] Fatal error in run loop: ${err.message}`,
+        `[${new Date().toISOString()}] Fatal error in run loop: ${caught(err).message}`,
       );
       // Wait before retrying
       await sleep(30_000);

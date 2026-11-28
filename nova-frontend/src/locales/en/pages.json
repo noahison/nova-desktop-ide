@@ -422,7 +422,12 @@
     "unknownPrices": "Allow unknown prices with a fallback estimate",
     "estimateNote": "The fallback estimate is not a price guarantee. Monthly and daily limits are local estimates, not provider limits.",
     "daily": "Daily limit USD (optional)",
-    "save": "Save"
+    "save": "Save",
+    "dailyInvalid": "The daily limit must be greater than 0 and at most {{limit}} USD – or stay empty.",
+    "priceInvalid": "Prices must be numbers between 0 and 100000.",
+    "usage": "Usage (estimate): {{month}} of {{limit}} this month · today {{today}}",
+    "usageDaily": "Usage (estimate): {{month}} of {{limit}} this month · today {{today}} of {{dailyLimit}}",
+    "usageUnavailable": "Usage cannot be read right now."
   },
   "automation": {
     "unavailable": "Workflows are not available.",

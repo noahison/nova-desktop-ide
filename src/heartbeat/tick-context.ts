@@ -51,7 +51,7 @@ export async function buildTickContext(
   let creditBalance = 0;
   try {
     creditBalance = await conway.getCreditsBalance();
-  } catch (err: any) {
+  } catch (err: unknown) {
     logger.error("Failed to fetch credit balance", err instanceof Error ? err : undefined);
   }
 
@@ -60,7 +60,7 @@ export async function buildTickContext(
     try {
       const network = chainType === "solana" ? "solana:mainnet" : "eip155:8453";
       usdcBalance = await getUsdcBalance(walletAddress, network, chainType as any);
-    } catch (err: any) {
+    } catch (err: unknown) {
       logger.error("Failed to fetch USDC balance", err instanceof Error ? err : undefined);
     }
   }

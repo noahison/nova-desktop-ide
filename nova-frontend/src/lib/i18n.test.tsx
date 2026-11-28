@@ -49,7 +49,7 @@ describe("interface languages", () => {
     fireEvent.click(screen.getByTestId("nav-chat"));
     await screen.findByLabelText("Message");
     expect(screen.getByPlaceholderText("Enter a message …")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("nav-settings"));
+    fireEvent.click(screen.getByTestId("nav-automation"));
     await screen.findByText("Routine in your own words");
     expect(screen.getByRole("button", { name: "Build routine automatically" })).toBeTruthy();
     fireEvent.change(screen.getByTestId("language-select"), { target: { value: "de" } });

@@ -7,6 +7,7 @@
  */
 
 import type BetterSqlite3 from "better-sqlite3";
+import { caught } from "../core/caught.js";
 import { ulid } from "ulid";
 import type {
   InferenceRequest,
@@ -125,10 +126,10 @@ export class InferenceRouter {
       } finally {
         clearTimeout(timer);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       const latencyMs = Date.now() - startTime;
       // If fallback is enabled, try next candidate
-      if (error.name === "AbortError") {
+      if (caught(error).name === "AbortError") {
         return {
           content: `Inference timeout after ${timeout}ms`,
           model: model.modelId,

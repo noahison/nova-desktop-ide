@@ -12,9 +12,9 @@ export default function LanguageSelect() {
         data-testid="language-select"
         value={value}
         onChange={(event) => { if (isLocale(event.target.value)) void i18n.changeLanguage(event.target.value); }}
-        className="h-8 rounded-md border border-line bg-panel px-2 text-[13px] text-ink outline-none hover:bg-raised"
+        className="h-6 rounded-sm border border-line bg-transparent px-1 font-mono text-[11px] uppercase text-ink outline-none hover:bg-raised"
       >
-        {LOCALES.map((locale) => <option key={locale} value={locale}>{t(`language.${locale}`)}</option>)}
+        {LOCALES.map((locale) => <option key={locale} value={locale}>{locale.toUpperCase()}</option>)}
       </select>
     </label>
   );

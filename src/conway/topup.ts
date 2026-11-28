@@ -14,6 +14,7 @@
  */
 
 import type { PrivateKeyAccount, Address } from "viem";
+import { caught } from "../core/caught.js";
 import { x402Fetch, getUsdcBalance } from "./x402.js";
 import { createLogger } from "../observability/logger.js";
 import type { ChainType } from "../identity/chain.js";
@@ -121,8 +122,8 @@ export async function topupForSandbox(params: {
   let usdcBalance: number;
   try {
     usdcBalance = await getUsdcBalance(account.address);
-  } catch (err: any) {
-    logger.warn(`Failed to check USDC balance for sandbox topup: ${err.message}`);
+  } catch (err: unknown) {
+    logger.warn(`Failed to check USDC balance for sandbox topup: ${caught(err).message}`);
     return null;
   }
 
@@ -171,8 +172,8 @@ export async function bootstrapTopup(params: {
   let usdcBalance: number;
   try {
     usdcBalance = await getUsdcBalance(account.address);
-  } catch (err: any) {
-    logger.warn(`Failed to check USDC balance for bootstrap topup: ${err.message}`);
+  } catch (err: unknown) {
+    logger.warn(`Failed to check USDC balance for bootstrap topup: ${caught(err).message}`);
     return null;
   }
 

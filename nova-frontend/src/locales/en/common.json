@@ -105,8 +105,40 @@
       "start-failed": "Dictation could not be started.",
       "rapid-end": "Speech recognition stops immediately. Check the microphone and permission.",
       "resume-failed": "Dictation could not continue.",
-      "local-failed": "Local transcription failed."
+      "local-failed": "Local transcription failed.",
+      "local-unavailable": "The local Whisper model is no longer available. The next dictation uses this window's speech recognition.",
+      "local-busy": "A local transcription is already running. Please wait a moment.",
+      "model-invalid": "The local Whisper model file is damaged or does not match the program. The next dictation uses this window's speech recognition.",
+      "storage": "The recording could not be buffered. Please check the free disk space."
+    },
+    "engine": {
+      "missing_binary": "Local Whisper incomplete: the whisper-cli program is missing.",
+      "missing_model": "Local Whisper incomplete: the model file is missing.",
+      "invalid_override": "Local Whisper: the configured paths are invalid.",
+      "removed": "Local Whisper: the files were removed after startup."
     }
+  },
+  "budget": {
+    "warning": "Local monthly budget {{percent}}% used ({{used}} of {{limit}}).",
+    "warningDaily": "Daily limit {{percent}}% used ({{used}} of {{limit}}).",
+    "exhausted": "Local monthly budget reached. New AI requests are blocked.",
+    "exhaustedDaily": "Daily limit reached. New AI requests are blocked until tomorrow.",
+    "adjust": "Settings",
+    "reasons": {
+      "monthly_limit": "The local monthly budget is used up. No request was sent.",
+      "daily_limit": "The local daily limit is reached. No request was sent. You can adjust the limit in Settings.",
+      "insufficient": "The remaining local budget is not enough for this request. No request was sent.",
+      "run_allowance": "This run's token allowance is used up. No request was sent.",
+      "ledger_invalid": "The local cost ledger is damaged or unreadable. No request was sent.",
+      "ledger_busy": "The local cost ledger is locked right now. Please try again in a moment.",
+      "ledger_unwritable": "The local cost ledger could not be saved. Please check disk space and permissions."
+    }
+  },
+  "errorBoundary": {
+    "eyebrow": "View interrupted",
+    "title": "This view could not be displayed.",
+    "body": "Your data stays stored locally and is not affected. Reload the view or switch to another area.",
+    "retry": "Reload view"
   },
   "workflow": {
     "region": "Routine from a description",

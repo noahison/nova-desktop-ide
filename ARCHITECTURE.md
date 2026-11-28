@@ -26,6 +26,7 @@ Automaton is a sovereign AI agent runtime. An automaton owns an Ethereum wallet,
 - [Database and Schema](#database-and-schema)
 - [Configuration](#configuration)
 - [Security Model](#security-model)
+- [NOVA Desktop Layers](#nova-desktop-layers)
 - [Testing](#testing)
 - [Build and CI](#build-and-ci)
 - [Module Dependency Graph](#module-dependency-graph)
@@ -735,6 +736,24 @@ The automaton operates under a defense-in-depth security model:
 **Layer 6 — Financial limits** (treasury): Configurable caps on transfers, x402 payments, inference spend. Minimum reserve prevents drain-to-zero.
 
 **Layer 7 — Authority hierarchy** (trust levels): Creator input has highest trust. Self-generated input is trusted. Peer/external input has reduced trust and cannot invoke dangerous tools.
+
+---
+
+## NOVA Desktop Layers
+
+The desktop product (Electron + local HTTP API + React renderer) follows strict layering, enforced by `src/__tests__/architecture.test.ts`:
+
+| Layer | Location | Rules |
+|---|---|---|
+| Main process | `electron/` | Window, tray, lifecycle. `backend-process.ts` forks the backend; `ipc-protocol.ts` validates every IPC message; `vault-bridge.ts` wraps `safeStorage`. Never imports from `src/`. |
+| Core | `src/core/` | Pure policy: validation, price protection (`budget.ts`), workflow graphs, `SingleFlight`. No I/O, no frameworks, no imports outside `core`. |
+| Infrastructure | `src/infrastructure/` | Adapters: `http/` (body limits, CSRF/token guards, static assets), `persistence/` (one repository per aggregate, schema DDL once per connection), `llm/` (provider error mapping with secret redaction). Never imports the HTTP application layer. |
+| Application | `src/desktop/`, `src/desktop-*.ts` | `desktop-server.ts` is the composition root; `desktop/routes/*` hold one route module per domain; `DesktopData` is a facade over the repositories. |
+| Renderer | `nova-frontend/src` | Talks to the backend only through `lib/api.ts`; `ErrorBoundary` isolates view crashes; `useApiResource` handles stale responses and hidden-window polling. |
+
+All NOVA layers are free of `any`. The legacy runtime has a ratcheted `any` budget that may only decrease.
+
+Every API failure is answered with `{ error, code?, reason? }`. Budget failures use `code: "budget_error"` and one of the `BudgetReason` values from `src/core/budget.ts`; the renderer localizes them.
 
 ---
 

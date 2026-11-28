@@ -1,14 +1,5 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { useLocation } from "react-router-dom";
-import { useMode } from "@/lib/mode";
-import { findNav } from "@/lib/nav";
-import { IconBadge, type Hue } from "@/components/nova/visual";
-
-const PAGE_HUE: Record<string, Hue> = {
-  dashboard: "amber", chat: "sky", assistants: "amber", projects: "sage", pulse: "coral", knowledge: "teal",
-  orchestrator: "amber", automation: "sage", prompts: "sky", code: "sky", routing: "teal", security: "coral", analytics: "amber", settings: "neutral",
-};
 
 export type Tone = "ok" | "warn" | "err" | "amber" | "neutral";
 
@@ -38,20 +29,12 @@ export function PageHeader({
   description?: string;
   actions?: ReactNode;
 }) {
-  const { pathname } = useLocation();
-  const { isPro } = useMode();
-  const nav = findNav(pathname);
   return (
-    <header className="flex flex-wrap items-end justify-between gap-6 pb-2 animate-fade-up">
-      <div className="flex max-w-3xl items-start gap-5">
-        {nav && <IconBadge icon={nav.icon} hue={PAGE_HUE[nav.id] ?? "amber"} size={isPro ? "lg" : "xl"} className="mt-1" />}
-        <div>
-          {eyebrow && <div className="mb-2 text-[13px] font-medium uppercase tracking-[0.12em] text-ink-3" data-testid="page-eyebrow">{eyebrow}</div>}
-          <h1 className={cn("font-semibold leading-[1.12] tracking-[-0.03em] text-ink", isPro ? "text-[30px]" : "text-[38px]")} data-testid="page-title">
-            {title}
-          </h1>
-          {description && <p className={cn("mt-2.5 leading-relaxed text-ink-2", isPro ? "text-[15px]" : "text-[17px]")}>{description}</p>}
-        </div>
+    <header className="flex flex-wrap items-end justify-between gap-4 pb-3 animate-fade-up">
+      <div className="max-w-3xl">
+        {eyebrow && <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3" data-testid="page-eyebrow">{eyebrow}</div>}
+        <h1 className="text-[15px] font-medium tracking-[-0.01em] text-ink" data-testid="page-title">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-[13px] leading-5 text-ink-3">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </header>
@@ -173,7 +156,7 @@ export function Toggle({
       onClick={() => onChange(!checked)}
       className={cn(
         "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors duration-150",
-        checked ? "border-amber/60 bg-amber/90" : "border-line bg-raised",
+        checked ? "border-sky/70 bg-sky" : "border-line bg-page",
       )}
     >
       <span
@@ -241,7 +224,7 @@ export function Chip({
       onClick={onClick}
       className={cn(
         "rounded-full border px-3 py-1 text-[13px] transition-colors duration-150",
-        active ? "border-amber/50 bg-amber-dim text-amber" : "border-line text-ink-2 hover:bg-raised hover:text-ink",
+        active ? "border-sky/50 bg-sky/10 text-sky" : "border-line text-ink-2 hover:bg-raised hover:text-ink",
       )}
     >
       {children}
@@ -292,9 +275,9 @@ export function Rows({ children, className, testId }: { children: ReactNode; cla
 
 export const btn = {
   primary:
-    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-lg bg-amber px-4 h-9 text-[14px] font-medium text-page glow-amber transition-[background-color,box-shadow] duration-150 hover:bg-[#EDB654] disabled:opacity-40 disabled:pointer-events-none disabled:shadow-none",
+    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-md bg-ink px-3 h-8 text-[13px] font-medium text-page transition-colors duration-150 hover:bg-white disabled:opacity-40 disabled:pointer-events-none",
   ghost:
-    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-lg border border-line bg-panel px-4 h-9 text-[14px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink disabled:opacity-40 disabled:pointer-events-none",
+    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-md border border-line bg-transparent px-3 h-8 text-[13px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink disabled:opacity-40 disabled:pointer-events-none",
   quiet:
     "inline-flex items-center justify-center gap-1.5 rounded-md px-2 h-7 text-[13px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink",
 };

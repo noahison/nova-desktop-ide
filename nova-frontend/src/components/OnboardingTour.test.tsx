@@ -31,6 +31,7 @@ describe("NOVA Touren", () => {
     render(<Harness/>); await title("Willkommen bei NOVA Pulse");
     for (const [name, selector] of [["Dein Arbeitsbereich","#tour-mode"],["Fragen und Aufgaben","#chat-input"],["Dokumente verstehen","#chat-upload"],["KI-Nachrichten entdecken","#news-feed-section"],["Im Hintergrund","#settings-tray"],["KI-Verbindung und Kosten","#tour-provider"],["Mehr Möglichkeiten mit Pro","#tour-mode"],["Tour jederzeit wiederholen","#tour-help"]]) {
       next(); await title(name); expect(document.querySelector(`${selector}.driver-active-element`)).not.toBeNull();
+      if (name === "Mehr Möglichkeiten mit Pro") expect(document.querySelector(".driver-popover-description")?.textContent).toMatch(/Routine automatisch bauen/);
     }
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
     expect(window.localStorage.getItem("nova_tour_completed")).toBeNull(); next();
@@ -42,7 +43,10 @@ describe("NOVA Touren", () => {
     vi.mocked(apiGet).mockImplementation(async url => url === "/mode" ? {mode:"simple"} : {completed:url === "/onboarding"});
     render(<Harness/>); await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/onboarding/pro"));
     fireEvent.click(screen.getByText("Pro einschalten")); await title("Willkommen bei NOVA Pro");
-    for (const name of ["Assistenten konfigurieren","Assistent im Chat wählen","Abläufe gestalten","Hintergrund-Agent","KI-Prüfung im Hintergrund","Anbieter und Modell","Preise und Budget","Pro-Tour erneut öffnen"]) {next(); await title(name);}
+    for (const name of ["Assistenten konfigurieren","Assistent im Chat wählen","Abläufe gestalten","Hintergrund-Agent","KI-Prüfung im Hintergrund","Anbieter und Modell","Preise und Budget","Pro-Tour erneut öffnen"]) {
+      next(); await title(name);
+      if (name === "Abläufe gestalten") expect(document.querySelector(".driver-popover-description")?.textContent).toMatch(/Routine automatisch bauen/);
+    }
     next(); await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/onboarding/pro",{completed:true}));
     expect(window.localStorage.getItem("pro_tour_completed")).toBe("true");
     fireEvent.click(screen.getByRole("button",{name:"Hilfe & Tour"})); fireEvent.click(screen.getByText("Pro-Tour starten")); await title("Willkommen bei NOVA Pro");

@@ -43,5 +43,28 @@ describe("Chat-Sidebar",()=>{
   fireEvent.change(screen.getByLabelText("Nachricht"),{target:{value:"Hallo"}});fireEvent.click(screen.getByText("Senden"));await screen.findByText("Antwort");
   const call=fetcher.mock.calls.find(([u])=>String(u).endsWith("/api/chat"));expect(JSON.parse(String(call?.[1]?.body))).toEqual({text:"Hallo",chatId:"abc",automatic:true});
   expect(screen.getByText(/an den KI-Anbieter übertragen/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Diktat starten" }).getAttribute("data-state")).toBe("inactive");
+ });
+ it("zeigt kontextbezogene Vorschläge und übernimmt sie nur in das Eingabefeld", async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/mode")) return reply({ mode: "simple" });
+    if (url.endsWith("/agents") || url.endsWith("/chats") || url.includes("/chats/files?") || url.includes("/chats/messages?")) return reply([]);
+    if (url.includes("/skills/suggestions")) {
+      const text = new URL(url, "http://127.0.0.1").searchParams.get("text") ?? "";
+      const suggestions = /refactor/i.test(text) ? [{ id: "refactor", kind: "skill" }] : [{ id: "explain", kind: "skill" }, { id: "unknown", kind: "skill" }, { id: "workflow", kind: "routine" }];
+      return reply({ suggestions });
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<HashRouter><ModeProvider><Chat /></ModeProvider></HashRouter>);
+  await screen.findByRole("button", { name: "Vorschlag übernehmen: Erklären" });
+  expect(screen.queryByRole("button", { name: "Vorschlag übernehmen: Refactoring" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen: Erklären" }));
+  await waitFor(() => expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("Erkläre den aktuellen Projektkontext in wenigen Sätzen."));
+  expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/api/chat"))).toBe(false);
+  fireEvent.change(screen.getByLabelText("Nachricht"), { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "Vorschlag übernehmen: Routine" })).toBeTruthy();
  });
 });

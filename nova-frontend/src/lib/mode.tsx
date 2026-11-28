@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import i18n from "./i18n";
 import { apiGet, apiPost } from "./api";
 export type Mode = "simple" | "pro";
 interface ModeCtx { mode: Mode; isPro: boolean; setMode: (m: Mode) => void; toggle: () => void; loading: boolean; error: string | null; }
@@ -12,9 +13,9 @@ export function ModeProvider({ children }: { children: ReactNode }) {
     let alive = true;
     apiGet<{mode: Mode}>("/mode").then(result => {
       if (!alive) return;
-      if (result.mode !== "simple" && result.mode !== "pro") throw new Error("Ungültiger Modus vom lokalen Dienst.");
+      if (result.mode !== "simple" && result.mode !== "pro") throw new Error(i18n.t("mode.invalid"));
       setModeState(result.mode); setError(null);
-    }).catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : "Modus konnte nicht geladen werden."); })
+    }).catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : i18n.t("mode.load")); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, []);
@@ -22,9 +23,9 @@ export function ModeProvider({ children }: { children: ReactNode }) {
     if (pending.current || loading) return;
     pending.current = true; setLoading(true); setError(null);
     apiPost<{mode: Mode}>("/mode", {mode: next}).then(result => {
-      if (result.mode !== "simple" && result.mode !== "pro") throw new Error("Ungültiger Modus vom lokalen Dienst.");
+      if (result.mode !== "simple" && result.mode !== "pro") throw new Error(i18n.t("mode.invalid"));
       setModeState(result.mode);
-    }).catch((err: unknown) => setError(err instanceof Error ? err.message : "Modus konnte nicht gespeichert werden."))
+    }).catch((err: unknown) => setError(err instanceof Error ? err.message : i18n.t("mode.save")))
       .finally(() => { pending.current = false; setLoading(false); });
   }, [loading]);
   const toggle = useCallback(() => setMode(mode === "pro" ? "simple" : "pro"), [mode, setMode]);

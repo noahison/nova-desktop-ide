@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import i18n from "@/lib/i18n";
 import { onCelebrate, type Celebration } from "@/lib/milestones";
 
 const COLORS = ["#E5A93B", "#F2C46D", "#FFE3A3", "#7FD1A8", "#7AA2F7", "#EDEDEF"];
@@ -83,7 +84,7 @@ export default function CelebrationLayer() {
   useEffect(
     () =>
       onCelebrate((c) => {
-        toast.success(`${c.projectName} is complete`, { description: "Every milestone is done. Nice work." });
+        toast.success(i18n.t("celebration.complete", { name: c.projectName }), { description: i18n.t("celebration.done") });
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         setActive(c);
       }),

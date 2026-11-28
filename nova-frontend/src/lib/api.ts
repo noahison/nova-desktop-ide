@@ -1,9 +1,11 @@
+import i18n from "@/lib/i18n";
+
 // The Electron backend requires the 256-bit session token in every local URL.
 // Never send credentials to another origin or fall back to the export's /api service.
 function apiBase(): string {
   const match = window.location.pathname.match(/^\/([a-f0-9]{64})\/?$/);
   if (!match || window.location.hostname !== "127.0.0.1" || window.location.protocol !== "http:") {
-    throw new Error("Die lokale Desktop-Sitzung ist nicht verfügbar.");
+    throw new Error(i18n.t("api.session"));
   }
   return `/${match[1]}/api`;
 }
@@ -11,7 +13,7 @@ export class ApiError extends Error {
   status: number;
   body: unknown;
   constructor(status: number, body: unknown) {
-    const message = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : `Lokale Anfrage fehlgeschlagen (HTTP ${status}).`;
+    const message = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : i18n.t("api.failed", { status });
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -19,7 +21,7 @@ export class ApiError extends Error {
   }
 }
 async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
-  if (!/^\/[a-z0-9/_-]+(?:\?[^#]*)?$/.test(path)) throw new Error("Ungültiger API-Pfad.");
+  if (!/^\/[a-z0-9/_-]+(?:\?[^#]*)?$/.test(path)) throw new Error(i18n.t("api.path"));
   const res = await fetch(`${apiBase()}${path}`, {
     method,
     headers: method === "GET" ? undefined : { "Content-Type": "application/json" },

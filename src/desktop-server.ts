@@ -10,12 +10,18 @@ import { APIError, APIConnectionError } from "openai";
 import { createLocalOpenRouterProvider, LocalProviderError } from "./local-provider.js";
 import { DesktopData, DesktopSecretError, type SecretVault } from "./desktop-data.js";
 import { installGithubSkill, SkillInstallError } from "./skills/github-quarantine.js";
+import { suggestSkills } from "./skills/suggestions.js";
 import { simulatePulse, formatSocial } from "./nova-studio.js";
 import { DesktopWorkflowRunner } from "./desktop-workflows.js";
 import { DesktopWorkflowScheduler } from "./desktop-workflow-scheduler.js";
+import { generateWorkflowFromPrompt, WorkflowPlanError } from "./desktop-workflow-generator.js";
 import { PulseNewsError, type PulseTopic, type PulseSource } from "./desktop-pulse.js";
 import { PulseNewsService } from "./desktop-pulse-service.js";
+import { createLocalTranscriber, dictationCapability, LocalDictationError, parseLocalTranscriptRequest, runWhisperCpp, type LocalTranscriber } from "./desktop-dictation.js";
 import type { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
+import { CodingAgentError, runCodingAgent } from "./coding/agent-loop.js";
+import { CodingCommandError, parseDevCommand, runWorkspaceCommand, type CommandResult } from "./coding/terminal.js";
+import { CodingWorkspaceError, openWorkspace, scanWorkspace } from "./coding/workspace.js";
 
 function describeProviderError(error: unknown, secret?: string): { code: string; message: string } {
   if (error instanceof DesktopSecretError) return { code: "secret_decryption", message: error.message };
@@ -40,13 +46,15 @@ function selectProviderModel(config: Awaited<ReturnType<DesktopData["providerCon
 }
 
 // local-web.ts is the public-web research tool. This separate server is the desktop UI.
-export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor; pulseService?: PulseNewsService; onWorkflowSchedulerReady?: (scheduler: DesktopWorkflowScheduler) => void } = {}): http.Server {
+export function createDesktopServer(token: string, options: { dataDir?: string; vault?: SecretVault; providerFactory?: typeof createLocalOpenRouterProvider; skillInstaller?: typeof installGithubSkill; pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>; desktopMonitor?: DesktopMonitor; pulseService?: PulseNewsService; localTranscriber?: LocalTranscriber; onWorkflowSchedulerReady?: (scheduler: DesktopWorkflowScheduler) => void; codeCompleter?: (system: string, user: string) => Promise<string>; runCommand?: (root: string, argv: string[], hooks?: { dataDir?: string }) => Promise<CommandResult> } = {}): http.Server {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const data = new DesktopData(options.dataDir ?? process.env.AUTOMATON_USER_DATA_DIR ?? path.join(os.homedir(), ".automaton"), options.vault);
   const pulse = options.pulseService ?? new PulseNewsService(data, options.providerFactory, options.pulseSearch);
   const workflows = new DesktopWorkflowRunner(data, async model => (options.providerFactory ?? createLocalOpenRouterProvider)(selectProviderModel(await data.providerConfig(), model)));
   const scheduler = new DesktopWorkflowScheduler(data, workflows);
+  const dictation = options.localTranscriber ?? createLocalTranscriber({ env: process.env, modelDir: path.join(data.dir, "models", "whisper"), exists: (file) => fs.existsSync(file), run: runWhisperCpp });
+  let dictationBusy = false;
   options.onWorkflowSchedulerReady?.(scheduler);
   const systemPrompt = "Du bist ein hilfreicher lokaler Assistent. Antworte direkt und sachlich. Behaupte keine nicht ausgeführten Aktionen.";
   const histories = new Map<string, ChatCompletionMessageParam[]>();
@@ -113,13 +121,34 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
     if (mutating) {
       let raw = "";
       try {
-        for await (const chunk of req) { raw += chunk.toString(); if (Buffer.byteLength(raw) > (route === "/chats/files" ? 1_340_000 : 16_384)) { send(413, { error: "Anfrage zu groß." }); return; } }
+        const maxBody = route === "/chats/files" ? 1_340_000 : route === "/dictation/transcribe" ? 1_500_000 : 16_384;
+        for await (const chunk of req) { raw += chunk.toString(); if (Buffer.byteLength(raw) > maxBody) { send(413, { error: "Anfrage zu groß." }); return; } }
         const parsed: unknown = JSON.parse(raw);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
         body = parsed as Record<string, unknown>;
       } catch { if (!res.headersSent) send(400, { error: "Ungültige Anfrage." }); return; }
     }
     try {
+      if (req.method === "GET" && route === "/dictation") { send(200, dictationCapability(dictation)); return; }
+      if (req.method === "POST" && route === "/dictation/transcribe") {
+        if (dictationBusy) { send(409, { error: "Eine lokale Transkription läuft bereits.", code: "busy" }); return; }
+        dictationBusy = true;
+        try {
+          const request = parseLocalTranscriptRequest(body);
+          if (!dictation.available()) {
+            send(501, { error: dictation.describe().reason, code: "not_configured" });
+            return;
+          }
+          const text = (await dictation.transcribe(request)).replace(/\s+/g, " ").trim();
+          if (!text) throw new LocalDictationError("failed", "Keine Sprache erkannt.");
+          send(200, { text: text.slice(0, 4000) });
+        } catch (error) {
+          const problem = error instanceof LocalDictationError ? error : new LocalDictationError("failed", "Lokale Transkription fehlgeschlagen.");
+          const status = problem.code === "invalid_audio" ? 400 : problem.code === "not_configured" ? 501 : 500;
+          if (!res.headersSent) send(status, { error: problem.message, code: problem.code });
+        } finally { dictationBusy = false; }
+        return;
+      }
       if (req.method === "GET" && route === "/pulse/news") { send(200, {items:pulse.list(), status:pulse.status()}); return; }
       if (req.method === "POST" && route === "/pulse/settings") {
         if (Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") { send(400,{error:"Ungültige Einstellung."}); return; }
@@ -194,6 +223,31 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
         const run = workflows.get(url.searchParams.get("id") || "");
         if (!run) { send(404, {error:"Workflow-Lauf nicht gefunden."}); return; } send(200, run); return;
       }
+      if (req.method === "POST" && route === "/workflows/generate") {
+        if (Object.keys(body).length !== 1 || typeof body.prompt !== "string") { send(400, { error: "Bitte beschreibe die Routine in einem Text." }); return; }
+        if (pending) { send(409, { error: "Eine Anfrage läuft bereits." }); return; }
+        pending = true; let secret: string | undefined;
+        try {
+          const config = await data.providerConfig();
+          secret = config.apiKey || process.env.OPENAI_API_KEY;
+          const model = config.model || process.env.OPENAI_MODEL || "gpt-4o";
+          const provider = (options.providerFactory ?? createLocalOpenRouterProvider)(selectProviderModel(config, model));
+          const built = await generateWorkflowFromPrompt(body.prompt, model, async (system, user) => {
+            const result = await provider.complete([{ role: "system", content: system }, { role: "user", content: user }], []);
+            return result.completion.choices[0]?.message.content ?? "";
+          });
+          const saved = data.saveWorkflow({ name: built.name, graph: built.graph });
+          const status = built.schedule ? scheduler.setSchedule({ id: saved.id, enabled: false, interval: built.schedule.interval, dailyTime: built.schedule.dailyTime, input: built.schedule.input }) : null;
+          const schedule = status?.schedules.find(item => item.workflowId === saved.id) ?? null;
+          if (schedule?.scheduleEnabled) throw new Error("Zeitplan darf nicht automatisch aktiv werden.");
+          data.log("Workflow aus Beschreibung gespeichert.");
+          send(200, { id: saved.id, name: saved.name, description: built.description, graph: saved.graph, schedule, executed: false });
+        } catch (error) {
+          const problem = error instanceof WorkflowPlanError ? { code: "invalid_plan", message: error.message } : describeProviderError(error, secret);
+          if (!res.headersSent) send(problem.code === "invalid_plan" || problem.code === "missing_key" ? 400 : 500, { error: problem.message, code: problem.code });
+        } finally { pending = false; }
+        return;
+      }
       if (req.method === "GET" && route === "/workflows") { send(200, data.workflows()); return; }
       if (req.method === "POST" && route === "/workflows") {
         try { send(200, data.saveWorkflow(body)); } catch { send(400, { error: "Ungültiger Workflow." }); } return;
@@ -249,6 +303,92 @@ export function createDesktopServer(token: string, options: { dataDir?: string; 
       if (req.method === "POST" && route === "/mode") {
         if (Object.keys(body).length !== 1 || (body.mode !== "simple" && body.mode !== "pro")) { send(400, { error: "Ungültiger Modus." }); return; }
         send(200, { mode: data.setMode(body.mode) }); return;
+      }
+      if (req.method === "GET" && route === "/skills/suggestions") {
+        const text = url.searchParams.get("text") ?? "";
+        if (text.length > 4000 || text.includes("\0")) { send(400, { error: "Ungültige Vorschlagsanfrage." }); return; }
+        let paths: string[] = [];
+        const stored = data.codeWorkspace();
+        if (stored) {
+          try { paths = (await scanWorkspace(await openWorkspace(stored, data.dir), "", data.dir)).map((file) => file.path); }
+          catch { paths = []; }
+        }
+        send(200, { suggestions: suggestSkills({ text, paths }) });
+        return;
+      }
+      async function codingRoot(): Promise<string> {
+        const stored = data.codeWorkspace();
+        if (!stored) throw new CodingWorkspaceError("Bitte zuerst einen Arbeitsordner festlegen.", "invalid");
+        return openWorkspace(stored, data.dir);
+      }
+      if (req.method === "GET" && route === "/code/workspace") {
+        const stored = data.codeWorkspace();
+        if (!stored) { send(200, { root: null }); return; }
+        try { send(200, { root: await openWorkspace(stored, data.dir) }); }
+        catch (error) { send(200, { root: null, error: error instanceof CodingWorkspaceError ? error.message : "Arbeitsordner ungültig." }); }
+        return;
+      }
+      if (req.method === "POST" && route === "/code/workspace") {
+        if (Object.keys(body).some((key) => !["root", "confirmed"].includes(key)) || body.confirmed !== true || typeof body.root !== "string") { send(400, { error: "Bitte den Arbeitsordner bestätigen." }); return; }
+        try {
+          const root = await openWorkspace(body.root, data.dir);
+          data.log("Code-Agent: Arbeitsordner festgelegt.");
+          send(200, data.setCodeWorkspace(root));
+        } catch (error) { send(400, { error: error instanceof CodingWorkspaceError ? error.message : "Arbeitsordner abgelehnt." }); }
+        return;
+      }
+      if (req.method === "GET" && route === "/code/scan") {
+        try { send(200, { files: await scanWorkspace(await codingRoot(), url.searchParams.get("q") || "", data.dir) }); }
+        catch (error) { send(400, { error: error instanceof CodingWorkspaceError ? error.message : "Arbeitsordner konnte nicht gelesen werden." }); }
+        return;
+      }
+      if (req.method === "POST" && route === "/code/exec") {
+        if (Object.keys(body).some((key) => !["command", "confirmed"].includes(key)) || body.confirmed !== true || typeof body.command !== "string") { send(400, { error: "Bitte den Befehl bestätigen." }); return; }
+        if (pending) { send(409, { error: "Eine Anfrage läuft bereits." }); return; }
+        pending = true;
+        try {
+          const argv = parseDevCommand(body.command);
+          const result = await (options.runCommand ?? runWorkspaceCommand)(await codingRoot(), argv, { dataDir: data.dir });
+          data.log(`Code-Agent: ${result.command} beendet (${result.exitCode}).`);
+          send(200, result);
+        } catch (error) {
+          const message = error instanceof CodingCommandError || error instanceof CodingWorkspaceError ? error.message : "Befehl abgelehnt.";
+          if (!res.headersSent) send(400, { error: message });
+        } finally { pending = false; }
+        return;
+      }
+      if (req.method === "POST" && route === "/code/run") {
+        if (Object.keys(body).some((key) => !["task", "confirmed"].includes(key)) || body.confirmed !== true || typeof body.task !== "string" || !body.task.trim() || body.task.length > 4000) { send(400, { error: "Bitte die Aufgabe bestätigen." }); return; }
+        if (pending) { send(409, { error: "Eine Anfrage läuft bereits." }); return; }
+        pending = true;
+        let secret: string | undefined;
+        try {
+          const root = await codingRoot();
+          const result = await runCodingAgent({
+            task: body.task,
+            root,
+            dataDir: data.dir,
+            runCommand: options.runCommand,
+            complete: options.codeCompleter ?? (async (system, user) => {
+              const config = await data.providerConfig();
+              secret = config.apiKey || process.env.OPENAI_API_KEY;
+              const provider = (options.providerFactory ?? createLocalOpenRouterProvider)(config);
+              const answer = await provider.complete([{ role: "system", content: system }, { role: "user", content: user }], []);
+              return answer.completion.choices[0]?.message.content ?? "";
+            }),
+          });
+          data.log(result.finished ? "Code-Agent: Aufgabe abgeschlossen." : "Code-Agent: Schrittlimit erreicht.");
+          send(200, result);
+        } catch (error) {
+          if (error instanceof CodingWorkspaceError || error instanceof CodingAgentError || error instanceof CodingCommandError) {
+            if (!res.headersSent) send(400, { error: error.message, code: "coding_error" });
+          } else {
+            const problem = describeProviderError(error, secret);
+            data.log(problem.message);
+            if (!res.headersSent) send(500, { error: problem.message, code: problem.code });
+          }
+        } finally { pending = false; }
+        return;
       }
       if (route === "/background" && req.method === "GET") { if (!options.desktopMonitor) { send(503, {error: "Hintergrundprüfung nicht verfügbar."}); return; } send(200, options.desktopMonitor.status()); return; }
       if (route === "/background" && req.method === "POST") { if (!options.desktopMonitor) { send(503, {error: "Hintergrundprüfung nicht verfügbar."}); return; } if (Object.keys(body).length !== 1 || typeof body.active !== "boolean") { send(400, {error: "Ungültiger Status."}); return; } send(200, options.desktopMonitor.setActive(body.active)); return; }

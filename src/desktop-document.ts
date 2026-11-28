@@ -85,16 +85,26 @@ function lazyDocx(names) {
 
 export async function extractDocument(input: Buffer | string, kind: "pdf" | "docx"): Promise<string> {
   const worker = new Worker(workerSource, { eval: true, workerData: { ...(typeof input === "string" ? { path: input } : { bytes: input }), kind, pdf: pdfModule, mammoth: mammothModule, yauzl: yauzlModule }, resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 } });
+  let settled = false;
+  const settle = (reject: (error: Error) => void, resolve: (text: string) => void, error?: Error, text?: string) => {
+    if (settled) return;
+    settled = true;
+    if (error) reject(error);
+    else resolve(text ?? "");
+  };
+  // A late error from terminate() must not take down the parent process.
+  worker.on("error", () => undefined);
   try {
     return await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Die Dokumentenprüfung hat zu lange gedauert.")), 120_000);
-      worker.once("message", (value: unknown) => {
+      const timer = setTimeout(() => settle(reject, resolve, new Error("Die Dokumentenprüfung hat zu lange gedauert.")), 120_000);
+      const fail = () => { clearTimeout(timer); settle(reject, resolve, new Error("Dokument konnte nicht sicher ausgelesen werden.")); };
+      worker.on("message", (value: unknown) => {
         clearTimeout(timer);
-        if (value && typeof value === "object" && "ok" in value && value.ok === true && "text" in value && typeof value.text === "string") resolve(value.text);
-        else reject(new Error("Dokument ungültig, verschlüsselt, zu groß oder ohne auslesbaren Text."));
+        if (value && typeof value === "object" && "ok" in value && value.ok === true && "text" in value && typeof value.text === "string") settle(reject, resolve, undefined, value.text);
+        else settle(reject, resolve, new Error("Dokument ungültig, verschlüsselt, zu groß oder ohne auslesbaren Text."));
       });
-      worker.once("error", () => { clearTimeout(timer); reject(new Error("Dokument konnte nicht sicher ausgelesen werden.")); });
-      worker.once("exit", code => { if (code !== 0) { clearTimeout(timer); reject(new Error("Dokument konnte nicht sicher ausgelesen werden.")); } });
+      worker.on("error", fail);
+      worker.on("exit", code => { if (code !== 0) fail(); });
     });
-  } finally { await worker.terminate(); }
+  } finally { await worker.terminate().catch(() => undefined); }
 }

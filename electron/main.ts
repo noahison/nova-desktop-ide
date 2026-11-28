@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, Menu, Notification, safeStorage, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell, Tray } from "electron";
+import { isDevToolsToggle } from "./devtools.js";
+import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
 import { fork, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -25,16 +27,32 @@ let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let monitorActive = true;
 let stopping = false;
+let uiLocale: MenuLocale = "de";
+let licensePath = "";
 function showWindow(): void { if (!window) return; window.show(); if (window.isMinimized()) window.restore(); window.focus(); }
 function updateTray(): void {
+  const copy = menuCopy(uiLocale);
   tray?.setContextMenu(Menu.buildFromTemplate([
-    {label: "Automaton öffnen", click: showWindow},
+    {label: copy.open, click: showWindow},
     {type: "separator"},
-    {label: "Hintergrund-Agent: Aktiv", type: "checkbox", checked: monitorActive, click: item => { if (backend?.connected) backend.send({type: "desktop-monitor-set", active: item.checked}); }},
+    {label: copy.background, type: "checkbox", checked: monitorActive, click: item => { if (backend?.connected) backend.send({type: "desktop-monitor-set", active: item.checked}); }},
     {type: "separator"},
-    {label: "Beenden", click: () => { stopping = true; app.quit(); }},
+    {label: copy.quit, click: () => { stopping = true; app.quit(); }},
   ]));
 }
+function setAppMenu(): void {
+  if (!licensePath) return;
+  const copy = menuCopy(uiLocale);
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "Local Agent Command Center", submenu: [{ label: copy.data, click: () => { void shell.openPath(app.getPath("userData")); } }, { label: copy.licenses, click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: copy.quit }] }]));
+}
+ipcMain.on("nova-locale", (event, value) => {
+  if (!window || event.sender !== window.webContents) return;
+  const next = menuLocale(value);
+  if (next === uiLocale) return;
+  uiLocale = next;
+  updateTray();
+  setAppMenu();
+});
 const token = randomBytes(32).toString("hex");
 app.setName("Local Agent Command Center");
 const smokeTest = process.argv.includes("--desktop-smoke-test");
@@ -54,10 +72,11 @@ function startBackend(): Promise<number> {
   return new Promise((resolve, reject) => {
     const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
+    const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
     const child = fork(path.join(appRoot, "dist", "desktop-backend.js"), [], {
       execPath: process.execPath,
       cwd: app.getPath("userData"),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", AUTOMATON_USER_DATA_DIR: app.getPath("userData"), AUTOMATON_DESKTOP_TOKEN: token, AUTOMATON_DESKTOP_SMOKE_TEST: smokeTest ? "1" : "0" },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", AUTOMATON_USER_DATA_DIR: app.getPath("userData"), AUTOMATON_DESKTOP_TOKEN: token, AUTOMATON_DESKTOP_SMOKE_TEST: smokeTest ? "1" : "0", AUTOMATON_WHISPER_DIR: whisperDir },
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     backend = child;
@@ -102,16 +121,26 @@ function startBackend(): Promise<number> {
 async function start(): Promise<void> {
   const port = await startBackend();
   const url = `http://127.0.0.1:${port}/${token}`;
-  window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } });
+  window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { preload: path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.js"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true } });
   if (!smokeTest) {
     const icon = app.isPackaged ? path.join(process.resourcesPath, "tray", process.platform === "win32" ? "icon.ico" : "icon.png") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png");
     tray = new Tray(icon); tray.setToolTip("Automaton"); updateTray(); tray.on("double-click", showWindow);
     window.on("close", event => { if (!stopping) { event.preventDefault(); window?.hide(); } });
   }
+  const allowMicrophone = (_contents: unknown, permission: string) => permission === "media";
+  window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) => { callback(allowMicrophone(_contents, permission)); });
+  window.webContents.session.setPermissionCheckHandler((_contents, permission) => allowMicrophone(_contents, permission));
+  window.webContents.on("before-input-event", (event, input) => {
+    if (!isDevToolsToggle(input)) return;
+    event.preventDefault();
+    if (window?.webContents.isDevToolsOpened()) window.webContents.closeDevTools();
+    else window?.webContents.openDevTools({ mode: "detach" });
+  });
+  if (!smokeTest && (process.env.AUTOMATON_DEVTOOLS === "1" || process.argv.includes("--devtools"))) window.webContents.openDevTools({ mode: "detach" });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, target) => { if (target !== url) event.preventDefault(); });
-  const licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "Local Agent Command Center", submenu: [{ label: "App-Datenordner öffnen", click: () => { void shell.openPath(app.getPath("userData")); } }, { label: "Drittanbieter-Lizenzen", click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: "Beenden" }] }]));
+  licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
+  setAppMenu();
   await window.loadURL(url);
   if (smokeTest) {
     const checks = await window.webContents.executeJavaScript(`(async () => {

@@ -125,6 +125,11 @@
       {
         "from": "THIRD_PARTY_LICENSES.md",
         "to": "licenses/THIRD_PARTY_LICENSES.md"
+      },
+      {
+        "from": "resources/models/whisper",
+        "to": "models/whisper",
+        "filter": ["whisper-cli.exe", "whisper-cli", "main.exe", "main", "*.dll", "ggml-*.bin", "LICENSE-whisper.cpp.txt"]
       }
     ],
     "asar": true,

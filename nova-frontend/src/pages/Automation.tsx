@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { apiGet, apiPost } from "@/lib/api";
+import { formatLocale } from "@/lib/i18n";
+import WorkflowPrompt, { type GeneratedWorkflow } from "@/components/WorkflowPrompt";
 import { toast } from "sonner";
 import { Minus, Play, Plus, Trash2, Webhook, Brain, Filter, Send, Database, Timer } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -62,6 +65,7 @@ const H = 88;
 const GRID = 16;
 
 export default function Automation() {
+  const { t } = useTranslation();
   const [nodes, setNodes] = useState<Node[]>([]);
   const [edges, setEdges] = useState<[string, string][]>([]);
   const [workflowId, setWorkflowId] = useState("");
@@ -84,26 +88,34 @@ export default function Automation() {
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const drag = useRef<{ id: string; ox: number; oy: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const openedFromPrompt = useRef("");
   const selected = nodes.find((n) => n.id === sel) ?? null;
 
-  const loadWorkflows = async () => { try { setWorkflows(await apiGet("/workflows")); } catch (e) { setNotice(e instanceof Error ? e.message : "Workflows nicht verfügbar."); } };
-  const loadSchedules = async () => { try { const state=normalizeScheduleStatus(await apiGet<unknown>("/workflows/schedule")); setSchedules(state); setDailyLimit(String(state.dailyLimit ?? 10)); } catch(e) { setNotice(e instanceof Error?e.message:"Zeitpläne konnten nicht geladen werden."); } };
+  const loadWorkflows = async () => { try { setWorkflows(await apiGet("/workflows")); } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.unavailable")); } };
+  const loadSchedules = async () => { try { const state=normalizeScheduleStatus(await apiGet<unknown>("/workflows/schedule")); setSchedules(state); setDailyLimit(String(state.dailyLimit ?? 10)); } catch(e) { setNotice(e instanceof Error?e.message:t("automation.schedulesFailed")); } };
   useEffect(() => { void loadWorkflows(); void loadSchedules(); }, []);
   const currentSchedule = schedules?.schedules.find(s=>s.workflowId===workflowId);
   useEffect(() => { setScheduleInterval(currentSchedule?.scheduleInterval??"hourly"); setDailyTime(currentSchedule?.dailyTime??"09:00"); setScheduleInput(currentSchedule?.input??""); }, [workflowId,currentSchedule?.scheduleInterval,currentSchedule?.dailyTime,currentSchedule?.input]);
   const updateSchedule = async (enabled:boolean) => {
     if (!workflowId || !schedules || scheduleBusy || (enabled && (!schedules.schedulesKnown || schedules.dailyLimit === null))) return;
-    if (enabled && !window.confirm(`Dieser gespeicherte Workflow läuft bei aktivem Hintergrund-Agenten automatisch. KI-Schritte können API-Kosten verursachen. Tageslimit: ${schedules.dailyLimit} automatische Startversuche über alle Workflows. Der lokale Budgetschutz gilt weiterhin; tatsächliche Kosten können abweichen. Jetzt aktivieren?`)) return;
+    if (enabled && !window.confirm(t("automation.scheduleConfirm", { limit: schedules.dailyLimit }))) return;
     setScheduleBusy(true);
-    try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?"Zeitplan aktiviert.":"Zeitplan ausgeschaltet.") : "Änderung gesendet. Bitte Status aktualisieren."); }
-    catch(e){setNotice(e instanceof Error?e.message:"Zeitplan konnte nicht gespeichert werden.");} finally{setScheduleBusy(false);}
+    try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?t("automation.enabled"):t("automation.disabled")) : t("automation.refreshStatus")); }
+    catch(e){setNotice(e instanceof Error?e.message:t("automation.scheduleFailed"));} finally{setScheduleBusy(false);}
   };
   const updateLimit = async () => {
-    const limit=Number(dailyLimit);if(!Number.isInteger(limit)||limit<1||limit>100){setNotice("Tageslimit muss zwischen 1 und 100 liegen.");return;}
-    if(!window.confirm(`Das Tageslimit für automatische Workflow-Startversuche wird auf ${limit} gesetzt. KI-Schritte können API-Kosten verursachen. Fortfahren?`))return;
-    setScheduleBusy(true);try{const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule/limit",{limit,confirmed:true}));setSchedules(status);setNotice(status.dailyLimit === limit ? "Tageslimit gespeichert." : "Änderung gesendet. Bitte Status aktualisieren.");}catch(e){setNotice(e instanceof Error?e.message:"Tageslimit konnte nicht gespeichert werden.");}finally{setScheduleBusy(false);}
+    const limit=Number(dailyLimit);if(!Number.isInteger(limit)||limit<1||limit>100){setNotice(t("automation.limitRange"));return;}
+    if(!window.confirm(t("automation.limitConfirm", { limit })))return;
+    setScheduleBusy(true);try{const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule/limit",{limit,confirmed:true}));setSchedules(status);setNotice(status.dailyLimit === limit ? t("automation.limitSaved") : t("automation.refreshStatus"));}catch(e){setNotice(e instanceof Error?e.message:t("automation.limitFailed"));}finally{setScheduleBusy(false);}
   };
-  const openWorkflow = (id: string) => {
+  const showGenerated = (saved: GeneratedWorkflow) => {
+    const graph = saved.graph as { nodes: (Node & { type?: string })[]; edges: { source: string; target: string }[] };
+    setWorkflows(current => [{ id: saved.id, name: saved.name, graph: saved.graph }, ...current.filter(item => item.id !== saved.id)]);
+    setWorkflowId(saved.id); setWorkflowName(saved.name); setNodes(graph.nodes); setEdges(graph.edges.map(edge => [edge.source, edge.target]));
+    setSel(graph.nodes[0]?.id ?? null); setRun({}); setRunId(""); setNotice(t("automation.generated"));
+    void loadSchedules();
+  };
+  const openWorkflow = (id: string, noticeText = "") => {
     if (running) return;
     setRun({}); setRunId("");
     if (!id) { setWorkflowId(""); setWorkflowName(""); setNodes([]); setEdges([]); setSel(null); return; }
@@ -111,28 +123,35 @@ export default function Automation() {
     try {
       const ns = w.graph.nodes as (Node & {type:string})[];
       const es = w.graph.edges as {source:string;target:string}[];
-      if (!Array.isArray(ns) || !Array.isArray(es) || ns.some(n => !n || !(n.kind in KIND_META) || typeof n.x !== "number" || typeof n.y !== "number" || typeof n.title !== "string" || !n.config || typeof n.config !== "object") || es.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) throw new Error("Dieser Workflow hat ein anderes Format und kann hier nicht bearbeitet werden.");
-      setWorkflowId(id); setWorkflowName(w.name); setNodes(ns); setEdges(es.map(e => [e.source,e.target])); setSel(null); setNotice("");
-    } catch (e) { setNotice(e instanceof Error ? e.message : "Ungültiger Workflow."); }
+      if (!Array.isArray(ns) || !Array.isArray(es) || ns.some(n => !n || !(n.kind in KIND_META) || typeof n.x !== "number" || typeof n.y !== "number" || typeof n.title !== "string" || !n.config || typeof n.config !== "object") || es.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) throw new Error(t("automation.badFormat"));
+      setWorkflowId(id); setWorkflowName(w.name); setNodes(ns); setEdges(es.map(e => [e.source,e.target])); setSel(null); setNotice(noticeText);
+    } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.invalid")); }
   };
+  useEffect(() => {
+    const query = window.location.hash.includes("?") ? window.location.hash.slice(window.location.hash.indexOf("?") + 1) : window.location.search.slice(1);
+    const id = new URLSearchParams(query).get("workflow") ?? "";
+    if (!id || openedFromPrompt.current === id || !workflows.some(item => item.id === id)) return;
+    openedFromPrompt.current = id;
+    openWorkflow(id, t("automation.generated"));
+  }, [workflows]);
   const saveWorkflow = async () => { try {
     const saved = await apiPost<{id:string}>("/workflows", { ...(workflowId ? {id:workflowId} : {}), name:workflowName, graph:{nodes:nodes.map(n => ({...n,type:n.kind})),edges:edges.map(([source,target])=>({source,target}))} });
-    setWorkflowId(saved.id); setNotice("Workflow lokal gespeichert. Bei Änderungen am Ablauf muss ein Zeitplan erneut aktiviert werden."); await loadWorkflows(); await loadSchedules(); return saved.id;
-  } catch (e) { setNotice(e instanceof Error ? e.message : "Workflow konnte nicht gespeichert werden."); return undefined; } };
+    setWorkflowId(saved.id); setNotice(t("automation.saved")); await loadWorkflows(); await loadSchedules(); return saved.id;
+  } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.saveFailed")); return undefined; } };
   const startRun = async () => {
     if (running) return;
-    if (nodes.some(n => n.kind === "llm") && !window.confirm("Dieser Workflow enthält KI-Anfragen. Dabei können Kosten entstehen. Jetzt starten?")) return;
-    setRunning(true); setNotice("Workflow wird gespeichert und gestartet …");
+    if (nodes.some(n => n.kind === "llm") && !window.confirm(t("automation.runConfirm"))) return;
+    setRunning(true); setNotice(t("automation.starting"));
     try { const id = await saveWorkflow(); if (!id) { setRunning(false); return; }
       const result = await apiPost<WorkflowRun>("/workflows/run", {id,input:runInput}); setRun(result.nodes); setRunId(result.id);
-    } catch (e) { setNotice(e instanceof Error ? e.message : "Start fehlgeschlagen."); setRunning(false); }
+    } catch (e) { setNotice(e instanceof Error ? e.message : t("automation.startFailed")); setRunning(false); }
   };
   useEffect(() => {
     if (!runId) return;
     let active = true; let timer: ReturnType<typeof setTimeout>;
     async function poll() { try { const result = await apiGet<WorkflowRun>(`/workflows/run?id=${encodeURIComponent(runId)}`); if (!active) return; setRun(result.nodes);
-      if (result.status === "running") timer = setTimeout(poll, 300); else { setRunning(false); setNotice(result.status === "success" ? "Workflow abgeschlossen." : "Workflow mit Fehlern beendet; Node-Status prüfen."); }
-    } catch (e) { if (active) { setRunning(false); setNotice(e instanceof Error ? e.message : "Status nicht verfügbar."); } } }
+      if (result.status === "running") timer = setTimeout(poll, 300); else { setRunning(false); setNotice(result.status === "success" ? t("automation.finished") : t("automation.finishedErrors")); }
+    } catch (e) { if (active) { setRunning(false); setNotice(e instanceof Error ? e.message : t("automation.statusFailed")); } } }
     void poll(); return () => {active=false;clearTimeout(timer)};
   }, [runId]);
 
@@ -168,7 +187,7 @@ export default function Automation() {
   const addNode = (kind: Kind) => {
     const id = `n${Date.now()}`;
     const maxX = Math.max(...nodes.map((n) => n.x), 0);
-    setNodes((ns) => [...ns, { id, kind, title: KIND_META[kind].label, x: Math.min(maxX, 864), y: 384, config: { ...KIND_META[kind].defaults } }]);
+    setNodes((ns) => [...ns, { id, kind, title: t(`automation.kinds.${kind}`), x: Math.min(maxX, 864), y: 384, config: { ...KIND_META[kind].defaults } }]);
     setSel(id);
   };
   const removeNode = (id: string) => {
@@ -183,7 +202,7 @@ export default function Automation() {
     }
     if (connectFrom && connectFrom !== id && !edges.some(([a, b]) => a === connectFrom && b === id)) {
       setEdges((es) => [...es, [connectFrom, id]]);
-      toast("Verbunden", { description: `${nodes.find((n) => n.id === connectFrom)?.title} → ${nodes.find((n) => n.id === id)?.title}` });
+      toast(t("automation.connected"), { description: `${nodes.find((n) => n.id === connectFrom)?.title} → ${nodes.find((n) => n.id === id)?.title}` });
     }
     setConnectFrom(null);
   };
@@ -192,56 +211,57 @@ export default function Automation() {
 
   return (
     <div className="flex h-full flex-col" data-testid="automation-page">
+      <WorkflowPrompt onSaved={showGenerated} />
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <span className="micro-label">Automation Studio</span>
-          <select className="rounded border border-line bg-page p-1" value={workflowId} disabled={running} onChange={e => openWorkflow(e.target.value)} aria-label="Workflow auswählen"><option value="">Neuer Workflow</option>{workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
-          <input className="rounded border border-line bg-page p-1" placeholder="Workflowname" maxLength={100} value={workflowName} onChange={e => setWorkflowName(e.target.value)} aria-label="Workflowname" />
-          <button type="button" className={btn.ghost} onClick={() => void saveWorkflow()} disabled={!workflowName.trim()}>Speichern</button>
+          <span className="micro-label">{t("nav.automation")}</span>
+          <select className="rounded border border-line bg-page p-1" value={workflowId} disabled={running} onChange={e => openWorkflow(e.target.value)} aria-label={t("automation.pick")}><option value="">{t("automation.new")}</option>{workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
+          <input className="rounded border border-line bg-page p-1" placeholder={t("automation.name")} maxLength={100} value={workflowName} onChange={e => setWorkflowName(e.target.value)} aria-label={t("automation.name")} />
+          <button type="button" className={btn.ghost} onClick={() => void saveWorkflow()} disabled={!workflowName.trim()}>{t("automation.save")}</button>
           <span role="status" className="text-[12px] text-ink-3">{notice}</span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="mr-2 flex items-center gap-2 text-[13px] text-ink-3">
-            Am Raster ausrichten
-            <Toggle checked={snap} onChange={setSnap} testId="automation-snap-toggle" label="Am Raster ausrichten" />
+            {t("automation.snap")}
+            <Toggle checked={snap} onChange={setSnap} testId="automation-snap-toggle" label={t("automation.snap")} />
           </label>
           <div className="flex items-center rounded-md border border-line">
-            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(1)))} data-testid="automation-zoom-out" aria-label="Verkleinern"><Minus className="size-3" /></button>
+            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(1)))} data-testid="automation-zoom-out" aria-label={t("automation.zoomOut")}><Minus className="size-3" /></button>
             <span className="num w-12 text-center font-mono text-[12px] text-ink-2" data-testid="automation-zoom-level">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1)))} data-testid="automation-zoom-in" aria-label="Vergrößern"><Plus className="size-3" /></button>
+            <button type="button" className="grid size-7 place-items-center text-ink-2 hover:bg-raised" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1)))} data-testid="automation-zoom-in" aria-label={t("automation.zoomIn")}><Plus className="size-3" /></button>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger className={btn.ghost} data-testid="automation-add-node-button">
-              <Plus className="size-3.5" /> Baustein hinzufügen
+              <Plus className="size-3.5" /> {t("automation.add")}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
               {(Object.keys(KIND_META) as Kind[]).map((k) => {
                 const Icon = KIND_META[k].icon;
                 return (
                   <DropdownMenuItem key={k} onClick={() => addNode(k)} data-testid={`automation-add-${k}`}>
-                    <Icon className="size-3.5" /> {KIND_META[k].label}
+                    <Icon className="size-3.5" /> {t(`automation.kinds.${k}`)}
                   </DropdownMenuItem>
                 );
               })}
             </DropdownMenuContent>
           </DropdownMenu>
-          <input className="w-32 rounded border border-line bg-page p-1" placeholder="Starttext" aria-label="Workflow-Starttext" maxLength={4000} value={runInput} onChange={e=>setRunInput(e.target.value)} />
+          <input className="w-32 rounded border border-line bg-page p-1" placeholder={t("automation.startText")} aria-label={t("automation.startLabel")} maxLength={4000} value={runInput} onChange={e=>setRunInput(e.target.value)} />
           <button type="button" className={btn.primary} disabled={running || !workflowName.trim() || !nodes.length} onClick={() => void startRun()} data-testid="automation-test-run-button">
-            <Play className="size-3.5" /> {running ? "Läuft …" : "Manuell starten"}
+            <Play className="size-3.5" /> {running ? t("automation.runningButton") : t("automation.start")}
           </button>
         </div>
       </div>
 
-      <section aria-label="Zeitplan" className="flex shrink-0 flex-wrap items-end gap-3 border-b border-line px-4 py-3 text-sm">
-        <label>Intervall <select aria-label="Zeitplan-Intervall" className="rounded border border-line bg-page p-1" value={scheduleInterval} onChange={e=>setScheduleInterval(e.target.value as "hourly"|"daily")}><option value="hourly">Stündlich</option><option value="daily">Täglich</option></select></label>
-        {scheduleInterval==="daily" && <label>Uhrzeit <input aria-label="Tägliche Uhrzeit" className="rounded border border-line bg-page p-1" type="time" value={dailyTime} onChange={e=>setDailyTime(e.target.value)} /></label>}
-        <label>Starttext <input aria-label="Automatischer Starttext" className="rounded border border-line bg-page p-1" maxLength={4000} value={scheduleInput} onChange={e=>setScheduleInput(e.target.value)} /></label>
-        <button type="button" className={btn.ghost} disabled={!workflowId||!schedules?.schedulesKnown||schedules.dailyLimit===null||scheduleBusy||running} onClick={()=>void updateSchedule(true)}>Zeitplan aktivieren / ändern</button>
-        {currentSchedule?.scheduleEnabled && <button type="button" className={btn.ghost} disabled={scheduleBusy} onClick={()=>void updateSchedule(false)}>Zeitplan ausschalten</button>}
-        <label>Tageslimit <input aria-label="Tageslimit automatische Läufe" type="number" min={1} max={100} className="w-16 rounded border border-line bg-page p-1" value={dailyLimit} onChange={e=>setDailyLimit(e.target.value)} /></label>
-        <button type="button" className={btn.ghost} disabled={!schedules||scheduleBusy} onClick={()=>void updateLimit()}>Limit speichern</button>
-        <button type="button" className={btn.ghost} onClick={()=>void loadSchedules()}>Status aktualisieren</button>
-        <p className="w-full text-xs text-ink-3">Heute: {schedules?.todayCount??"—"} / {schedules?.dailyLimit??"—"} automatische Startversuche (alle Workflows, lokale Zeit). {!schedules?.schedulesKnown || schedules.dailyLimit === null ? "Zeitplanstatus unvollständig. Bitte Status aktualisieren, bevor du einen Zeitplan aktivierst." : currentSchedule?.scheduleEnabled ? (currentSchedule.nextRunAt ? `Nächster geplanter Start: ${new Date(currentSchedule.nextRunAt).toLocaleString()}.` : "Zeitplan aktiv; nächster Start derzeit unbekannt.") : "Wähle einen gespeicherten Workflow und aktiviere seinen Zeitplan."} Die Prüfung erfolgt bei aktivem Hintergrund-Agenten ungefähr alle 10 Minuten; versäumte Termine werden nicht nachgeholt. Bei Programmänderungen am Ablauf ist eine erneute Freigabe nötig.</p>
+      <section aria-label={t("automation.schedule")} className="flex shrink-0 flex-wrap items-end gap-3 border-b border-line px-4 py-3 text-sm">
+        <label>{t("automation.interval")} <select aria-label={t("automation.intervalLabel")} className="rounded border border-line bg-page p-1" value={scheduleInterval} onChange={e=>setScheduleInterval(e.target.value as "hourly"|"daily")}><option value="hourly">{t("automation.hourly")}</option><option value="daily">{t("automation.daily")}</option></select></label>
+        {scheduleInterval==="daily" && <label>{t("automation.time")} <input aria-label={t("automation.timeLabel")} className="rounded border border-line bg-page p-1" type="time" value={dailyTime} onChange={e=>setDailyTime(e.target.value)} /></label>}
+        <label>{t("automation.startText")} <input aria-label={t("automation.autoText")} className="rounded border border-line bg-page p-1" maxLength={4000} value={scheduleInput} onChange={e=>setScheduleInput(e.target.value)} /></label>
+        <button type="button" className={btn.ghost} disabled={!workflowId||!schedules?.schedulesKnown||schedules.dailyLimit===null||scheduleBusy||running} onClick={()=>void updateSchedule(true)}>{t("automation.enable")}</button>
+        {currentSchedule?.scheduleEnabled && <button type="button" className={btn.ghost} disabled={scheduleBusy} onClick={()=>void updateSchedule(false)}>{t("automation.disable")}</button>}
+        <label>{t("automation.dailyLimit")} <input aria-label={t("automation.dailyLimitLabel")} type="number" min={1} max={100} className="w-16 rounded border border-line bg-page p-1" value={dailyLimit} onChange={e=>setDailyLimit(e.target.value)} /></label>
+        <button type="button" className={btn.ghost} disabled={!schedules||scheduleBusy} onClick={()=>void updateLimit()}>{t("automation.saveLimit")}</button>
+        <button type="button" className={btn.ghost} onClick={()=>void loadSchedules()}>{t("automation.refresh")}</button>
+        <p className="w-full text-xs text-ink-3">{t("automation.today", { count: schedules?.todayCount ?? "—", limit: schedules?.dailyLimit ?? "—" })} {!schedules?.schedulesKnown || schedules.dailyLimit === null ? t("automation.incomplete") : currentSchedule?.scheduleEnabled ? (currentSchedule.nextRunAt ? t("automation.next", { time: new Date(currentSchedule.nextRunAt).toLocaleString(formatLocale()) }) : t("automation.unknownNext")) : t("automation.pickSchedule")} {t("automation.scheduleNote")}</p>
       </section>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
         <div
@@ -296,14 +316,14 @@ export default function Automation() {
                   style={{ left: n.x, top: n.y, width: W, height: H }}
                 >
                   <div className="flex h-7 items-center justify-between px-3" style={{ background: `${HUES[KIND_HUE[n.kind]]}1F`, borderBottom: `1px solid ${HUES[KIND_HUE[n.kind]]}30` }}>
-                    <span className="text-[10.5px] font-medium uppercase tracking-[0.08em]" style={{ color: HUES[KIND_HUE[n.kind]] }}>{KIND_META[n.kind].label}</span>
+                    <span className="text-[10.5px] font-medium uppercase tracking-[0.08em]" style={{ color: HUES[KIND_HUE[n.kind]] }}>{t(`automation.kinds.${n.kind}`)}</span>
                     <span
                       className={cn("inline-flex h-4 items-center rounded-full px-1.5 text-[9.5px] font-medium", r === "running" && "animate-live")}
                       style={{ background: r === "success" ? "#34D39926" : r === "running" ? "#E5A93B26" : r === "error" ? "#FF525226" : "#25273080", color: r === "success" ? "#34D399" : r === "running" ? "#E5A93B" : r === "error" ? "#FF6B6B" : "#A0A0A8" }}
                       title={run[n.id]?.message}
                       data-testid={`automation-node-status-${n.id}`}
                     >
-                      {r === "success" ? "Erfolgreich" : r === "running" ? "Läuft" : r === "error" ? "Fehler" : "Wartend"}
+                      {t(`automation.run.${r}`)}
                     </span>
                   </div>
                   <div className="flex items-center gap-3 px-3" style={{ height: H - 28 }}>
@@ -320,7 +340,7 @@ export default function Automation() {
                     onClick={() => clickPort(n.id, "in")}
                     className={cn("absolute -left-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom ? "border-amber" : "border-ink-3")}
                     data-testid={`automation-port-in-${n.id}`}
-                    aria-label="Eingang"
+                    aria-label={t("automation.portIn")}
                   />
                   <button
                     type="button"
@@ -329,7 +349,7 @@ export default function Automation() {
                     onClick={() => clickPort(n.id, "out")}
                     className={cn("absolute -right-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-amber bg-amber" : "border-ink-3")}
                     data-testid={`automation-port-out-${n.id}`}
-                    aria-label="Ausgang"
+                    aria-label={t("automation.portOut")}
                   />
                 </div>
               );
@@ -337,16 +357,16 @@ export default function Automation() {
           </div>
           {connectFrom && (
             <div className="pointer-events-none sticky bottom-4 left-4 ml-4 inline-block rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] text-ink-2" data-testid="automation-connect-hint">
-              Wähle einen Eingang zum Verbinden oder die Fläche zum Abbrechen.
+              {t("automation.connectHint")}
             </div>
           )}
         </div>
 
         <aside className="flex min-h-0 flex-col border-l border-line bg-panel" data-testid="automation-config-panel">
           <div className="flex h-11 items-center justify-between border-b border-line px-5">
-            <span className="micro-label">Einstellungen</span>
+            <span className="micro-label">{t("automation.inspector")}</span>
             {selected && (
-              <button type="button" className={btn.quiet} onClick={() => removeNode(selected.id)} data-testid="automation-delete-node" aria-label="Baustein entfernen">
+              <button type="button" className={btn.quiet} onClick={() => removeNode(selected.id)} data-testid="automation-delete-node" aria-label={t("automation.remove")}>
                 <Trash2 className="size-3.5" />
               </button>
             )}
@@ -354,7 +374,7 @@ export default function Automation() {
           {selected ? (
             <div key={selected.id} className="flex-1 space-y-5 overflow-y-auto px-5 py-5 animate-fade-up">
               <div>
-                <label className="micro-label mb-1.5 block">Name</label>
+                <label className="micro-label mb-1.5 block">{t("automation.nodeName")}</label>
                 <input
                   value={selected.title}
                   onChange={(e) => setNodes((ns) => ns.map((n) => (n.id === selected.id ? { ...n, title: e.target.value } : n)))}
@@ -393,11 +413,11 @@ export default function Automation() {
             </div>
           ) : (
             <div className="px-5 py-6 text-[14px] leading-relaxed text-ink-3" data-testid="automation-config-empty">
-Füge Bausteine hinzu und ordne sie per Ziehen an. Verbinde einen Ausgang mit einem Eingang und wähle einen Baustein, um ihn einzustellen. Speichere den Ablauf und starte ihn per Klick.
+{t("automation.empty")}
             </div>
           )}
           <div className="border-t border-line px-5 py-3 font-mono text-[12px] text-ink-3">
-            {nodes.length} Bausteine · {edges.length} Verbindungen<br />Starte deinen Ablauf selbst oder aktiviere einen Zeitplan. Dokumentvorschläge benötigen deine Freigabe; Ergebnisse bleiben während dieser Sitzung sichtbar.
+            {t("automation.counts", { nodes: nodes.length, edges: edges.length })}<br />{t("automation.footer")}
           </div>
         </aside>
       </div>

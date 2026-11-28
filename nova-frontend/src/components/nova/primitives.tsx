@@ -7,7 +7,7 @@ import { IconBadge, type Hue } from "@/components/nova/visual";
 
 const PAGE_HUE: Record<string, Hue> = {
   dashboard: "amber", chat: "sky", assistants: "amber", projects: "sage", pulse: "coral", knowledge: "teal",
-  orchestrator: "amber", automation: "sage", prompts: "sky", routing: "teal", security: "coral", analytics: "amber", settings: "neutral",
+  orchestrator: "amber", automation: "sage", prompts: "sky", code: "sky", routing: "teal", security: "coral", analytics: "amber", settings: "neutral",
 };
 
 export type Tone = "ok" | "warn" | "err" | "amber" | "neutral";

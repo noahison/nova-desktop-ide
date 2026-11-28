@@ -356,6 +356,17 @@ export class DesktopData {
     this.database().setKV("desktop_ui_mode", value);
     return value;
   }
+  codeWorkspace(): string | null {
+    const value = this.database().getKV("desktop_code_workspace");
+    if (!value || !path.isAbsolute(value) || value.includes("\0") || value.length > 1024) return null;
+    return value;
+  }
+  setCodeWorkspace(root: string): { root: string } {
+    if (typeof root !== "string" || !path.isAbsolute(root) || root.includes("\0") || root.length > 1024) throw new Error("Invalid workspace");
+    const resolved = path.resolve(root);
+    this.database().setKV("desktop_code_workspace", resolved);
+    return { root: resolved };
+  }
   tasks() {
     return this.database().raw.prepare("SELECT t.id,t.goal_id,t.title,t.status,t.dependencies,g.title AS goal_title FROM task_graph t JOIN goals g ON g.id=t.goal_id ORDER BY t.created_at DESC LIMIT 100").all();
   }

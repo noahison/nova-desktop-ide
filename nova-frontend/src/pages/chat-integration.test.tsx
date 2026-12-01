@@ -1,5 +1,6 @@
+import {useState} from "react";
 import {afterEach,describe,it,expect,vi} from "vitest";
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {HashRouter} from "react-router-dom";
 import Chat from "./Chat";
 import {ModeProvider} from "@/lib/mode";
@@ -66,5 +67,75 @@ describe("Chat-Sidebar",()=>{
   expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/api/chat"))).toBe(false);
   fireEvent.change(screen.getByLabelText("Nachricht"), { target: { value: "" } });
   expect(screen.getByRole("button", { name: "Vorschlag übernehmen: Routine" })).toBeTruthy();
+ });
+ it("behält Entwürfe je Chat und über den Ansichtswechsel", async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/mode")) return reply({ mode: "simple" });
+    if (url.endsWith("/sidebar")) return reply({ navigation: false, chat: false });
+    if (url.endsWith("/chats")) return reply([{ id: "a", name: "Alpha" }, { id: "b", name: "Beta" }]);
+    if (url.endsWith("/agents") || url.includes("/chats/files?") || url.includes("/chats/messages?") || url.includes("/skills/suggestions")) return reply([]);
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  function Host() {
+    const [page, setPage] = useState<"chat" | "settings">("chat");
+    return (
+      <HashRouter>
+        <ModeProvider>
+          <button type="button" onClick={() => setPage((current) => current === "chat" ? "settings" : "chat")}>Ansicht wechseln</button>
+          {page === "chat" ? <Chat /> : <div>Einstellungen</div>}
+        </ModeProvider>
+      </HashRouter>
+    );
+  }
+  render(<Host />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  fireEvent.change(screen.getByLabelText("Nachricht"), { target: { value: "alpha text" } });
+  fireEvent.click(within(nav).getByRole("button", { name: "Beta" }));
+  expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("");
+  fireEvent.change(screen.getByLabelText("Nachricht"), { target: { value: "beta text" } });
+  fireEvent.click(within(nav).getByRole("button", { name: "Alpha" }));
+  expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("alpha text");
+  fireEvent.click(screen.getByRole("button", { name: "Ansicht wechseln" }));
+  expect(screen.queryByLabelText("Nachricht")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ansicht wechseln" }));
+  await screen.findByRole("button", { name: "Alpha" });
+  expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("alpha text");
+ });
+ it("leert den Entwurf erst nach dem Senden und übernimmt den generierten Titel", async () => {
+  let messages: { role: string; text: string }[] = [];
+  let attempts = 0;
+  let titled = false;
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.endsWith("/mode")) return reply({ mode: "simple" });
+    if (url.endsWith("/sidebar")) return reply({ navigation: false, chat: false });
+    if (url.endsWith("/agents") || url.includes("/chats/files?") || url.includes("/skills/suggestions")) return reply([]);
+    if (url.endsWith("/chats") && method === "GET") return reply([{ id: "abc", name: titled ? "Login Fehler beheben" : "Neuer Chat" }]);
+    if (url.includes("/chats/messages?")) return reply(messages);
+    if (url.endsWith("/chat")) {
+      attempts += 1;
+      if (attempts === 1) return new Response(JSON.stringify({ error: "offline" }), { status: 500, headers: { "content-type": "application/json" } });
+      titled = true;
+      messages = [{ role: "user", text: "Bitte repariere den Login" }, { role: "assistant", text: "Antwort" }];
+      return reply({ answer: "Antwort", agent: null });
+    }
+    return reply([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<HashRouter><ModeProvider><Chat /></ModeProvider></HashRouter>);
+  await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: "Neuer Chat" })).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("Nachricht"), { target: { value: "Bitte repariere den Login" } });
+  fireEvent.click(screen.getByRole("button", { name: "Senden" }));
+  await screen.findByText("offline");
+  expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("Bitte repariere den Login");
+  fireEvent.click(screen.getByRole("button", { name: "Senden" }));
+  await screen.findByText("Antwort");
+  expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("");
+  await screen.findByRole("heading", { name: "Login Fehler beheben" });
+  expect(within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: "Login Fehler beheben" })).toBeTruthy();
  });
 });

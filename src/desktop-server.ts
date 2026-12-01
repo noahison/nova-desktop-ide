@@ -90,6 +90,6 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
   const server = http.createServer((req, res) => {
     handle(req, res).catch((error: unknown) => sendError(res, error));
   });
-  server.on("close", () => services.data.close());
+  server.on("close", () => services.close());
   return server;
 }

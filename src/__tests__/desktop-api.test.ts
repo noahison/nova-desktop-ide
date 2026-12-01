@@ -90,10 +90,16 @@ describe("desktop command center APIs", () => {
     const result = await (await request("/chat","POST",{chatId:chat1.id,text:"Bitte programmiere Python Code",automatic:true})).json();
     expect(result).toMatchObject({answer:"Antwort",agent:{id:agent.id,name:"Code-Profi"}});
     const firstCall = complete.mock.calls[0][0]; expect(JSON.stringify(firstCall)).toContain("Vertraulicher Kontext");
+    expect(JSON.stringify(firstCall)).toContain("Du bist NOVA Desktop");
+    expect(JSON.stringify(firstCall)).toContain("STRIKTE SPRACH-ADAPTION");
+    expect(JSON.stringify(firstCall)).toContain("SILENT PROMPT-ENHANCER");
     await request("/chat","POST",{chatId:chat2.id,text:"Hallo"});
     expect(JSON.stringify(complete.mock.calls[1][0])).not.toContain("Vertraulicher Kontext");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(complete).toHaveBeenCalledTimes(2);
     expect(await (await request(`/chats/files?id=${chat2.id}`)).json()).toEqual([]);
     expect(await (await request(`/chats/messages?id=${chat1.id}`)).json()).toMatchObject([{role:"user"},{role:"assistant",agentName:"Code-Profi"}]);
+    expect((await (await request("/chats")).json())).toEqual(expect.arrayContaining([expect.objectContaining({ id: chat1.id, name: "Projekt" }), expect.objectContaining({ id: chat2.id, name: "Zweiter" })]));
     await new Promise<void>(resolve=>server!.close(()=>resolve()));server=undefined;
     const reopened = new DesktopData(dir);
     try {expect(reopened.chats().list()).toEqual(expect.arrayContaining([expect.objectContaining({id:chat1.id,name:"Projekt"})]));expect(reopened.chats().messages(chat1.id)).toHaveLength(2);reopened.chats().remove(chat1.id);expect(reopened.chats().messages(chat2.id)).toHaveLength(2);expect(reopened.chats().list()).toHaveLength(1);} finally {reopened.close();}
@@ -109,6 +115,50 @@ describe("desktop command center APIs", () => {
     const body=await r.json();expect(body).toMatchObject({code:"provider_error"});expect(body.error).toContain("401");
     expect(JSON.stringify(complete.mock.calls[0][0])).toContain("data:image/png;base64,");
     expect(await (await request(`/chats/messages?id=${chat.id}`)).json()).toMatchObject([{role:"user"},{role:"error"}]);
+  });
+  it("names a new chat in the background and keeps a chosen title", async () => {
+    let releaseTitle = () => {};
+    const titleGate = new Promise<void>((resolve) => { releaseTitle = resolve; });
+    const complete = vi.fn(async (messages: unknown) => {
+      if (JSON.stringify(messages).includes("Benenne diesen Chat")) {
+        await titleGate;
+        return { completion: { choices: [{ message: { content: "\"Login Fehler beheben\"\nBitte ignorieren" } }] }, estimatedMonthlySpendUsd: 0 };
+      }
+      return { completion: { choices: [{ message: { content: "Antwort" } }] }, estimatedMonthlySpendUsd: 0 };
+    });
+    const { request } = await launch(undefined, { providerFactory: () => ({ model: "gpt-4o", complete, getMonthlyEstimate: () => 0 } as LocalProvider) });
+    const names = async () => await (await request("/chats")).json() as { id: string; name: string }[];
+    const chat = await (await request("/chats", "POST", {})).json();
+    const sent = await request("/chat", "POST", { chatId: chat.id, text: "Bitte repariere den Login Fehler sofort heute extra" });
+    expect(sent.status).toBe(200);
+    expect((await sent.json()).answer).toBe("Antwort");
+    const answer = complete.mock.calls.find((call) => !JSON.stringify(call[0]).includes("Benenne diesen Chat"));
+    expect(answer?.[0][0]).toMatchObject({ role: "system" });
+    expect(JSON.stringify(answer?.[0])).toContain("Du bist NOVA Desktop");
+    expect(JSON.stringify(answer?.[0])).toContain("STRIKTE SPRACH-ADAPTION");
+    expect(JSON.stringify(answer?.[0])).toContain("SILENT PROMPT-ENHANCER");
+    expect(JSON.stringify(answer?.[0])).toContain("Behaupte keine nicht ausgeführten Aktionen");
+    expect((await names()).find((item) => item.id === chat.id)?.name).toBe("Neuer Chat");
+    await vi.waitFor(() => expect(complete.mock.calls.some((call) => JSON.stringify(call[0]).includes("Benenne diesen Chat"))).toBe(true));
+    expect((await names()).find((item) => item.id === chat.id)?.name).toBe("Neuer Chat");
+    releaseTitle();
+    await vi.waitFor(async () => expect((await names()).find((item) => item.id === chat.id)?.name).toBe("Login Fehler beheben"));
+    const callsAfterTitle = complete.mock.calls.length;
+    expect((await request("/chat", "POST", { chatId: chat.id, text: "Und danach den Test ergänzen" })).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(complete.mock.calls.slice(callsAfterTitle).some((call) => JSON.stringify(call[0]).includes("Benenne diesen Chat"))).toBe(false);
+    expect((await names()).find((item) => item.id === chat.id)?.name).toBe("Login Fehler beheben");
+    const custom = await (await request("/chats", "POST", { name: "Projektplan" })).json();
+    expect((await request("/chat", "POST", { chatId: custom.id, text: "Hallo" })).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect((await names()).find((item) => item.id === custom.id)?.name).toBe("Projektplan");
+    complete.mockImplementation(async (messages: unknown) => {
+      if (JSON.stringify(messages).includes("Benenne diesen Chat")) throw new Error("title offline");
+      return { completion: { choices: [{ message: { content: "Antwort" } }] }, estimatedMonthlySpendUsd: 0 };
+    });
+    const plain = await (await request("/chats", "POST", {})).json();
+    expect((await request("/chat", "POST", { chatId: plain.id, text: "Bitte repariere den Login Fehler sofort heute extra" })).status).toBe(200);
+    await vi.waitFor(async () => expect((await names()).find((item) => item.id === plain.id)?.name).toBe("Bitte repariere den Login Fehler"));
   });
   it("generates a source-linked Pulse on demand through the configured provider only", async () => {
     const sources = [{id:1,title:"AI model announced",publishedAt:new Date().toISOString(),discussionUrl:"https://news.ycombinator.com/item?id=42",articleUrl:"https://example.org/article"}];

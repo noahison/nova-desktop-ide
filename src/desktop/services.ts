@@ -169,6 +169,7 @@ export class DesktopServices {
   readonly providerFactory: typeof createLocalOpenRouterProvider;
   readonly runtime: InferenceCoordinator;
   readonly browser: BrowserController;
+  private alive = true;
 
   constructor(readonly options: DesktopServerOptions) {
     this.providerFactory = options.providerFactory ?? createLocalOpenRouterProvider;
@@ -180,6 +181,17 @@ export class DesktopServices {
     this.scheduler = new DesktopWorkflowScheduler(this.data, this.workflows);
     this.dictation = options.localTranscriber ?? createLocalTranscriber({ env: process.env, modelDir: path.join(this.data.dir, "models", "whisper"), exists: (file) => fs.existsSync(file), run: runWhisperCpp });
     options.onWorkflowSchedulerReady?.(this.scheduler);
+  }
+
+  get isOpen(): boolean {
+    return this.alive;
+  }
+
+  /** Stops background chat work before the database connection is dropped. */
+  close(): void {
+    if (!this.alive) return;
+    this.alive = false;
+    this.data.close();
   }
 
   session(): ProviderSession {

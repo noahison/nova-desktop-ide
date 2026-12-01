@@ -6,6 +6,10 @@ import { chunkDocument, searchTerms } from "./memory/desktop-chunks.js";
 import { streamTextChunks } from "./memory/desktop-file-stream.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const DEFAULT_CHAT_NAME = "Neuer Chat";
+const TITLE_DEFAULT = 0;
+const TITLE_CUSTOM = 1;
+const TITLE_AUTO = 2;
 const textTypes = new Set(["text/plain", "text/markdown", "text/csv", "application/json"]);
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const maxBytes = 1_000_000;
@@ -31,7 +35,7 @@ export function routeChatAgent<T extends ChatAgent>(text: string, agents: T[]): 
 
 export class DesktopChats {
   constructor(private db: Database.Database) {
-    db.exec(`CREATE TABLE IF NOT EXISTS nova_chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    db.exec(`CREATE TABLE IF NOT EXISTS nova_chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, custom_title INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS nova_chat_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant','error')), content TEXT NOT NULL, agent_name TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS nova_chat_messages_chat ON nova_chat_messages(chat_id,created_at);
       CREATE TABLE IF NOT EXISTS nova_chat_files (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL);
@@ -39,20 +43,48 @@ export class DesktopChats {
       CREATE TABLE IF NOT EXISTS nova_chat_file_text (file_id TEXT PRIMARY KEY, text TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS nova_chat_file_sizes (file_id TEXT PRIMARY KEY, size INTEGER NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS nova_chat_file_chunks USING fts5(file_id UNINDEXED, chunk_index UNINDEXED, content, tokenize='unicode61')`);
+    const columns = db.prepare("PRAGMA table_info(nova_chats)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "custom_title")) {
+      db.exec("ALTER TABLE nova_chats ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 1");
+    }
   }
   private validId(id: unknown): id is string { return typeof id === "string" && uuid.test(id); }
   exists(id: unknown): id is string { return this.validId(id) && Boolean(this.db.prepare("SELECT id FROM nova_chats WHERE id=?").get(id)); }
   list() { return this.db.prepare("SELECT id,name,created_at AS createdAt,updated_at AS updatedAt FROM nova_chats ORDER BY updated_at DESC,id LIMIT 200").all(); }
-  create(name: unknown = "Neuer Chat") {
-    if (typeof name !== "string" || !name.trim() || name.length > 100 || /[\x00-\x1f]/.test(name)) throw new Error("Ungültiger Chatname.");
+  private validName(name: string): boolean {
+    return Boolean(name.trim()) && name.length <= 100 && !/[\x00-\x1f]/.test(name);
+  }
+  private titleState(id: string): number | undefined {
+    const row = this.db.prepare("SELECT custom_title AS customTitle FROM nova_chats WHERE id=?").get(id) as { customTitle: number } | undefined;
+    return row ? Number(row.customTitle) : undefined;
+  }
+  /** A chat still using the automatic name may receive one generated title. */
+  acceptsAutoTitle(id: unknown): id is string {
+    return this.exists(id) && this.titleState(id) === TITLE_DEFAULT;
+  }
+  /** True once, after the first assistant answer and before any title is stored. */
+  isFirstAnswer(id: unknown): boolean {
+    if (!this.acceptsAutoTitle(id)) return false;
+    const count = this.db.prepare("SELECT COUNT(*) AS n FROM nova_chat_messages WHERE chat_id=? AND role='assistant'").get(id) as { n: number };
+    return count.n === 1;
+  }
+  create(name?: unknown) {
+    const automatic = name === undefined;
+    const label = automatic ? DEFAULT_CHAT_NAME : name;
+    if (typeof label !== "string" || !this.validName(label)) throw new Error("Ungültiger Chatname.");
     if ((this.db.prepare("SELECT COUNT(*) AS n FROM nova_chats").get() as {n:number}).n >= 200) throw new Error("Maximale Chatanzahl erreicht.");
     const id = randomUUID(), now = new Date().toISOString();
-    this.db.prepare("INSERT INTO nova_chats VALUES (?,?,?,?)").run(id,name.trim(),now,now);
-    return {id,name:name.trim(),createdAt:now,updatedAt:now};
+    this.db.prepare("INSERT INTO nova_chats (id, name, created_at, updated_at, custom_title) VALUES (?,?,?,?,?)").run(id, label.trim(), now, now, automatic ? TITLE_DEFAULT : TITLE_CUSTOM);
+    return {id, name: label.trim(), createdAt: now, updatedAt: now};
   }
   rename(id: unknown, name: unknown) {
-    if (!this.exists(id) || typeof name !== "string" || !name.trim() || name.length > 100 || /[\x00-\x1f]/.test(name)) throw new Error("Ungültiger Chat oder Name.");
-    this.db.prepare("UPDATE nova_chats SET name=?,updated_at=? WHERE id=?").run(name.trim(),new Date().toISOString(),id);
+    if (!this.exists(id) || typeof name !== "string" || !this.validName(name)) throw new Error("Ungültiger Chat oder Name.");
+    this.db.prepare("UPDATE nova_chats SET name=?,updated_at=?,custom_title=? WHERE id=?").run(name.trim(), new Date().toISOString(), TITLE_CUSTOM, id);
+  }
+  /** Stores a generated title only while the user has not chosen one. */
+  applyAutoTitle(id: unknown, name: unknown): boolean {
+    if (!this.acceptsAutoTitle(id) || typeof name !== "string" || !this.validName(name)) return false;
+    return this.db.prepare("UPDATE nova_chats SET name=?,updated_at=?,custom_title=? WHERE id=? AND custom_title=?").run(name.trim(), new Date().toISOString(), TITLE_AUTO, id, TITLE_DEFAULT).changes > 0;
   }
   remove(id: unknown) {
     if (!this.exists(id)) throw new Error("Chat nicht gefunden.");

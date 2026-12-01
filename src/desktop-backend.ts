@@ -1,6 +1,8 @@
 import path from "node:path";
 import fs from "node:fs";
 import { createDesktopServer } from "./desktop-server.js";
+import { createProcessBrowserTransport } from "./infrastructure/browser/electron-browser-transport.js";
+import { createProcessRuntimeController } from "./infrastructure/inference/runtime-bridge.js";
 import { randomBytes } from "node:crypto";
 import { DesktopData, type SecretVault } from "./desktop-data.js";
 import { DesktopMonitor } from "./heartbeat/desktop-monitor.js";
@@ -67,7 +69,7 @@ const monitor = new DesktopMonitor(async () => {
   workflowScheduler?.runIfDue(() => monitor.status().active);
   await pulse.runIfDue(() => monitor.status().active);
 }, configuredInterval, () => { if (process.connected) process.send?.({type:"desktop-monitor-status", status:monitor.status()}); });
-const server = createDesktopServer(token, { vault, desktopMonitor: monitor, pulseService: pulse, onWorkflowSchedulerReady: scheduler => { workflowScheduler = scheduler; } });
+const server = createDesktopServer(token, { vault, desktopMonitor: monitor, pulseService: pulse, localRuntime: createProcessRuntimeController(), browserTransport: createProcessBrowserTransport(), prepareLocalRuntime: process.env.AUTOMATON_DESKTOP_SMOKE_TEST !== "1", onWorkflowSchedulerReady: scheduler => { workflowScheduler = scheduler; } });
 process.on("message", (message: unknown) => {
   if (message && typeof message === "object" && "type" in message && message.type === "desktop-monitor-set" && "active" in message && typeof message.active === "boolean") monitor.setActive(message.active);
 });

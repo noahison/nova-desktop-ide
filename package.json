@@ -132,6 +132,29 @@
         "from": "resources/models/whisper",
         "to": "models/whisper",
         "filter": ["whisper-cli.exe", "whisper-cli", "main.exe", "main", "*.dll", "ggml-*.bin", "LICENSE-whisper.cpp.txt"]
+      },
+      {
+        "from": "resources/llama",
+        "to": "llama",
+        "filter": [
+          "win32-x64/llama-server.exe",
+          "win32-x64/*.dll",
+          "win32-x64/LICENSE*",
+          "darwin-x64/llama-server",
+          "darwin-x64/*.dylib",
+          "darwin-x64/*.so",
+          "darwin-x64/*.metal",
+          "darwin-x64/LICENSE*",
+          "darwin-arm64/llama-server",
+          "darwin-arm64/*.dylib",
+          "darwin-arm64/*.so",
+          "darwin-arm64/*.metal",
+          "darwin-arm64/LICENSE*",
+          "linux-x64/llama-server",
+          "linux-x64/*.so",
+          "linux-x64/*.so.*",
+          "linux-x64/LICENSE*"
+        ]
       }
     ],
     "asar": true,

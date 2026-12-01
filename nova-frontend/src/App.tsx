@@ -15,6 +15,7 @@ import CodeAgent from "@/pages/Code";
 import Routing from "@/pages/Routing";
 import Security from "@/pages/Security";
 import Analytics from "@/pages/Analytics";
+import LocalStatus from "@/pages/LocalStatus";
 import SettingsPage from "@/pages/Settings";
 
 function NotFound() {
@@ -48,6 +49,7 @@ function ShellRoutes() {
         <Route path="/routing" element={<ProOnly label={t("nav.routing")}><Routing /></ProOnly>} />
         <Route path="/security" element={<ProOnly label={t("nav.security")}><Security /></ProOnly>} />
         <Route path="/analytics" element={<ProOnly label={t("nav.analytics")}><Analytics /></ProOnly>} />
+        <Route path="/monitor" element={<LocalStatus />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

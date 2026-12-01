@@ -7,6 +7,7 @@ import { EventLog } from "./core/event-log.js";
 import { getLocalUsageSummary } from "./local-provider.js";
 import { getActiveSkillInstructions } from "./skills/loader.js";
 import { DesktopChats } from "./desktop-chat.js";
+import type { ByokProviderId } from "./core/inference-runtime.js";
 import { DesktopConfigStore, type SecretVault } from "./infrastructure/persistence/desktop-config-store.js";
 import { DocumentRepository } from "./infrastructure/persistence/document-repository.js";
 import { PromptRepository } from "./infrastructure/persistence/prompt-repository.js";
@@ -80,6 +81,8 @@ export class DesktopData {
   publicConfig() { return this.settings.publicConfig(); }
   providerConfig() { return this.settings.providerConfig(); }
   saveConfig(input: Record<string, unknown>) { return this.settings.save(input); }
+  byokProvider(): ByokProviderId | null { return this.settings.byokProvider(); }
+  activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }) { return this.settings.activateByok(input); }
 
   async status() {
     const spend = new SpendTracker(this.database().raw);
@@ -140,6 +143,8 @@ export class DesktopData {
   setMode(value: unknown) { return this.repositories().preferences.setMode(value); }
   codeWorkspace() { return this.repositories().preferences.codeWorkspace(); }
   setCodeWorkspace(root: string) { return this.repositories().preferences.setCodeWorkspace(root); }
+  projectContext() { return this.repositories().preferences.projectContext(); }
+  setProjectContext(paths: unknown) { return this.repositories().preferences.setProjectContext(paths); }
 
   tasks() { return this.repositories().runtime.tasks(); }
   audit() { return this.repositories().runtime.audit(); }

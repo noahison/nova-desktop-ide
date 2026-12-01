@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LOCAL_SPEND_LIMIT_USD } from "../../core/budget.js";
+import { isByokProvider, type ByokProviderId } from "../../core/inference-runtime.js";
 import { checkProviderBaseUrl, DEFAULT_BASE_URL, hasOnlyKeys, isFiniteInRange, isModelId, resolveModel } from "../../core/validation.js";
 import { loadProjectOpenAiEnv } from "../../local-provider.js";
 
@@ -31,6 +32,8 @@ type StoredConfig = {
   outputPriceUsdPerMillion?: number;
   priceModel?: string;
   allowUnknownModelPrices?: boolean;
+  byokProvider?: string;
+  byokSecrets?: Partial<Record<ByokProviderId, string>>;
 };
 
 export type PublicConfig = {
@@ -129,6 +132,26 @@ export class DesktopConfigStore {
   /** Daily limit without touching the vault (cheap enough for frequent status polling). */
   dailyLimitUsd(): number | null {
     return this.read().dailyLimitUsd ?? null;
+  }
+
+  /** Which BYOK provider the saved endpoint belongs to. Never reads the key. */
+  byokProvider(): ByokProviderId | null {
+    try {
+      const value = this.read().byokProvider;
+      return isByokProvider(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Stores one provider key in the OS vault and remembers the ciphertext per
+   * provider. The plaintext is never written and never logged.
+   */
+  activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<PublicConfig> {
+    const operation = this.writes.then(() => this.activateByokOnce(input));
+    this.writes = operation.catch(() => {});
+    return operation;
   }
 
   async publicConfig(): Promise<PublicConfig> {
@@ -238,4 +261,48 @@ export class DesktopConfigStore {
     this.log("Einstellungen gespeichert (ohne Ausgabe von Schlüsseln).");
     return this.publicConfig();
   }
+
+  private async activateByokOnce(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<PublicConfig> {
+    await this.ready();
+    if (!isByokProvider(input.provider)) throw new DesktopConfigError("Unbekannter Anbieter.");
+    if (!isModelId(input.model)) throw new DesktopConfigError("Ungültige Modell-ID.");
+    if (input.baseURL.length > 500 || checkProviderBaseUrl(input.baseURL)) {
+      throw new DesktopConfigError("Ungültiger API-Endpunkt. Erlaubt ist HTTPS (HTTP nur für localhost) ohne Zugangsdaten, Query oder Fragment.");
+    }
+    const next = this.read();
+    const secrets = readByokSecrets(next.byokSecrets);
+    const trimmed = input.apiKey?.trim();
+    if (trimmed) {
+      if (trimmed.length > 512 || /[\r\n\0]/.test(trimmed)) throw new DesktopConfigError("Ungültiger API-Schlüssel.");
+      if (!(await this.secureStorageAvailable())) throw new DesktopConfigError("Sicherer Speicher nicht verfügbar. Der Schlüssel wurde nicht gespeichert.");
+      const encrypted = await this.vault!.encrypt(trimmed);
+      secrets[input.provider] = encrypted;
+      next.encryptedApiKey = encrypted;
+    } else if (secrets[input.provider]) {
+      next.encryptedApiKey = secrets[input.provider];
+    } else if (next.encryptedApiKey && !next.apiKey && (next.byokProvider === undefined || next.byokProvider === input.provider)) {
+      secrets[input.provider] = next.encryptedApiKey;
+    } else {
+      throw new DesktopConfigError("Bitte einen API-Schlüssel für diesen Anbieter speichern.");
+    }
+    delete next.apiKey;
+    next.byokSecrets = secrets;
+    next.byokProvider = input.provider;
+    next.baseURL = new URL(input.baseURL).toString().replace(/\/$/, "");
+    next.model = input.model;
+    this.write(next);
+    this.log("BYOK-Anbieter gespeichert (ohne Ausgabe von Schlüsseln).");
+    return this.publicConfig();
+  }
+}
+
+function readByokSecrets(value: unknown): Partial<Record<ByokProviderId, string>> {
+  const result: Partial<Record<ByokProviderId, string>> = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  const record = value as Record<string, unknown>;
+  for (const provider of ["openai", "anthropic", "openrouter", "custom"] as const) {
+    const entry = record[provider];
+    if (typeof entry === "string" && entry.length > 0 && entry.length <= 16_384) result[provider] = entry;
+  }
+  return result;
 }

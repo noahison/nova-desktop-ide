@@ -29,6 +29,8 @@ export default function Chat() {
   const [busy,setBusy] = useState(false), [error,setError] = useState(""), [uploadStatus,setUploadStatus] = useState("");
   const [renameId,setRenameId] = useState(""), [renameName,setRenameName] = useState(""), [deleteId,setDeleteId] = useState(""), [deleteFileId,setDeleteFileId] = useState("");
   const [suggestions,setSuggestions] = useState<SkillSuggestion[]>([]);
+  const [browserTask,setBrowserTask] = useState("");
+  const [browserResult,setBrowserResult] = useState("");
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   useEffect(()=>{let live=true; Promise.all([apiGet<Agent[]>("/agents"),apiGet<ChatItem[]>("/chats")]).then(([a,c])=>{if(live){setAgents(a);setChats(c);setActive(c[0]?.id ?? "");}}).catch(e=>{if(live)setError(errorText(e)||t("chat.loadFailed"));});return()=>{live=false;};},[t]);
@@ -145,6 +147,12 @@ export default function Chat() {
         </div>
         <div id="chat-upload" className="border-t border-line bg-panel" onDragOver={e => e.preventDefault()} onDrop={drop}>
           <div className="mx-auto w-full max-w-3xl px-4 py-2">
+          <form className="mb-2 flex gap-2" data-testid="browser-task" onSubmit={(event) => { event.preventDefault(); const task = browserTask.trim(); if (!task || busy) return; setBusy(true); setBrowserResult(""); setError(""); void apiPost<{ answer: string }>("/browser/task", { task }).then((result) => setBrowserResult(result.answer)).catch((e: unknown) => setError(errorText(e) || t("chat.browserFailed"))).finally(() => { setBusy(false); setBrowserTask(""); }); }}>
+            <label className="sr-only" htmlFor="browser-task-input">{t("chat.browserTitle")}</label>
+            <input id="browser-task-input" className="h-8 min-w-0 flex-1 border border-line bg-page px-2 text-[13px] text-ink outline-none placeholder:text-ink-3" value={browserTask} onChange={(e) => setBrowserTask(e.target.value)} maxLength={2000} placeholder={t("chat.browserPlaceholder")} aria-label={t("chat.browserTitle")} disabled={busy} />
+            <button type="submit" className="h-8 shrink-0 rounded-md border border-line px-2 text-[12px] text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40" disabled={busy || !browserTask.trim()}>{t("chat.browserRun")}</button>
+          </form>
+          {browserResult && <p role="status" className="mb-2 px-2 text-[12px] text-ink-2">{browserResult}</p>}
           <BudgetNotice className="mb-2 px-2" />
           {files.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">

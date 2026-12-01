@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { apiPost } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
+import { GpuAcceleration, parseGpuView, type GpuPreference, type GpuView } from "@/components/nova/GpuAcceleration";
+import { LocalModelChoices, parseModels, type ModelOption } from "@/components/nova/LocalModelChoices";
 import { btn } from "@/components/nova/primitives";
 import { useMode } from "@/lib/mode";
 import { BUDGET_CHANGED_EVENT, formatUsd, parseBudget } from "@/lib/budget";
@@ -39,12 +41,12 @@ function BackgroundStatus() {
     <div id="settings-tray">
       <Row>
         <h2 className="text-[13px] font-medium text-ink">{t("settings.background")}</h2>
-        <p className="mt-1 text-[13px] leading-5 text-ink-3">{t("settings.backgroundBody")}</p>
+        <p className="mt-1 text-[13px] leading-5 text-ink-body">{t("settings.backgroundBody")}</p>
         <label className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
           <input type="checkbox" checked={status?.active ?? false} disabled={!status} onChange={() => void toggle()} />
           {t("settings.backgroundActive")}
         </label>
-        <p role="status" className="mt-2 font-mono text-[12px] text-ink-3">{failure || status?.lastError || (status ? t("settings.interval", { minutes: Math.round(status.intervalMs / 60000) }) : t("settings.loading"))}</p>
+        <p role="status" className="mt-2 font-mono text-[12px] text-ink-body">{failure || status?.lastError || (status ? t("settings.interval", { minutes: Math.round(status.intervalMs / 60000) }) : t("settings.loading"))}</p>
       </Row>
     </div>
   );
@@ -53,10 +55,10 @@ function BackgroundStatus() {
 function BudgetUsage() {
   const { t } = useTranslation();
   const { data, error } = useApiResource("/status", { parse: parseBudget, refreshEvent: BUDGET_CHANGED_EVENT });
-  if (!data) return error ? <p className="font-mono text-[11px] text-ink-3">{t("settings.usageUnavailable")}</p> : null;
+  if (!data) return error ? <p className="font-mono text-[11px] text-ink-body">{t("settings.usageUnavailable")}</p> : null;
   const values = { month: formatUsd(data.monthlyUsd), limit: formatUsd(data.monthlyLimitUsd), today: formatUsd(data.dailyUsd), dailyLimit: data.dailyLimitUsd === null ? "" : formatUsd(data.dailyLimitUsd) };
   return (
-    <p className="flex items-center gap-2 font-mono text-[11px] text-ink-3" data-testid="budget-usage" data-state={data.level}>
+    <p className="flex items-center gap-2 font-mono text-[11px] text-ink-body" data-testid="budget-usage" data-state={data.level}>
       <span className={`size-1.5 shrink-0 rounded-full ${data.level === "exhausted" ? "bg-err" : data.level === "warning" ? "bg-amber" : "bg-sage"}`} aria-hidden="true" />
       {t(data.dailyLimitUsd === null ? "settings.usage" : "settings.usageDaily", values)}
     </p>
@@ -79,6 +81,61 @@ type Config = DesktopConfig;
 
 const field = "mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none focus:border-sky/50";
 
+function readChoices(body: unknown): { gpu: GpuView | null; models: ModelOption[]; selectedId: string | null } | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as { gpu?: unknown; models?: unknown; model?: { id?: unknown } | null };
+  const gpu = parseGpuView(record.gpu);
+  const models = parseModels(record.models);
+  const selectedId = record.model && typeof record.model === "object" && typeof record.model.id === "string" ? record.model.id : null;
+  if (!gpu && models.length === 0) return null;
+  return { gpu, models, selectedId };
+}
+
+function LocalGpuSettings() {
+  const { t } = useTranslation();
+  const [choices, setChoices] = useState<{ gpu: GpuView | null; models: ModelOption[]; selectedId: string | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    apiGet<unknown>("/inference").then((body) => {
+      if (!alive) return;
+      const next = readChoices(body);
+      if (next) setChoices(next);
+    }).catch(() => { if (alive) setChoices(null); });
+    return () => { alive = false; };
+  }, []);
+  if (!choices) return null;
+  async function saveGpu(preference: GpuPreference) {
+    try {
+      const next = readChoices(await apiPost<unknown>("/inference/gpu", { preference }));
+      if (next) setChoices(next);
+    } catch { /* the previous choice stays visible */ }
+  }
+  async function saveModel(id: string) {
+    try {
+      const next = readChoices(await apiPost<unknown>("/inference/model", { id }));
+      if (next) setChoices(next);
+    } catch { /* the previous model stays selected */ }
+  }
+  return (
+    <div>
+      {choices.models.length > 0 ? (
+        <div className="border-b border-line px-4 py-4" data-testid="settings-models">
+          <h2 className="text-[13px] font-medium text-ink">{t("settings.modelTitle")}</h2>
+          <p className="mt-1 text-[13px] leading-5 text-ink-body">{t("settings.modelBody")}</p>
+          <LocalModelChoices models={choices.models} selectedId={choices.selectedId} onSelect={saveModel} />
+        </div>
+      ) : null}
+      {choices.gpu ? (
+        <div className="border-b border-line px-4 py-4" data-testid="settings-gpu">
+          <h2 className="text-[13px] font-medium text-ink">{t("settings.gpuTitle")}</h2>
+          <p className="mt-1 text-[13px] leading-5 text-ink-body">{t("settings.gpuBody")}</p>
+          <GpuAcceleration gpu={choices.gpu} onChange={saveGpu} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SettingsView() {
   const { t } = useTranslation();
   const { isPro } = useMode();
@@ -87,7 +144,9 @@ function SettingsView() {
   const hydrated = useRef(false);
   const [config, setConfig] = useState<Config | null>(null);
   const [showKey, setShowKey] = useState(false);
-  const [preset, setPreset] = useState<"openrouter" | "openai" | null>(null);
+  const [preset, setPreset] = useState<"openrouter" | "openai" | "anthropic" | "custom" | null>(null);
+  const [customUrl, setCustomUrl] = useState("");
+  const [customModel, setCustomModel] = useState("");
   const [key, setKey] = useState("");
   const [priceIn, setPriceIn] = useState("");
   const [priceOut, setPriceOut] = useState("");
@@ -112,40 +171,58 @@ function SettingsView() {
     const invalid = isPro ? validateLimits(priceIn, priceOut, daily) : null;
     if (invalid) { setMessage(t(`settings.${invalid}`, { limit: MONTHLY_LIMIT_USD })); return; }
     if (!isPro && !key.trim()) { setMessage(t("settings.keyRequired")); return; }
+    if (!isPro && preset === "custom" && (!customUrl.trim() || !customModel.trim())) { setMessage(t("settings.customRequired")); return; }
+    const presetBody = preset === "openrouter" ? { baseURL: "https://openrouter.ai/api/v1", model: "openrouter/free" }
+      : preset === "openai" ? { baseURL: "https://api.openai.com/v1", model: "gpt-4o" }
+      : preset === "anthropic" ? { baseURL: "https://api.anthropic.com/v1", model: "claude-3-5-sonnet-latest" }
+      : preset === "custom" ? { baseURL: customUrl.trim(), model: customModel.trim() }
+      : {};
+    const nextBase = (isPro ? config.baseURL : "baseURL" in presetBody ? presetBody.baseURL : config.baseURL) ?? config.baseURL;
+    const nextModel = (isPro ? config.model : "model" in presetBody ? presetBody.model : config.model) ?? config.model;
+    const byokProvider = nextBase.includes("api.anthropic.com") ? "anthropic" : nextBase.startsWith("https://openrouter.ai/") ? "openrouter" : nextBase.startsWith("https://api.openai.com/") ? "openai" : "custom";
     setSaving(true);
     setMessage("");
     try {
+      if (key.trim()) await apiPost("/inference/byok", { provider: byokProvider, apiKey: key, baseURL: nextBase, model: nextModel });
       const saved = await apiPost<Config>("/config", isPro
         ? { apiKey: key, baseURL: config.baseURL, model: config.model, inputPriceUsdPerMillion: priceIn === "" ? null : Number(priceIn), outputPriceUsdPerMillion: priceOut === "" ? null : Number(priceOut), allowUnknownModelPrices: config.allowUnknownModelPrices, dailyLimitUsd: daily === "" ? null : Number(daily) }
-        : { apiKey: key, ...(preset === "openrouter" ? { baseURL: "https://openrouter.ai/api/v1", model: "openrouter/free" } : preset === "openai" ? { baseURL: "https://api.openai.com/v1", model: "gpt-4o" } : {}) });
+        : { apiKey: key, ...presetBody });
       setConfig(saved);
       cache.setQueryData(desktopKeys.config, saved);
       setKey("");
       setShowKey(false);
       setPreset(null);
+      setCustomUrl("");
+      setCustomModel("");
       setMessage(t("settings.saved"));
     } catch (error) { setMessage(errorText(error) || t("settings.saveFailed")); }
     finally { setSaving(false); }
   }
-  const provider = config?.baseURL.startsWith("https://openrouter.ai/") ? "OpenRouter" : config?.baseURL.startsWith("https://api.openai.com/") ? "OpenAI" : t("settings.configured");
-  const presetName = preset === "openrouter" ? "OpenRouter" : "OpenAI";
+  const provider = config?.baseURL.includes("api.anthropic.com") ? "Anthropic" : config?.baseURL.startsWith("https://openrouter.ai/") ? "OpenRouter" : config?.baseURL.startsWith("https://api.openai.com/") ? "OpenAI" : t("settings.configured");
+  const presetName = preset === "openrouter" ? "OpenRouter" : preset === "anthropic" ? "Anthropic" : preset === "custom" ? t("settings.custom") : preset === "openai" ? "OpenAI" : provider;
   return (
-    <div className="mx-auto h-full w-full max-w-xl overflow-y-auto">
-      <header className="border-b border-line px-4 py-3">
+    <div className="mx-auto h-full w-full max-w-[1680px] overflow-y-auto px-2 sm:px-4">
+      <header className="border-b border-line px-4 py-4">
         <h1 className="text-[15px] font-medium text-ink">{t("nav.settings")}</h1>
-        <p className="mt-1 text-[13px] leading-5 text-ink-3">{isPro ? t("settings.proDescription") : t("settings.simpleDescription")}</p>
+        <p className="mt-1 text-[13px] leading-5 text-ink-body">{isPro ? t("settings.proDescription") : t("settings.simpleDescription")}</p>
+        <button type="button" className={`${btn.ghost} mt-3`} onClick={() => void apiPost("/inference/setup-choice", { choice: "prompt" })}>{t("settings.localSetup")}</button>
+        <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.localSetupHint")}</p>
       </header>
+      <div className="grid min-[1100px]:grid-cols-2 min-[1100px]:items-start">
+      <LocalGpuSettings />
+      <div>
       {!isPro ? (
         <>
           <div id="tour-provider">
             <Row>
               <h2 className="text-[13px] font-medium text-ink">{t("settings.connection")}</h2>
-              <p className="mt-1 text-[13px] leading-5 text-ink-3">{t("settings.connectionLead")}</p>
-              {!config ? <p role="status" className="mt-3 text-[13px] text-ink-3">{message || t("settings.loading")}</p> : (
+              <p className="mt-1 text-[13px] leading-5 text-ink-body">{t("settings.connectionLead")}</p>
+              <p className="mt-2 text-[12px] leading-5 text-ink-body">{t("settings.modeHint")} {t("settings.byokNote")}</p>
+              {!config ? <p role="status" className="mt-3 text-[13px] text-ink-body">{message || t("settings.loading")}</p> : (
                 <>
                   <p className="mt-3 text-[13px] text-ink">{config.hasApiKey ? t("settings.keyStored") : t("settings.notConnected")}</p>
                   <p className="mt-2 text-[13px] leading-5 text-ink-2">{config.hasApiKey ? t("settings.keyReady", { provider }) : t("settings.keyNeeded", { provider })}</p>
-                  <p className="mt-2 font-mono text-[11px] text-ink-3">{config.secureStorageAvailable ? t("settings.secure") : t("settings.insecure")}</p>
+                  <p className="mt-2 font-mono text-[11px] text-ink-body">{config.secureStorageAvailable ? t("settings.secure") : t("settings.insecure")}</p>
                   {!showKey ? (
                     <button type="button" className={`${btn.ghost} mt-3`} disabled={!config.secureStorageAvailable} onClick={() => setShowKey(true)}>{config.hasApiKey ? t("settings.changeKey") : t("settings.addKey")}</button>
                   ) : (
@@ -154,9 +231,17 @@ function SettingsView() {
                       <div className="flex flex-wrap gap-2">
                         <button type="button" className={btn.ghost} aria-pressed={preset === "openrouter"} onClick={() => setPreset("openrouter")}>{t("settings.openrouter")}</button>
                         <button type="button" className={btn.ghost} aria-pressed={preset === "openai"} onClick={() => setPreset("openai")}>{t("settings.openai")}</button>
+                        <button type="button" className={btn.ghost} aria-pressed={preset === "anthropic"} onClick={() => setPreset("anthropic")}>{t("settings.anthropic")}</button>
+                        <button type="button" className={btn.ghost} aria-pressed={preset === "custom"} onClick={() => setPreset("custom")}>{t("settings.custom")}</button>
                         <button type="button" className={btn.ghost} aria-pressed={preset === null} onClick={() => setPreset(null)}>{t("settings.keep")}</button>
                       </div>
-                      <p className="font-mono text-[11px] text-ink-3">{preset ? t("settings.chosen", { provider: presetName }) : t("settings.unchanged")}</p>
+                      <p className="font-mono text-[11px] text-ink-body">{preset ? t("settings.chosen", { provider: presetName }) : t("settings.unchanged")}</p>
+                      {preset === "custom" && (
+                        <>
+                          <label className="block text-[13px] text-ink-2">{t("settings.customEndpoint")}<input className={field} type="url" required value={customUrl} onChange={e => setCustomUrl(e.target.value)} /></label>
+                          <label className="block text-[13px] text-ink-2">{t("settings.customModel")}<input className={field} required maxLength={120} value={customModel} onChange={e => setCustomModel(e.target.value)} /></label>
+                        </>
+                      )}
                       <label className="block text-[13px] text-ink-2">{t("settings.key")}<input className={field} type="password" autoComplete="off" maxLength={512} value={key} onChange={e => setKey(e.target.value)} required /></label>
                       <div className="flex gap-2">
                         <button className={btn.primary} disabled={saving}>{t("settings.saveSecure")}</button>
@@ -176,16 +261,23 @@ function SettingsView() {
           <div id="tour-provider">
             <Row>
               <h2 className="text-[13px] font-medium text-ink">{t("settings.provider")}</h2>
-              {!config ? <p role="status" className="mt-3 text-[13px] text-ink-3">{message || t("settings.loadingPro")}</p> : (
-                <form onSubmit={save} className="mt-3 max-w-xl space-y-3">
+              <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.modeHint")} {t("settings.byokNote")}</p>
+              {!config ? <p role="status" className="mt-3 text-[13px] text-ink-body">{message || t("settings.loadingPro")}</p> : (
+                <form onSubmit={save} className="mt-3 space-y-3">
                   <p className="text-[13px] text-ink-2">{config.secureStorageAvailable ? t("settings.securePro") : t("settings.insecurePro")} {config.keySource === "environment" && t("settings.envKey")}</p>
                   <label className="block text-[13px] text-ink-2">{t("settings.apiKey", { value: config.hasApiKey ? config.maskedApiKey : t("settings.missingKey") })}<input className={field} type="password" autoComplete="off" maxLength={512} placeholder={t("settings.keepKey")} value={key} onChange={e => setKey(e.target.value)} disabled={!config.secureStorageAvailable} /></label>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={btn.ghost} onClick={() => { setConfig({ ...config, baseURL: "https://api.openai.com/v1", model: "gpt-4o" }); setPriceIn(""); setPriceOut(""); }}>{t("settings.openai")}</button>
+                    <button type="button" className={btn.ghost} onClick={() => { setConfig({ ...config, baseURL: "https://api.anthropic.com/v1", model: "claude-3-5-sonnet-latest" }); setPriceIn(""); setPriceOut(""); }}>{t("settings.anthropic")}</button>
+                    <button type="button" className={btn.ghost} onClick={() => { setConfig({ ...config, baseURL: "https://openrouter.ai/api/v1", model: "openrouter/free" }); setPriceIn(""); setPriceOut(""); }}>{t("settings.openrouter")}</button>
+                    <button type="button" className={btn.ghost} onClick={() => { setPriceIn(""); setPriceOut(""); }}>{t("settings.custom")}</button>
+                  </div>
                   <label className="block text-[13px] text-ink-2">{t("settings.endpoint")}<input className={field} type="url" required value={config.baseURL} onChange={e => setConfig({ ...config, baseURL: e.target.value })} /></label>
                   <label className="block text-[13px] text-ink-2">{t("settings.model")}<input className={field} required maxLength={120} value={config.model} onChange={e => { setConfig({ ...config, model: e.target.value }); setPriceIn(""); setPriceOut(""); }} /></label>
                   <label id="tour-pricing" className="block text-[13px] text-ink-2">{t("settings.priceIn")}<input className={field} type="number" min="0" max="100000" step="any" value={priceIn} onChange={e => setPriceIn(e.target.value)} /></label>
                   <label className="block text-[13px] text-ink-2">{t("settings.priceOut")}<input className={field} type="number" min="0" max="100000" step="any" value={priceOut} onChange={e => setPriceOut(e.target.value)} /></label>
                   <label className="flex items-center gap-2 text-[13px] text-ink-2"><input type="checkbox" checked={config.allowUnknownModelPrices} onChange={e => setConfig({ ...config, allowUnknownModelPrices: e.target.checked })} /> {t("settings.unknownPrices")}</label>
-                  <p className="text-[12px] leading-5 text-ink-3">{t("settings.estimateNote")}</p>
+                  <p className="text-[12px] leading-5 text-ink-body">{t("settings.estimateNote")}</p>
                   <label className="block text-[13px] text-ink-2">{t("settings.daily")}<input className={field} type="number" min="0.0001" max="5" step="0.0001" value={daily} onChange={e => setDaily(e.target.value)} /></label>
                   <BudgetUsage />
                   <button className={btn.primary} disabled={saving}>{t("settings.save")}</button>
@@ -197,6 +289,8 @@ function SettingsView() {
           <BackgroundStatus />
         </>
       )}
+      </div>
+      </div>
     </div>
   );
 }

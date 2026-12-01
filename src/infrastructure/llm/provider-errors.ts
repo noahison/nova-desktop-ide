@@ -1,5 +1,6 @@
 import { APIConnectionError, APIError } from "openai";
 import { LOCAL_SPEND_LIMIT_USD, LocalBudgetError, type BudgetReason } from "../../core/budget.js";
+import { InferenceRuntimeError } from "../../core/inference-runtime.js";
 import { LocalProviderError } from "../../local-provider.js";
 import { DesktopSecretError } from "../persistence/desktop-config-store.js";
 
@@ -27,6 +28,7 @@ export function redactProviderText(raw: string, secret?: string): string {
 
 /** Maps any failure around a provider call to a stable code and a German message that never leaks secrets. */
 export function describeProviderError(error: unknown, secret?: string): ProviderProblem {
+  if (error instanceof InferenceRuntimeError) return { code: error.code, message: error.message };
   if (error instanceof DesktopSecretError) return { code: "secret_decryption", message: error.message };
   if (error instanceof LocalBudgetError) return budgetProblem(error);
   if (error instanceof LocalProviderError) return { code: error.code, message: error.message };

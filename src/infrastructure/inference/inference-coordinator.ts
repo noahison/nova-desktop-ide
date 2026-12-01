@@ -1,0 +1,630 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  InferenceRuntimeError,
+  InferenceSessionGate,
+  LOCAL_MODEL_CATALOG,
+  assertToolCapable,
+  isInferenceMode,
+  isLoopbackBaseUrl,
+  gpuBackendOf,
+  isGpuPreference,
+  localModelOptions,
+  nominalGpuLayers,
+  normalizeGpuPreference,
+  recommendGpuLayers,
+  resolveLocalSelection,
+  type ByokProviderId,
+  type GpuBackend,
+  type GpuPreference,
+  type HardwareProfile,
+  type InferenceMode,
+  type LocalModelOption,
+  type LocalModelSpec,
+  type ModelSelection,
+  type SelectionReason,
+} from "../../core/inference-runtime.js";
+import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
+import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
+import { downloadModel, modelPaths, readVerified } from "./model-download.js";
+
+export interface LocalRuntimeStatus {
+  phase: "ready" | "stopped" | "missing_binary" | "unhealthy" | "starting" | "unavailable";
+  port: number | null;
+  baseUrl: string | null;
+}
+
+export interface RuntimeMetrics {
+  cpuPercent: number | null;
+  rssBytes: number | null;
+  vramBytes: number | null;
+}
+
+export interface LocalRuntimeController {
+  start(modelPath: string, contextTokens: number, gpuLayers?: number): Promise<LocalRuntimeStatus>;
+  stop(): Promise<LocalRuntimeStatus>;
+  status(): Promise<LocalRuntimeStatus>;
+  metrics?(): Promise<RuntimeMetrics>;
+  /** Confirms the engine file is present and executable. Must not spawn it or open a socket. */
+  inspect?(): Promise<LocalRuntimeStatus>;
+}
+
+export interface InferenceHost {
+  dir: string;
+  log(message: string): void;
+  publicConfig(): Promise<{ hasApiKey: boolean; baseURL: string; model: string }>;
+  activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<unknown>;
+  byokProvider(): ByokProviderId | null;
+}
+
+export type SetupChoice = "pending" | "accepted" | "later" | "declined";
+
+export interface GpuStatus {
+  backend: GpuBackend;
+  preference: GpuPreference;
+  /** Layers that the next `llama-server` start passes as `-ngl`. */
+  layers: number;
+  /** Full offload for the selected model. `0` when nothing is selected. */
+  capacity: number;
+}
+
+export interface InferenceSnapshot {
+  mode: InferenceMode;
+  switchable: boolean;
+  activeSessions: number;
+  ollamaDetected: boolean;
+  selectionReason: SelectionReason | null;
+  hardware: HardwareProfile | null;
+  gpu: GpuStatus;
+  models: LocalModelOption[];
+  setup: { choice: SetupChoice; prompt: boolean };
+  model: {
+    id: string;
+    label: string;
+    bytes: number;
+    received: number;
+    supportsTools: boolean;
+    phase: "missing" | "downloading" | "verifying" | "ready" | "failed" | "paused";
+    error: string | null;
+    speed: DownloadRate;
+  } | null;
+  runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null };
+  engine: { missing: boolean; message: string | null };
+  byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
+}
+
+export interface LocalMonitor {
+  mode: InferenceMode;
+  hardware: HardwareProfile | null;
+  gpu: GpuStatus;
+  model: { id: string; label: string; contextTokens: number } | null;
+  process: RuntimeMetrics & { ramPercent: number | null; vramPercent: number | null };
+  session: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    tokensPerSecond: number;
+    contextTokens: number;
+    contextPercent: number;
+  };
+}
+
+type TransferPhase = "idle" | "downloading" | "verifying" | "failed" | "paused";
+
+export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const override = env.NOVA_MODELS_DIR;
+  if (typeof override === "string" && path.isAbsolute(override)) return path.resolve(override);
+  return path.join(home, ".nova", "models");
+}
+
+async function detectOllama(fetchImpl: typeof fetch): Promise<boolean> {
+  try {
+    const response = await fetchImpl("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(300) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+type StoredRuntime = { mode: InferenceMode; setup: SetupChoice; gpu: GpuPreference; modelId: string | null };
+
+function storedModelId(value: unknown): string | null {
+  return typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value) ? value : null;
+}
+
+function isSetupChoice(value: unknown): value is SetupChoice {
+  return value === "pending" || value === "accepted" || value === "later" || value === "declined";
+}
+
+/** Remembers the chosen mode and the welcome decision. Never stores an API key. */
+class ModeFile {
+  private cached: StoredRuntime | null = null;
+
+  constructor(private readonly file: string) {}
+
+  private load(): StoredRuntime {
+    if (this.cached) return this.cached;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      const record = parsed && typeof parsed === "object" ? parsed as { mode?: unknown; setup?: unknown; gpu?: unknown; modelId?: unknown } : {};
+      const mode = isInferenceMode(record.mode) ? record.mode : "byok";
+      const setup = isSetupChoice(record.setup) ? record.setup : mode === "local" ? "accepted" : "pending";
+      const gpu = normalizeGpuPreference(record.gpu);
+      const modelId = storedModelId(record.modelId);
+      this.cached = { mode, setup, gpu, modelId };
+    } catch {
+      this.cached = { mode: "byok", setup: "pending", gpu: "auto", modelId: null };
+    }
+    return this.cached;
+  }
+
+  read(): InferenceMode { return this.load().mode; }
+  readSetup(): SetupChoice { return this.load().setup; }
+  readGpu(): GpuPreference { return this.load().gpu; }
+  readModel(): string | null { return this.load().modelId; }
+
+  write(partial: Partial<StoredRuntime>): void {
+    const current = this.load();
+    const next: StoredRuntime = {
+      mode: partial.mode ?? current.mode,
+      setup: partial.setup ?? current.setup,
+      gpu: partial.gpu ?? current.gpu,
+      modelId: partial.modelId !== undefined ? partial.modelId : current.modelId,
+    };
+    const dir = path.dirname(this.file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.inference-mode.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+    this.cached = next;
+  }
+}
+
+function failureMessage(reason: SelectionReason): string {
+  if (reason === "missing_avx2") return new InferenceRuntimeError("missing_avx2").message;
+  if (reason === "no_tool_model") return new InferenceRuntimeError("no_tool_model").message;
+  if (reason === "insufficient_disk" || reason === "insufficient_ram") return new InferenceRuntimeError("insufficient_hardware").message;
+  return new InferenceRuntimeError("model_not_ready").message;
+}
+
+/**
+ * One place that owns the mode, the download and the session lock.
+ * It never sends a local failure to a BYOK endpoint, or the reverse.
+ */
+export class InferenceCoordinator {
+  private readonly gate = new InferenceSessionGate();
+  private readonly modes: ModeFile;
+  private readonly probe: HardwareProbeDeps;
+  private readonly fetchImpl: typeof fetch;
+  private readonly detect: () => Promise<boolean>;
+  private hardware: HardwareProfile | null = null;
+  private hardwareTask: Promise<void> | null = null;
+  private selection: ModelSelection | null = null;
+  private ollamaDetected = false;
+  private ollamaTask: Promise<void> | null = null;
+  private transferPhase: TransferPhase = "idle";
+  private received = 0;
+  private error: string | null = null;
+  private task: Promise<void> | null = null;
+  private starting: Promise<void> | null = null;
+  private abort: AbortController | undefined;
+  private cancelled = false;
+  private runtime: InferenceSnapshot["runtime"] = { phase: "stopped", baseUrl: null };
+  private samples: { at: number; bytes: number }[] = [];
+  private silenced = false;
+  private forcePrompt = false;
+  private metricsCache: { at: number; value: RuntimeMetrics } | null = null;
+  private sessionStats: LocalMonitor["session"] = { promptTokens: 0, completionTokens: 0, totalTokens: 0, tokensPerSecond: 0, contextTokens: 0, contextPercent: 0 };
+
+  constructor(
+    private readonly host: InferenceHost,
+    private readonly modelsDir: string,
+    private readonly controller: LocalRuntimeController | undefined,
+    private readonly catalog: readonly LocalModelSpec[] = LOCAL_MODEL_CATALOG,
+    probe?: HardwareProbeDeps,
+    fetchImpl?: typeof fetch,
+    detect?: () => Promise<boolean>,
+  ) {
+    this.modes = new ModeFile(path.join(host.dir, "inference-runtime.json"));
+    this.probe = probe ?? defaultHardwareProbe();
+    this.fetchImpl = fetchImpl ?? fetch;
+    this.detect = detect ?? (() => detectOllama(this.fetchImpl));
+  }
+
+  mode(): InferenceMode { return this.modes.read(); }
+
+  acquire(mode: InferenceMode): () => void { return this.gate.acquire(mode); }
+
+  /** The welcome dialog decides the first download. This no longer selects local by itself. */
+  adoptLocalIfUnconfigured(): void {}
+
+  private promptVisible(): boolean {
+    if (this.forcePrompt) return true;
+    if (this.silenced) return false;
+    const choice = this.modes.readSetup();
+    return choice === "pending" || choice === "later";
+  }
+
+  async chooseSetup(choice: "install" | "later" | "decline" | "prompt"): Promise<SetupChoice> {
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    if (choice === "prompt") {
+      this.forcePrompt = true;
+      this.silenced = false;
+      return this.modes.readSetup();
+    }
+    if (choice === "install") {
+      this.modes.write({ mode: "local", setup: "accepted" });
+      this.forcePrompt = false;
+      this.silenced = true;
+      this.host.log("Lokale Installation bestätigt.");
+      await this.startDownload();
+      return "accepted";
+    }
+    this.modes.write({ mode: "byok", setup: choice === "later" ? "later" : "declined" });
+    this.forcePrompt = false;
+    this.silenced = true;
+    void this.controller?.stop().then((status) => { this.runtime = { phase: status.phase, baseUrl: null }; }).catch(() => undefined);
+    this.host.log(choice === "later" ? "Lokale Installation verschoben. Es wird nichts heruntergeladen." : "Lokale Installation abgelehnt. Es wird nichts heruntergeladen.");
+    return choice === "later" ? "later" : "declined";
+  }
+
+  async setMode(next: InferenceMode): Promise<InferenceMode> {
+    if (!isInferenceMode(next)) throw new InferenceRuntimeError("cross_mode_forbidden");
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    const setup = next === "local" ? "accepted" : this.modes.readSetup() === "pending" ? "later" : this.modes.readSetup();
+    this.modes.write({ mode: next, setup });
+    this.forcePrompt = false;
+    this.silenced = true;
+    this.host.log(next === "local" ? "Betriebsmodus: lokale Inferenz. Kein Cloud-Anbieter wird verwendet." : "Betriebsmodus: eigener Schlüssel. Die lokale Engine wird nicht als Ersatz verwendet.");
+    if (next === "byok") void this.controller?.stop().then((status) => { this.runtime = { phase: status.phase, baseUrl: null }; }).catch(() => undefined);
+    if (next === "local") await this.startDownload();
+    return next;
+  }
+
+  /** Remembers how many layers move to the GPU. A running task keeps the engine it started with. */
+  async setGpuPreference(preference: GpuPreference): Promise<void> {
+    if (!isGpuPreference(preference)) throw new InferenceRuntimeError("runtime_unavailable");
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    this.modes.write({ gpu: preference });
+    if (!this.controller || (this.runtime.phase !== "ready" && this.runtime.phase !== "starting")) return;
+    try {
+      const status = await this.controller.stop();
+      this.runtime = { phase: status.phase, baseUrl: null };
+    } catch {
+      this.runtime = { phase: "stopped", baseUrl: null };
+    }
+  }
+
+  /** Remembers which local model to install. A running task keeps the model it started with. */
+  async setLocalModel(id: string): Promise<void> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) throw new InferenceRuntimeError("no_tool_model");
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    await this.ensureSelection();
+    if (!this.hardware) throw new InferenceRuntimeError("insufficient_hardware");
+    const resolved = resolveLocalSelection(this.hardware, this.catalog, id);
+    if (!resolved.model || resolved.model.id !== id) {
+      const reason = resolved.reason === "missing_avx2" ? "missing_avx2" : resolved.reason === "no_tool_model" ? "no_tool_model" : "insufficient_hardware";
+      throw new InferenceRuntimeError(reason);
+    }
+    this.modes.write({ modelId: id });
+    this.selection = resolved;
+    this.received = 0;
+    this.samples = [];
+    if (this.task) {
+      const running = this.task;
+      this.cancelDownload();
+      await running.catch(() => undefined);
+    }
+    this.error = null;
+    this.transferPhase = "idle";
+    if (this.controller && (this.runtime.phase === "ready" || this.runtime.phase === "starting")) {
+      try {
+        const status = await this.controller.stop();
+        this.runtime = { phase: status.phase, baseUrl: null };
+      } catch {
+        this.runtime = { phase: "stopped", baseUrl: null };
+      }
+    }
+    if (this.mode() === "local" && this.modes.readSetup() === "accepted" && !this.task) {
+      const paths = modelPaths(this.modelsDir, resolved.model.fileName);
+      if (!readVerified(paths.finalPath, paths.markerPath, resolved.model)) await this.startDownload();
+    }
+  }
+
+  /**
+   * Starts a model transfer only after the local engine is confirmed.
+   * A missing engine resolves this promise without opening a connection.
+   */
+  async startDownload(): Promise<void> {
+    if (this.task) return;
+    if (this.starting) return this.starting;
+    this.starting = this.beginDownload().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  cancelDownload(): void {
+    if (!this.task) return;
+    this.cancelled = true;
+    this.abort?.abort();
+  }
+
+  async prepareModel(): Promise<void> {
+    if (this.mode() !== "local") return;
+    await this.startDownload();
+    await (this.task ?? Promise.resolve());
+  }
+
+  async activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<void> {
+    await this.host.activateByok(input);
+  }
+
+  /** Local endpoint only. A missing runtime is an error, never a cloud URL. */
+  async localEndpoint(): Promise<{ baseUrl: string; modelId: string }> {
+    if (this.mode() !== "local") throw new InferenceRuntimeError("cross_mode_forbidden");
+    if (this.controller?.inspect) {
+      try {
+        const inspected = await this.controller.inspect();
+        if (inspected.phase === "missing_binary") {
+          this.runtime = { phase: "missing_binary", baseUrl: null };
+          throw new InferenceRuntimeError("missing_binary");
+        }
+      } catch (error) {
+        if (error instanceof InferenceRuntimeError) throw error;
+        throw new InferenceRuntimeError("runtime_unavailable");
+      }
+    }
+    const selection = await this.ensureSelection();
+    if (!selection.model) throw new InferenceRuntimeError(selection.reason === "missing_avx2" ? "missing_avx2" : selection.reason === "no_tool_model" ? "no_tool_model" : "insufficient_hardware");
+    assertToolCapable(selection.model);
+    const paths = modelPaths(this.modelsDir, selection.model.fileName);
+    if (!readVerified(paths.finalPath, paths.markerPath, selection.model)) throw new InferenceRuntimeError("model_not_ready");
+    if (!this.controller) throw new InferenceRuntimeError("runtime_unavailable");
+    let status: LocalRuntimeStatus;
+    try {
+      status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes));
+    } catch (error) {
+      if (error instanceof InferenceRuntimeError) throw error;
+      throw new InferenceRuntimeError("runtime_unavailable");
+    }
+    if (status.phase === "missing_binary") throw new InferenceRuntimeError("missing_binary");
+    if (status.phase !== "ready" || !status.baseUrl || !isLoopbackBaseUrl(status.baseUrl)) throw new InferenceRuntimeError("runtime_unhealthy");
+    this.runtime = { phase: "ready", baseUrl: status.baseUrl };
+    return { baseUrl: status.baseUrl, modelId: selection.model.id };
+  }
+
+  noteLocalUsage(input: { promptTokens: number; completionTokens: number; durationMs: number }): void {
+    const promptTokens = Number.isFinite(input.promptTokens) && input.promptTokens > 0 ? Math.floor(input.promptTokens) : 0;
+    const completionTokens = Number.isFinite(input.completionTokens) && input.completionTokens > 0 ? Math.floor(input.completionTokens) : 0;
+    const contextTokens = this.selection?.model?.contextTokens ?? this.sessionStats.contextTokens;
+    this.sessionStats = {
+      promptTokens: this.sessionStats.promptTokens + promptTokens,
+      completionTokens: this.sessionStats.completionTokens + completionTokens,
+      totalTokens: this.sessionStats.totalTokens + promptTokens + completionTokens,
+      tokensPerSecond: tokensPerSecond(completionTokens, input.durationMs),
+      contextTokens,
+      contextPercent: contextFillPercent(promptTokens, contextTokens),
+    };
+  }
+
+  async monitor(): Promise<LocalMonitor> {
+    await this.ensureSelection();
+    const process = await this.processMetrics();
+    return {
+      mode: this.mode(),
+      hardware: this.hardware,
+      gpu: this.gpuView(),
+      model: this.selection?.model ? { id: this.selection.model.id, label: this.selection.model.label, contextTokens: this.selection.model.contextTokens } : null,
+      process: {
+        ...process,
+        ramPercent: memoryPercent(process.rssBytes, this.hardware?.ramBytes ?? null),
+        vramPercent: memoryPercent(process.vramBytes, this.hardware?.vramBytes ?? null),
+      },
+      session: this.sessionStats,
+    };
+  }
+
+  async snapshot(): Promise<InferenceSnapshot> {
+    await this.ensureSelection();
+    this.noteOllama();
+    const runtime = await this.runtimeView();
+    let byok: InferenceSnapshot["byok"] = { provider: null, hasKey: false, baseURL: "", model: "" };
+    try {
+      const config = await this.host.publicConfig();
+      byok = { provider: this.host.byokProvider(), hasKey: config.hasApiKey, baseURL: config.baseURL, model: config.model };
+    } catch { /* config stays empty; the key is never part of this view */ }
+    return {
+      mode: this.mode(),
+      switchable: !this.gate.active,
+      activeSessions: this.gate.activeCount,
+      ollamaDetected: this.ollamaDetected,
+      selectionReason: this.selection?.reason ?? null,
+      hardware: this.hardware,
+      gpu: this.gpuView(),
+      models: this.hardware ? localModelOptions(this.hardware, this.catalog) : [],
+      setup: { choice: this.modes.readSetup(), prompt: this.promptVisible() },
+      model: this.modelView(),
+      runtime,
+      engine: {
+        missing: runtime.phase === "missing_binary",
+        message: runtime.phase === "missing_binary" ? new InferenceRuntimeError("missing_binary").message : null,
+      },
+      byok,
+    };
+  }
+
+  private plannedGpuLayers(modelBytes: number): number {
+    const hardware = this.hardware;
+    return recommendGpuLayers({
+      backend: hardware ? gpuBackendOf(hardware) : "none",
+      vramBytes: hardware?.vramBytes ?? null,
+      ramBytes: hardware?.ramBytes ?? null,
+      modelBytes,
+      preference: this.modes.readGpu(),
+    });
+  }
+
+  private gpuView(): GpuStatus {
+    const modelBytes = this.selection?.model?.bytes ?? 0;
+    const hardware = this.hardware;
+    const backend = hardware ? gpuBackendOf(hardware) : "none";
+    const preference = this.modes.readGpu();
+    return {
+      backend,
+      preference,
+      layers: this.plannedGpuLayers(modelBytes),
+      capacity: nominalGpuLayers(modelBytes),
+    };
+  }
+
+  private noteOllama(): void {
+    if (this.ollamaTask) return;
+    this.ollamaTask = this.detect().then((found) => { this.ollamaDetected = found; }).catch(() => { this.ollamaDetected = false; });
+  }
+
+  private async ensureSelection(): Promise<ModelSelection> {
+    if (!this.hardwareTask) {
+      this.hardwareTask = probeHardware(this.modelsDir, this.probe).then((profile) => { this.hardware = profile; }).catch(() => { this.hardware = null; });
+    }
+    await this.hardwareTask;
+    if (this.hardware) {
+      const chosen = this.modes.readModel();
+      if (!this.selection || (chosen !== null && this.selection.model?.id !== chosen)) {
+        this.selection = resolveLocalSelection(this.hardware, this.catalog, chosen);
+      }
+    }
+    return this.selection ?? { model: null, reason: "insufficient_ram" };
+  }
+
+  private modelView(): InferenceSnapshot["model"] {
+    const model = this.selection?.model;
+    if (!model) return null;
+    const paths = modelPaths(this.modelsDir, model.fileName);
+    let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
+    let received = this.received;
+    if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {
+      phase = this.transferPhase;
+    } else if (readVerified(paths.finalPath, paths.markerPath, model)) {
+      phase = "ready";
+      received = model.bytes;
+    } else if (fs.existsSync(paths.partialPath)) {
+      phase = "paused";
+      received = fs.statSync(paths.partialPath).size;
+    }
+    const error = phase === "failed" ? this.error ?? failureMessage(this.selection?.reason ?? "insufficient_ram") : null;
+    return { id: model.id, label: model.label, bytes: model.bytes, received, supportsTools: model.supportsTools, phase, error: phase === "failed" ? error : null, speed: downloadSpeed(this.samples) };
+  }
+
+  private async runtimeView(): Promise<InferenceSnapshot["runtime"]> {
+    if (!this.controller) return this.mode() === "local" ? { phase: "unavailable", baseUrl: null } : { phase: "stopped", baseUrl: null };
+    try {
+      if (this.mode() === "local" && this.controller.inspect && this.runtime.phase !== "ready") {
+        const inspected = await this.controller.inspect();
+        if (inspected.phase === "missing_binary") {
+          this.runtime = { phase: "missing_binary", baseUrl: null };
+          return this.runtime;
+        }
+        if (!this.task && this.transferPhase === "failed" && this.error === new InferenceRuntimeError("missing_binary").message) {
+          this.error = null;
+          this.transferPhase = "idle";
+        }
+      }
+      const status = await this.controller.status();
+      const baseUrl = status.baseUrl && isLoopbackBaseUrl(status.baseUrl) ? status.baseUrl : null;
+      this.runtime = { phase: status.phase, baseUrl };
+      return this.runtime;
+    } catch {
+      return { phase: "unavailable", baseUrl: null };
+    }
+  }
+
+  /** `true` means the transfer must not start and nothing may be fetched. */
+  private async rejectMissingEngine(): Promise<boolean> {
+    if (this.mode() !== "local" || !this.controller?.inspect) return false;
+    try {
+      const status = await this.controller.inspect();
+      if (status.phase !== "missing_binary") return false;
+      this.runtime = { phase: "missing_binary", baseUrl: null };
+      this.transferPhase = "failed";
+      this.error = new InferenceRuntimeError("missing_binary").message;
+      this.host.log(this.error);
+      return true;
+    } catch {
+      this.runtime = { phase: "unavailable", baseUrl: null };
+      this.transferPhase = "failed";
+      this.error = new InferenceRuntimeError("runtime_unavailable").message;
+      this.host.log(this.error);
+      return true;
+    }
+  }
+
+  private async beginDownload(): Promise<void> {
+    if (await this.rejectMissingEngine()) return;
+    if (this.task) return;
+    this.cancelled = false;
+    this.error = null;
+    this.samples = [];
+    this.transferPhase = "downloading";
+    this.host.log("Der Download startet auf diesem Gerät. Es wurde kein Cloud-Anbieter kontaktiert.");
+    this.task = this.continueDownload().finally(() => { this.task = null; });
+  }
+
+  private async continueDownload(): Promise<void> {
+    const controller = new AbortController();
+    this.abort = controller;
+    try {
+      const selection = await this.ensureSelection();
+      this.selection = selection;
+      if (!selection.model) {
+        this.transferPhase = "failed";
+        this.error = failureMessage(selection.reason);
+        return;
+      }
+      assertToolCapable(selection.model);
+      await downloadModel(this.modelsDir, selection.model, {
+        fetch: this.fetchImpl,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          this.received = progress.received;
+          this.transferPhase = progress.phase;
+          this.samples.push({ at: Date.now(), bytes: progress.received });
+          const cutoff = Date.now() - 10_000;
+          if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
+        },
+      });
+      this.received = selection.model.bytes;
+      this.error = null;
+      this.transferPhase = "idle";
+      this.host.log("Lokales Modell geprüft und bereit. Es wurde kein Cloud-Anbieter kontaktiert.");
+    } catch (error) {
+      if (this.cancelled) {
+        this.transferPhase = "paused";
+        this.error = null;
+        return;
+      }
+      this.transferPhase = "failed";
+      this.error = error instanceof InferenceRuntimeError ? error.message : new InferenceRuntimeError("download_failed").message;
+      this.host.log(this.error);
+    } finally {
+      this.abort = undefined;
+    }
+  }
+
+  private async processMetrics(): Promise<RuntimeMetrics> {
+    const empty: RuntimeMetrics = { cpuPercent: null, rssBytes: null, vramBytes: null };
+    const now = Date.now();
+    if (this.metricsCache && now - this.metricsCache.at < 2_000) return this.metricsCache.value;
+    if (!this.controller?.metrics) {
+      this.metricsCache = { at: now, value: empty };
+      return empty;
+    }
+    try {
+      const value = await this.controller.metrics();
+      this.metricsCache = { at: now, value };
+      return value;
+    } catch {
+      this.metricsCache = { at: now, value: empty };
+      return empty;
+    }
+  }
+}

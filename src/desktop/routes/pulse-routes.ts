@@ -36,7 +36,7 @@ export function pulseRoutes(s: DesktopServices): Route[] {
         return s.requests.run("Eine Anfrage läuft bereits.", async () => {
           const session = s.session();
           try {
-            await session.config();
+            if (s.runtime.mode() !== "local") await session.config();
             const result = await s.pulse.generate(body);
             s.data.log("NOVA Pulse: Wochenbericht erstellt.");
             return result;

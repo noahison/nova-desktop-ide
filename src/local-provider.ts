@@ -93,6 +93,9 @@ export function createLocalOpenRouterProvider(options: {
   inputPriceUsdPerMillion?: number;
   outputPriceUsdPerMillion?: number;
   allowUnknownModelPrices?: boolean;
+  /** Loopback zero-cost runtimes may pass an exhausted cloud budget. Ignored for public endpoints. */
+  zeroCost?: boolean;
+  defaultHeaders?: Readonly<Record<string, string>>;
 } = {}): LocalProvider {
   loadProjectOpenAiEnv(options.envPath);
   const apiKey = (options.apiKey ?? process.env.OPENAI_API_KEY)?.trim();
@@ -103,9 +106,10 @@ export function createLocalOpenRouterProvider(options: {
   const baseURL = validateBaseUrl(options.baseURL ?? process.env.OPENAI_BASE_URL);
   if (options.dailyLimitUsd !== undefined && (!Number.isFinite(options.dailyLimitUsd) || options.dailyLimitUsd <= 0 || options.dailyLimitUsd > LOCAL_SPEND_LIMIT_USD)) throw new Error("Invalid local daily limit.");
   const rates = getModelRates(model, baseURL, options);
-  // Only a recognized free OpenRouter endpoint/model with zero rates may pass an exhausted cost budget.
-  const trustedFree = isOpenRouterFree(baseURL, model) && rates.input === 0 && rates.output === 0;
-  const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: 60_000 });
+  const headers = checkedHeaders(options.defaultHeaders);
+  // A recognised free OpenRouter model, or an explicit loopback runtime with zero rates, may pass an exhausted cost budget.
+  const trustedFree = (isOpenRouterFree(baseURL, model) || (options.zeroCost === true && isLoopbackEndpoint(baseURL))) && rates.input === 0 && rates.output === 0;
+  const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: 60_000, ...(headers ? { defaultHeaders: headers } : {}) });
   const ledgerPath = options.budgetPath ?? defaultBudgetPath();
 
   return {
@@ -154,6 +158,27 @@ const BASE_URL_ERRORS = {
   credentials: "OPENAI_BASE_URL must not contain credentials, query or fragment.",
   insecure: "OPENAI_BASE_URL must use HTTPS (HTTP is allowed only for localhost).",
 } as const;
+
+function isLoopbackEndpoint(baseURL: string): boolean {
+  try {
+    const host = new URL(baseURL).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function checkedHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const entries = Object.entries(headers);
+  if (entries.length > 8) throw new Error("Invalid provider headers.");
+  const clean: Record<string, string> = {};
+  for (const [key, value] of entries) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(key) || value.length > 200 || /[\r\n\0]/.test(value)) throw new Error("Invalid provider headers.");
+    clean[key] = value;
+  }
+  return clean;
+}
 
 function validateBaseUrl(raw: string | undefined): string {
   const value = (raw || DEFAULT_BASE_URL).replace(/\/+$/, "");

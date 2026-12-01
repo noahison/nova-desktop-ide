@@ -11,11 +11,13 @@ import { serveFrontend } from "./infrastructure/http/static-frontend.js";
 import { budgetProblem, problemBody } from "./infrastructure/llm/provider-errors.js";
 import { Reply, RouteTable, type RouteContext } from "./desktop/router.js";
 import { DesktopServices, type DesktopServerOptions } from "./desktop/services.js";
+import { browserRoutes } from "./desktop/routes/browser-routes.js";
 import { chatRoutes } from "./desktop/routes/chat-routes.js";
 import { codeRoutes } from "./desktop/routes/code-routes.js";
 import { dictationRoutes } from "./desktop/routes/dictation-routes.js";
 import { pulseRoutes } from "./desktop/routes/pulse-routes.js";
 import { studioRoutes } from "./desktop/routes/studio-routes.js";
+import { inferenceRoutes } from "./desktop/routes/inference-routes.js";
 import { systemRoutes } from "./desktop/routes/system-routes.js";
 import { workflowRoutes } from "./desktop/routes/workflow-routes.js";
 
@@ -57,6 +59,8 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
     ...chatRoutes(services),
     ...codeRoutes(services),
     ...systemRoutes(services),
+    ...inferenceRoutes(services),
+    ...browserRoutes(services),
   ]);
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

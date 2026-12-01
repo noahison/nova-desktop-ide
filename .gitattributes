@@ -1,0 +1,5 @@
+resources/llama/**/*.exe filter=lfs diff=lfs merge=lfs -text
+resources/llama/**/*.dll filter=lfs diff=lfs merge=lfs -text
+resources/llama/**/*.dylib filter=lfs diff=lfs merge=lfs -text
+resources/llama/**/*.so filter=lfs diff=lfs merge=lfs -text
+resources/llama/**/LICENSE* filter=lfs diff=lfs merge=lfs -text

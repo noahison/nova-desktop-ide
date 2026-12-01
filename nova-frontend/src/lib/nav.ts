@@ -1,5 +1,4 @@
-import {
-  LayoutGrid,
+import { Activity, LayoutGrid,
   MessageSquare,
   Sparkles,
   FolderKanban,
@@ -40,6 +39,7 @@ export const NAV: NavItem[] = [
   { id: "routing", path: "/routing", icon: RouteIcon, group: "operate", pro: true },
   { id: "security", path: "/security", icon: ShieldCheck, group: "operate", pro: true },
   { id: "analytics", path: "/analytics", icon: BarChart3, group: "operate", pro: true },
+  { id: "monitor", path: "/monitor", icon: Activity, group: "operate" },
   { id: "settings", path: "/settings", icon: Settings, group: "system" },
 ];
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createLocalOpenRouterProvider } from "./local-provider.js";
+import { createLocalOpenRouterProvider, type LocalProvider } from "./local-provider.js";
 import { filterPulseNews, generatePulse, searchPulseNews, type PulseSource, type PulseTopic } from "./desktop-pulse.js";
 import type { DesktopData } from "./desktop-data.js";
 import { ensureSchema } from "./infrastructure/persistence/sqlite-schema.js";
@@ -12,7 +12,7 @@ const PULSE_SCHEMA = `CREATE TABLE IF NOT EXISTS nova_pulse_settings (id INTEGER
 export class PulseNewsService {
   private busy = false;
   private lastError: string | null = null;
-  constructor(private readonly data: DesktopData, private readonly factory = createLocalOpenRouterProvider, private readonly search: (topics: PulseTopic[]) => Promise<PulseSource[]> = searchPulseNews, private readonly now: () => number = Date.now) {}
+  constructor(private readonly data: DesktopData, private readonly factory = createLocalOpenRouterProvider, private readonly search: (topics: PulseTopic[]) => Promise<PulseSource[]> = searchPulseNews, private readonly now: () => number = Date.now, private readonly opener?: () => Promise<LocalProvider>) {}
   private db() {
     return ensureSchema(this.data.pulseDatabase(), "nova-pulse", PULSE_SCHEMA);
   }
@@ -33,7 +33,7 @@ export class PulseNewsService {
       insert.run(key,s.title,s.snippet || "",s.articleUrl,s.sourceName || "Quelle",s.publishedAt,s.reason,new Date(this.now()).toISOString());
     } })();
   }
-  private async provider() { return this.factory(await this.data.providerConfig()); }
+  private async provider() { return this.opener ? this.opener() : this.factory(await this.data.providerConfig()); }
   async generate(input: Record<string,unknown>) {
     if (this.busy) throw new Error("Eine Pulse-Prüfung läuft bereits.");
     this.busy = true;

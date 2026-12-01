@@ -18,12 +18,21 @@ describe("backend IPC protocol", () => {
     expect(parseBackendMessage({ type: "desktop-monitor-status", status: { active: false } })).toEqual({ type: "desktop-monitor-status", active: false });
     expect(parseBackendMessage({ type: "desktop-notification", message: "Budget erreicht" })).toEqual({ type: "desktop-notification", message: "Budget erreicht" });
     expect(parseBackendMessage({ type: "vault-request", id: "a".repeat(32), operation: "available" })).toMatchObject({ type: "vault-request", id: "a".repeat(32) });
+    expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", contextTokens: 8192 })).toMatchObject({ type: "runtime-request", operation: "start", contextTokens: 8192 });
+    expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 33 })).toMatchObject({ operation: "start", gpuLayers: 33 });
+    expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "status" })).toMatchObject({ type: "runtime-request", operation: "status" });
+    expect(parseBackendMessage({ type: "runtime-request", id: "d".repeat(32), operation: "inspect" })).toMatchObject({ type: "runtime-request", operation: "inspect" });
+    expect(parseBackendMessage({ type: "browser-request", id: "c".repeat(32), operation: "navigate", url: "https://example.com" })).toMatchObject({ type: "browser-request", operation: "navigate" });
+    expect(parseBackendMessage({ type: "browser-request", id: "c".repeat(32), operation: "type", uid: "n1", text: "secret-value" })?.type).toBe("browser-request");
   });
 
   it("rejects malformed or unknown messages", () => {
     for (const message of [null, [], "desktop-ready", { type: "desktop-ready", port: 0 }, { type: "desktop-ready", port: 70000 }, { type: "desktop-ready", port: 1.5 },
       { type: "desktop-monitor-status", status: { active: "yes" } }, { type: "desktop-notification", message: "x".repeat(201) },
-      { type: "vault-request", id: "../../x" }, { type: "shell-exec", command: "rm" }]) {
+      { type: "vault-request", id: "../../x" }, { type: "shell-exec", command: "rm" },
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: -1 },
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1.5 },
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 300 }]) {
       expect(parseBackendMessage(message)).toBeNull();
     }
   });

@@ -12,8 +12,9 @@ import { useMode, type Mode } from "@/lib/mode";
 import { NAV, findNav, type NavItem } from "@/lib/nav";
 import { Kbd } from "@/components/nova/primitives";
 import LanguageSelect from "@/components/LanguageSelect";
+import { RuntimeProvider, RuntimeSetup, RuntimeSwitch, LocalWelcome } from "@/components/nova/RuntimeControls";
 
-const ACTIVITY = ["chat", "code", "automation"] as const;
+const ACTIVITY = ["chat", "code", "automation", "monitor"] as const;
 
 function ModeSwitch() {
   const { t } = useTranslation();
@@ -166,6 +167,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
     <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line bg-page px-3" data-testid="top-bar">
       <span className="truncate text-[13px] text-ink" data-testid="breadcrumb-current">{current ? t(`nav.${current.id}`) : t("shell.notFoundCrumb")}</span>
       <div className="flex items-center gap-1.5">
+        <RuntimeSwitch />
         <button
           type="button"
           onClick={onSearch}
@@ -200,10 +202,13 @@ export default function AppShell() {
   const chatLayout = pathname === "/chat" || pathname.startsWith("/chat/");
   const fullBleed = pathname.startsWith("/automation") || pathname.startsWith("/code") || pathname.startsWith("/settings") || chatLayout;
   return (
+    <RuntimeProvider>
     <div className="grid h-screen grid-cols-[48px_minmax(0,1fr)] overflow-hidden bg-page text-ink">
       <ActivityBar />
       <div className="flex min-w-0 flex-col overflow-hidden">
         <TopBar onSearch={() => setPaletteOpen(true)} />
+        <RuntimeSetup />
+        <LocalWelcome />
         {error && <p role="alert" className="border-b border-line px-3 py-1 text-[12px] text-err">{error}</p>}
         <main ref={mainRef} className={cn("flex-1", chatLayout || pathname.startsWith("/code") || pathname.startsWith("/automation") ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto", !fullBleed && "px-6 py-5")} data-testid="main-content">
           <div key={pathname} className={cn(!fullBleed && "mx-auto max-w-[1400px]", fullBleed && "h-full min-h-0", (chatLayout || pathname.startsWith("/code") || pathname.startsWith("/automation")) && "flex min-h-0 flex-1 flex-col")}>
@@ -218,6 +223,7 @@ export default function AppShell() {
       <Toaster position="bottom-right" />
       <CelebrationLayer />
     </div>
+    </RuntimeProvider>
   );
 }
 

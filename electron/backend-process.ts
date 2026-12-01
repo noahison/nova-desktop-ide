@@ -1,6 +1,8 @@
 import { fork, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { parseBackendMessage, type MainMessage } from "./ipc-protocol.js";
+import { dispatchBrowserCommand, stopActiveBrowser } from "./browser-session.js";
+import { dispatchRuntimeRequest, stopActiveSidecar } from "./llama-sidecar.js";
 import { handleVaultRequest, type SafeStorageLike } from "./vault-bridge.js";
 
 export const BACKEND_START_TIMEOUT_MS = 15_000;
@@ -54,6 +56,8 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
     }
     child.on("error", () => finish(new Error("Der Hintergrunddienst konnte nicht gestartet werden.")));
     child.on("exit", () => {
+      stopActiveBrowser();
+      void stopActiveSidecar();
       if (!settled) finish(new Error("Der Hintergrunddienst wurde unerwartet beendet."));
       else events.onExit();
     });
@@ -68,6 +72,16 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
           sendToBackend(child, { type: "vault-response", id: message.id, ok, result });
           return;
         }
+        case "runtime-request":
+          void dispatchRuntimeRequest(message.operation, message.modelPath, message.contextTokens, message.gpuLayers).then((outcome) => {
+            sendToBackend(child, { type: "runtime-response", id: message.id, ok: outcome.ok, result: outcome.result });
+          });
+          return;
+        case "browser-request":
+          void dispatchBrowserCommand(message).then((outcome) => {
+            sendToBackend(child, { type: "browser-response", id: message.id, ok: outcome.ok, result: outcome.result });
+          });
+          return;
         case "desktop-ready":
           if (options.smokeTest && (!message.sqliteVerified || !message.vaultVerified)) finish(new Error("SQLite or safeStorage self-test failed"));
           else finish(undefined, message.port);

@@ -105,6 +105,22 @@ describe("workspace commands", () => {
     const captured = await captureProcess(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], root, 400);
     expect(captured.timedOut).toBe(true);
   });
+
+  it("runs a project test script and refuses installs or builds without the matching approval", async () => {
+    const { root, dataDir } = project();
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { "test:unit": "vitest run", build: "tsc", deploy: "echo no" } }));
+    const launch = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false });
+    const hooks = { dataDir, resolve: () => process.execPath, launch };
+    await runWorkspaceCommand(root, ["pnpm", "run", "test:unit"], hooks);
+    await expect(runWorkspaceCommand(root, ["pnpm", "run", "deploy"], hooks)).rejects.toBeInstanceOf(CodingCommandError);
+    await expect(runWorkspaceCommand(root, ["pnpm", "run", "build"], hooks)).rejects.toBeInstanceOf(CodingCommandError);
+    await expect(runWorkspaceCommand(root, ["pnpm", "install"], hooks)).rejects.toBeInstanceOf(CodingCommandError);
+    await runWorkspaceCommand(root, ["pnpm", "run", "build"], { ...hooks, risk: "build" });
+    await runWorkspaceCommand(root, ["pnpm", "install", "--ignore-scripts"], { ...hooks, risk: "install" });
+    expect(launch).toHaveBeenCalledTimes(3);
+    expect(launch).toHaveBeenNthCalledWith(1, process.execPath, ["run", "test:unit"], fs.realpathSync(root));
+    expect(launch.mock.calls.some((call) => (call[1] as string[]).includes("deploy"))).toBe(false);
+  });
 });
 
 describe("coding agent loop", () => {
@@ -153,6 +169,98 @@ describe("coding agent loop", () => {
     expect(result.changes).toEqual([]);
     expect(fs.readFileSync(outside, "utf8")).toBe("unchanged");
   });
+
+  it("corrects the code after a failing test instead of finishing", async () => {
+    const { root, dataDir } = project();
+    fs.writeFileSync(path.join(root, "Widget.tsx"), "export const Widget = () => <div/>;\n");
+    const answers = [
+      { action: "test", script: "test" },
+      { action: "finish", summary: "zu früh" },
+      { action: "edit", path: "Widget.tsx", content: "export const Widget = () => null;\n" },
+      { action: "test", script: "test" },
+      { action: "finish", summary: "korrigiert" },
+    ];
+    let index = 0;
+    let checks = 0;
+    const result = await runCodingAgent({
+      task: "Behebe den fehlschlagenden Test",
+      root,
+      dataDir,
+      complete: async () => JSON.stringify(answers[index++] ?? answers[answers.length - 1]),
+      runCommand: async (_workspace, argv) => {
+        const exitCode = checks === 0 ? 1 : 0;
+        checks += 1;
+        const output = exitCode ? "Error: boom\n    at Widget (src/Widget.tsx:2:1)" : "ok";
+        return { command: argv.join(" "), exitCode, stdout: output, stderr: "", output, timedOut: false };
+      },
+    });
+    expect(result.finished).toBe(true);
+    expect(result.summary).toBe("korrigiert");
+    expect(result.corrections).toBe(1);
+    expect(result.tests.map((entry) => entry.exitCode)).toEqual([1, 0]);
+    expect(result.steps.some((step) => step.action === "correct" && step.detail.includes("Error: boom"))).toBe(true);
+    expect(fs.readFileSync(path.join(root, "Widget.tsx"), "utf8")).toContain("null");
+  });
+
+  it("does not install packages or commit unless the run explicitly allows a commit after a passing test", async () => {
+    const { root, dataDir } = project();
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { "test:unit": "vitest run" } }));
+    fs.writeFileSync(path.join(root, "Widget.tsx"), "export const Widget = () => <div/>;\n");
+    const runCommand = vi.fn(async (_workspace: string, argv: string[]) => ({ command: argv.join(" "), exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false }));
+    const commitChanges = vi.fn(async (_workspace: string, message: string, paths: readonly string[]) => ({ hash: "abc1234", message, files: [...paths] }));
+    const blocked = await runCodingAgent({
+      task: "Installiere nichts",
+      root,
+      dataDir,
+      maxSteps: 3,
+      complete: async (_system, user) => user.includes("Freigabe")
+        ? JSON.stringify({ action: "finish", summary: "nicht installiert" })
+        : JSON.stringify({ action: "test", command: "pnpm add left-pad" }),
+      runCommand,
+    });
+    expect(blocked.summary).toBe("nicht installiert");
+    expect(runCommand).not.toHaveBeenCalled();
+
+    let phase = 0;
+    const committed = await runCodingAgent({
+      task: "Spinner ergänzen",
+      root,
+      dataDir,
+      allowCommit: true,
+      complete: async () => {
+        phase += 1;
+        if (phase === 1) return JSON.stringify({ action: "edit", path: "Widget.tsx", content: "export const Widget = () => <span/>;\n" });
+        if (phase === 2) return JSON.stringify({ action: "test", command: "pnpm run test:unit" });
+        if (phase === 3) return JSON.stringify({ action: "commit", message: "fix: update Widget.tsx" });
+        return JSON.stringify({ action: "finish", summary: "committed" });
+      },
+      runCommand,
+      commitChanges,
+    });
+    expect(committed.commit).toMatchObject({ hash: "abc1234", files: ["Widget.tsx"] });
+    expect(commitChanges).toHaveBeenCalledTimes(1);
+    expect(runCommand).toHaveBeenCalledWith(root, ["pnpm", "run", "test:unit"], { dataDir });
+
+    commitChanges.mockClear();
+    phase = 0;
+    const refused = await runCodingAgent({
+      task: "Nicht committen",
+      root,
+      dataDir,
+      complete: async () => {
+        phase += 1;
+        if (phase === 1) return JSON.stringify({ action: "edit", path: "Widget.tsx", content: "export const Widget = () => <b/>;\n" });
+        if (phase === 2) return JSON.stringify({ action: "test", script: "test" });
+        if (phase === 3) return JSON.stringify({ action: "commit", message: "fix: update Widget.tsx" });
+        return JSON.stringify({ action: "finish", summary: "ohne commit" });
+      },
+      runCommand,
+      commitChanges,
+    });
+    expect(refused.summary).toBe("ohne commit");
+    expect(refused.commit).toBeNull();
+    expect(commitChanges).not.toHaveBeenCalled();
+  });
 });
 
 describe("code agent API", () => {
@@ -199,5 +307,25 @@ describe("code agent API", () => {
     expect(body.tests[0]?.command).toBe("pnpm test");
     expect(fs.readFileSync(path.join(root, "Widget.tsx"), "utf8")).toContain("loading");
     expect(fs.readFileSync(path.join(root, ".env"), "utf8")).toBe("SECRET=1\n");
+  });
+
+  it("plans a command and runs installs only when the approval names that risk", async () => {
+    const runCommand = vi.fn(async (_root: string, argv: string[]) => ({ command: argv.join(" "), exitCode: 0, stdout: "added", stderr: "", output: "added", timedOut: false }));
+    const { root, request } = await launch({ runCommand });
+    await request("/code/workspace", "POST", { root, confirmed: true });
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { build: "tsc", "test:unit": "vitest run" } }));
+    const plan = await request("/code/plan", "POST", { command: "pnpm install" });
+    expect(plan.status).toBe(200);
+    expect(await plan.json()).toMatchObject({ command: "pnpm install", risk: "install" });
+    expect((await request("/code/exec", "POST", { command: "pnpm install", confirmed: true })).status).toBe(400);
+    expect((await request("/code/exec", "POST", { command: "pnpm run build", confirmed: true, risk: "test" })).status).toBe(400);
+    expect(runCommand).not.toHaveBeenCalled();
+    const installed = await request("/code/exec", "POST", { command: "pnpm install --ignore-scripts", confirmed: true, risk: "install" });
+    expect(installed.status).toBe(200);
+    expect(await installed.json()).toMatchObject({ risk: "install", command: "pnpm install --ignore-scripts" });
+    expect(runCommand).toHaveBeenCalledTimes(1);
+    const unit = await request("/code/plan", "POST", { command: "pnpm run test:unit" });
+    expect(await unit.json()).toMatchObject({ risk: "test", command: "pnpm run test:unit" });
+    expect((await request("/code/plan", "POST", { command: "git push" })).status).toBe(400);
   });
 });

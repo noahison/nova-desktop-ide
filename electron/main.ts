@@ -1,7 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell, Tray } from "electron";
+import { chooseProjectDirectory } from "./directory-dialog.js";
 import { isDevToolsToggle } from "./devtools.js";
 import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
 import { sendToBackend, startBackend } from "./backend-process.js";
+import { stopActiveBrowser } from "./browser-session.js";
+import { configureLlamaPaths, stopActiveSidecar } from "./llama-sidecar.js";
 import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -47,6 +50,10 @@ function setAppMenu(): void {
   const copy = menuCopy(uiLocale);
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "Local Agent Command Center", submenu: [{ label: copy.data, click: () => { void shell.openPath(app.getPath("userData")); } }, { label: copy.licenses, click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: copy.quit }] }]));
 }
+ipcMain.handle("nova-pick-directory", async (event) => {
+  if (!window || event.sender !== window.webContents) return null;
+  return chooseProjectDirectory(dialog);
+});
 ipcMain.on("nova-locale", (event, value) => {
   if (!window || event.sender !== window.webContents) return;
   const next = menuLocale(value);
@@ -79,6 +86,8 @@ const vaultStorage: SafeStorageLike = {
 
 async function launchBackend(): Promise<number> {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const userData = app.getPath("userData");
+  configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
   const { child, ready } = startBackend({ appRoot, userData: app.getPath("userData"), token, whisperDir, smokeTest, storage: vaultStorage }, {
@@ -150,5 +159,5 @@ else {
     else { dialog.showErrorBox("Local Agent Command Center", "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
   });
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", () => { stopping = true; tray?.destroy(); tray = undefined; if (backend?.connected) backend.disconnect(); else backend?.kill(); });
+  app.on("before-quit", () => { stopping = true; tray?.destroy(); tray = undefined; stopActiveBrowser(); void stopActiveSidecar(); if (backend?.connected) backend.disconnect(); else backend?.kill(); });
 }

@@ -9,6 +9,7 @@ const KEYS = {
   proTour: "pro_tour_completed",
   mode: "desktop_ui_mode",
   workspace: "desktop_code_workspace",
+  projectContext: "desktop_project_context",
   sidebar: (name: SidebarName) => `desktop_sidebar_${name}`,
 } as const;
 
@@ -56,4 +57,37 @@ export class PreferenceRepository {
     this.db.setKV(KEYS.workspace, resolved);
     return { root: resolved };
   }
+
+  projectContext(): string[] {
+    return parseProjectContext(this.db.getKV(KEYS.projectContext));
+  }
+
+  setProjectContext(value: unknown): string[] {
+    const paths = parseProjectContext(value);
+    if (!Array.isArray(value) || paths.length !== value.length) throw new Error("Invalid project context");
+    this.db.setKV(KEYS.projectContext, JSON.stringify(paths));
+    return paths;
+  }
+}
+
+function parseProjectContext(value: unknown): string[] {
+  const parsed = typeof value === "string" ? safeJson(value) : value;
+  if (!Array.isArray(parsed) || parsed.length > 40) return [];
+  const paths: string[] = [];
+  for (const item of parsed) {
+    if (typeof item !== "string" || !isProjectContextPath(item) || paths.includes(item)) return [];
+    paths.push(item);
+  }
+  return paths;
+}
+
+function safeJson(value: string): unknown {
+  try { return JSON.parse(value); }
+  catch { return []; }
+}
+
+function isProjectContextPath(value: string): boolean {
+  if (value.length === 0 || value.length > 1024 || value.includes("\\") || value.includes("\0")) return false;
+  const segments = value.split("/");
+  return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== ".." && segment !== "node_modules" && segment !== ".git");
 }

@@ -1,0 +1,552 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import { cpuShare, hostCpuCores, readProcessCounters, readProcessVram } from "./process-meter.js";
+
+export interface SidecarStatus {
+  phase: "ready" | "stopped" | "missing_binary" | "unhealthy" | "starting";
+  port: number | null;
+  baseUrl: string | null;
+}
+
+export interface LlamaSpawn {
+  (command: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdio: "ignore"; windowsHide: boolean }): ChildProcess;
+}
+
+export interface LlamaSidecarDeps {
+  spawn: LlamaSpawn;
+  fetch: typeof fetch;
+  allocatePort: () => Promise<number>;
+  resolveBinary: () => string | null;
+  allowed: (modelPath: string) => boolean;
+  env: NodeJS.ProcessEnv;
+  healthTimeoutMs?: number;
+  pollMs?: number;
+  platform?: NodeJS.Platform;
+  log?: (report: LlamaBackendReport) => void;
+}
+
+/** Bundled layout: `resources/llama/<platform>-<arch>/llama-server[.exe]`, copied via electron-builder extraResources. */
+export function llamaBinaryPath(options: { isPackaged: boolean; resourcesPath: string; appRoot: string; platform: NodeJS.Platform; arch: string }): string {
+  const root = options.isPackaged ? path.join(options.resourcesPath, "llama") : path.join(options.appRoot, "resources", "llama");
+  const name = options.platform === "win32" ? "llama-server.exe" : "llama-server";
+  return path.join(root, `${options.platform}-${options.arch}`, name);
+}
+
+export function llamaServerFileName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "llama-server.exe" : "llama-server";
+}
+
+const ENGINE_ARCHES = ["x64", "arm64", "ia32"];
+
+/**
+ * A regular, non-empty engine file.
+ * Windows accepts a `.exe` without Unix mode bits, or another name that actually has an execute bit.
+ * Other platforms need an execute bit. A copied empty placeholder never qualifies.
+ */
+export function isExecutableFile(file: string, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size <= 0) return false;
+    if (platform === "win32") {
+      if (path.basename(file).toLowerCase().endsWith(".exe")) return true;
+      return (stat.mode & 0o111) !== 0;
+    }
+    return (stat.mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Gives a non-empty Unix engine file its execute bit when the copy did not keep it. */
+export function isEngineBinary(file: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (isExecutableFile(file, platform)) return true;
+  if (platform === "win32") return false;
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size <= 0 || !/^llama-server$/i.test(path.basename(file))) return false;
+    fs.chmodSync(file, stat.mode | 0o755);
+  } catch {
+    return false;
+  }
+  return isExecutableFile(file, platform);
+}
+
+function engineNames(platform: NodeJS.Platform): string[] {
+  return platform === "win32" ? ["llama-server.exe", "llama-server"] : ["llama-server"];
+}
+
+function archesFor(arch: string): string[] {
+  return [arch, ...ENGINE_ARCHES.filter((item) => item !== arch)];
+}
+
+function addCandidate(candidates: string[], seen: Set<string>, file: string): void {
+  const key = file.toLowerCase();
+  if (seen.has(key)) return;
+  seen.add(key);
+  candidates.push(file);
+}
+
+/**
+ * Installer and dev `resources/llama/` roots first, then each user-data directory.
+ * The native `platform-arch` folder wins. Other architectures of the same OS are fallbacks.
+ */
+export function llamaBinaryCandidates(input: {
+  resourcesLlamaRoot?: string;
+  resourceRoots?: readonly string[];
+  modelDirs?: readonly string[];
+  platform: NodeJS.Platform;
+  arch: string;
+}): string[] {
+  const roots = [
+    ...(input.resourceRoots ?? []),
+    ...(input.resourcesLlamaRoot ? [input.resourcesLlamaRoot] : []),
+    ...(input.modelDirs ?? []),
+  ];
+  const names = engineNames(input.platform);
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const root of roots) {
+    if (!root) continue;
+    for (const arch of archesFor(input.arch)) {
+      const folder = `${input.platform}-${arch}`;
+      for (const name of names) {
+        addCandidate(candidates, seen, path.join(root, folder, name));
+        addCandidate(candidates, seen, path.join(root, "llama", folder, name));
+      }
+    }
+    for (const name of names) {
+      addCandidate(candidates, seen, path.join(root, name));
+      addCandidate(candidates, seen, path.join(root, "llama", name));
+    }
+  }
+  return candidates;
+}
+
+function targetRank(name: string, platform: string, arch: string): number {
+  const folded = name.toLowerCase();
+  if (folded === `${platform}-${arch}`) return 0;
+  if (folded.startsWith(`${platform}-`)) return 1;
+  return 9;
+}
+
+function engineFilesIn(dir: string, platform: NodeJS.Platform): string[] {
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names
+    .filter((name) => /^llama-server(\.exe)?$/i.test(name))
+    .sort((a, b) => {
+      const exe = (name: string) => name.toLowerCase().endsWith(".exe");
+      if (platform === "win32") return Number(exe(b)) - Number(exe(a));
+      return Number(exe(a)) - Number(exe(b));
+    })
+    .map((name) => path.join(dir, name));
+}
+
+/** Case-insensitive lookup for a build folder whose name does not match `process.arch` exactly. */
+function discoverEngineFiles(root: string, platform: NodeJS.Platform, arch: string): string[] {
+  const found: string[] = [];
+  const visit = (dir: string) => {
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    const folders = names
+      .filter((name) => /^(win32|darwin|linux)-(x64|arm64|ia32)$/i.test(name) && name.toLowerCase().startsWith(platform))
+      .sort((a, b) => targetRank(a, platform, arch) - targetRank(b, platform, arch));
+    for (const folder of folders) found.push(...engineFilesIn(path.join(dir, folder), platform));
+    found.push(...engineFilesIn(dir, platform));
+  };
+  visit(root);
+  visit(path.join(root, "llama"));
+  return found;
+}
+
+/** First candidate that exists and passes the engine check. A custom predicate skips the directory scan. */
+export function resolveLlamaBinary(input: {
+  resourcesLlamaRoot?: string;
+  resourceRoots?: readonly string[];
+  modelDirs?: readonly string[];
+  platform: NodeJS.Platform;
+  arch: string;
+  executable?: (file: string) => boolean;
+}): string | null {
+  const executable = input.executable ?? ((file: string) => isEngineBinary(file, input.platform));
+  const seen = new Set<string>();
+  const consider = (file: string): string | null => {
+    const key = file.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return executable(file) ? file : null;
+  };
+  for (const candidate of llamaBinaryCandidates(input)) {
+    const found = consider(candidate);
+    if (found) return found;
+  }
+  if (input.executable) return null;
+  const roots = [...(input.resourceRoots ?? []), ...(input.resourcesLlamaRoot ? [input.resourcesLlamaRoot] : []), ...(input.modelDirs ?? [])];
+  for (const root of roots) {
+    if (!root) continue;
+    for (const candidate of discoverEngineFiles(root, input.platform, input.arch)) {
+      const found = consider(candidate);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function uniqueDirs(dirs: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const key = path.resolve(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(dir);
+  }
+  return unique;
+}
+
+export function modelRoots(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string[] {
+  const roots = [path.join(home, ".nova", "models")];
+  const extra = env.NOVA_MODELS_DIR;
+  if (typeof extra === "string" && path.isAbsolute(extra)) roots.push(path.resolve(extra));
+  return roots;
+}
+
+export function isAllowedModelFile(modelPath: string, roots: readonly string[]): boolean {
+  if (!path.isAbsolute(modelPath) || modelPath.includes("\0") || !modelPath.toLowerCase().endsWith(".gguf")) return false;
+  let real: string;
+  try { real = fs.realpathSync(modelPath); } catch { return false; }
+  return roots.some((root) => {
+    const base = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root);
+    const relative = path.relative(base, real);
+    return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+  });
+}
+
+export function allocateLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", () => reject(new Error("port")));
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = address && typeof address === "object" ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const GPU_LAYER_LIMIT = 256;
+
+/** `-ngl 0` keeps every layer on the CPU. Larger counts are capped so a bad value cannot request an unbounded offload. */
+export function gpuLayerCount(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return 0;
+  return Math.min(GPU_LAYER_LIMIT, value);
+}
+
+/** Official Windows Cu12 build: CUDA backend plus the redistributable it imports. The driver supplies `nvcuda.dll`. */
+export const WINDOWS_CUDA_RUNTIME_DLLS = ["ggml-cuda.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"] as const;
+
+export type LlamaRunMode = "cuda" | "metal" | "cpu" | "cpu-fallback";
+
+export interface LlamaBackendReport {
+  mode: LlamaRunMode;
+  layers: number;
+  missing: readonly string[];
+  message: string;
+}
+
+/** `libggml-metal.dylib` and the versioned names shipped by the official Apple Silicon build. */
+export function isMetalBackendFile(name: string): boolean {
+  return /^(lib)?ggml-metal[\d.]*\.dylib$/i.test(name);
+}
+
+function runtimeFileReady(file: string, exists?: (file: string) => boolean): boolean {
+  if (exists) return exists(file);
+  try {
+    const stat = fs.statSync(file);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function directoryNames(dir: string, list?: (dir: string) => string[]): string[] {
+  if (list) return list(dir);
+  try { return fs.readdirSync(dir); } catch { return []; }
+}
+
+function backendReport(mode: LlamaRunMode, layers: number, binaryPath: string, missing: readonly string[]): LlamaBackendReport {
+  const effectiveLayers = mode === "cpu-fallback" ? 0 : layers;
+  const flag = `-ngl ${effectiveLayers}`;
+  if (mode === "cpu-fallback") {
+    const detail = missing.length > 0 ? `missing ${missing.join(", ")}` : "no GPU runtime for this platform";
+    return { mode, layers: effectiveLayers, missing, message: `[llama-server] mode=cpu-fallback ${flag} warning=${detail}. No supported GPU runtime; inference stays on the CPU with ${flag}. binary=${binaryPath}` };
+  }
+  return { mode, layers: effectiveLayers, missing, message: `[llama-server] mode=${mode} ${flag} binary=${binaryPath}` };
+}
+
+/**
+ * Reports CUDA, Metal, CPU, or a CPU fallback before `llama-server` is spawned.
+ * A `cpu-fallback` report forces `layers` to 0 so `llama-server` is started with `-ngl 0`.
+ */
+export function assessLlamaBackend(input: {
+  binaryPath: string;
+  platform: NodeJS.Platform;
+  requestedLayers: number;
+  exists?: (file: string) => boolean;
+  list?: (dir: string) => string[];
+}): LlamaBackendReport {
+  const layers = gpuLayerCount(input.requestedLayers);
+  const directory = path.dirname(input.binaryPath);
+  if (layers <= 0) return backendReport("cpu", 0, input.binaryPath, []);
+  if (input.platform === "win32") {
+    const missing = WINDOWS_CUDA_RUNTIME_DLLS.filter((name) => !runtimeFileReady(path.join(directory, name), input.exists));
+    return backendReport(missing.length === 0 ? "cuda" : "cpu-fallback", layers, input.binaryPath, missing);
+  }
+  if (input.platform === "darwin") {
+    const names = directoryNames(directory, input.list).filter((name) => isMetalBackendFile(name));
+    const present = names.length > 0 && (input.list !== undefined || names.some((name) => runtimeFileReady(path.join(directory, name))));
+    return backendReport(present ? "metal" : "cpu-fallback", layers, input.binaryPath, present ? [] : ["libggml-metal.dylib"]);
+  }
+  return backendReport("cpu-fallback", layers, input.binaryPath, []);
+}
+
+export function defaultLlamaLog(report: LlamaBackendReport): void {
+  if (report.mode === "cpu-fallback") console.warn(report.message);
+  else console.info(report.message);
+}
+
+export function llamaLaunchArgs(port: number, modelPath: string, contextTokens: number, gpuLayers?: number): string[] {
+  const context = Math.max(512, Math.min(32768, contextTokens));
+  return ["--host", "127.0.0.1", "--port", String(port), "-m", modelPath, "-c", String(context), "--jinja", "-ngl", String(gpuLayerCount(gpuLayers))];
+}
+
+function scrubbedEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (/key|token|secret|password|credential/i.test(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function copyStatus(status: SidecarStatus): SidecarStatus {
+  return { phase: status.phase, port: status.port, baseUrl: status.baseUrl };
+}
+
+export class LlamaSidecar {
+  private child: ChildProcess | undefined;
+  private status: SidecarStatus = { phase: "stopped", port: null, baseUrl: null };
+  private loadedPath = "";
+  private loadedLayers = 0;
+  private cpuMark: { at: number; cpuSeconds: number } | null = null;
+  private metricsAt = 0;
+  private metricsValue: { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } = { cpuPercent: null, rssBytes: null, vramBytes: null };
+
+  constructor(private readonly deps: LlamaSidecarDeps) {}
+
+  current(): SidecarStatus { return copyStatus(this.status); }
+
+  /**
+   * Looks up the engine without spawning it and without touching the network.
+   * A running server is left alone; only an idle sidecar is marked missing.
+   */
+  inspect(): SidecarStatus {
+    const binary = this.deps.resolveBinary();
+    if (!binary) {
+      if (this.status.phase !== "ready" && this.status.phase !== "starting") {
+        this.status = { phase: "missing_binary", port: null, baseUrl: null };
+      }
+      return this.current();
+    }
+    if (this.status.phase === "missing_binary") this.status = { phase: "stopped", port: null, baseUrl: null };
+    return this.current();
+  }
+
+  /** Sampled at most every 1.5s. The first reading has no CPU percent because a rate needs two points. */
+  async metrics(): Promise<{ cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null }> {
+    const now = Date.now();
+    if (now - this.metricsAt < 1_500) return this.metricsValue;
+    this.metricsAt = now;
+    const pid = this.child?.pid;
+    if (!pid) {
+      this.cpuMark = null;
+      this.metricsValue = { cpuPercent: null, rssBytes: null, vramBytes: null };
+      return this.metricsValue;
+    }
+    const [counters, vramBytes] = await Promise.all([readProcessCounters(pid), readProcessVram(pid)]);
+    if (!counters) {
+      this.metricsValue = { cpuPercent: null, rssBytes: null, vramBytes };
+      return this.metricsValue;
+    }
+    const cpuPercent = this.cpuMark ? cpuShare(counters.cpuSeconds - this.cpuMark.cpuSeconds, (now - this.cpuMark.at) / 1000, hostCpuCores()) : null;
+    this.cpuMark = { at: now, cpuSeconds: counters.cpuSeconds };
+    this.metricsValue = { cpuPercent, rssBytes: counters.rssBytes, vramBytes };
+    return this.metricsValue;
+  }
+
+  async start(modelPath: string, contextTokens: number, gpuLayers?: number): Promise<SidecarStatus> {
+    const layers = gpuLayerCount(gpuLayers);
+    if (!this.deps.allowed(modelPath)) {
+      this.status = { phase: "unhealthy", port: null, baseUrl: null };
+      return this.current();
+    }
+    const binary = this.deps.resolveBinary();
+    if (!binary) {
+      this.status = { phase: "missing_binary", port: null, baseUrl: null };
+      return this.current();
+    }
+    const report = assessLlamaBackend({ binaryPath: binary, platform: this.deps.platform ?? process.platform, requestedLayers: layers });
+    const launchLayers = report.mode === "cpu-fallback" ? 0 : report.layers;
+    if (this.child && this.loadedPath === modelPath && this.loadedLayers === launchLayers && this.status.phase === "ready" && this.status.baseUrl) {
+      if (await this.healthy(this.status.port ?? 0)) return this.current();
+    }
+    await this.stop();
+    const port = await this.deps.allocatePort();
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      this.status = { phase: "unhealthy", port: null, baseUrl: null };
+      return this.current();
+    }
+    this.status = { phase: "starting", port, baseUrl: null };
+    (this.deps.log ?? defaultLlamaLog)(report);
+    const child = this.deps.spawn(binary, llamaLaunchArgs(port, modelPath, contextTokens, launchLayers), {
+      cwd: path.dirname(binary),
+      env: scrubbedEnv(this.deps.env),
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    this.child = child;
+    this.loadedPath = modelPath;
+    this.loadedLayers = launchLayers;
+    let exited = false;
+    child.once("exit", () => { exited = true; if (this.child === child) this.child = undefined; });
+    child.once("error", () => { exited = true; });
+    const ok = !exited && await this.waitHealthy(port);
+    if (!ok || exited || this.child !== child) {
+      await this.stop();
+      this.status = { phase: "unhealthy", port: null, baseUrl: null };
+      return this.current();
+    }
+    this.status = { phase: "ready", port, baseUrl: `http://127.0.0.1:${port}/v1` };
+    return this.current();
+  }
+
+  async stop(): Promise<SidecarStatus> {
+    const child = this.child;
+    this.child = undefined;
+    this.loadedPath = "";
+    this.loadedLayers = 0;
+    this.status = { phase: "stopped", port: null, baseUrl: null };
+    if (!child) return this.current();
+    try { child.kill(); } catch { /* already gone */ }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        resolve();
+      }, 2000);
+      child.once("exit", () => { clearTimeout(timer); resolve(); });
+    });
+    return this.current();
+  }
+
+  private async healthy(port: number): Promise<boolean> {
+    if (port <= 0) return false;
+    try {
+      const response = await this.deps.fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async waitHealthy(port: number): Promise<boolean> {
+    const deadline = Date.now() + (this.deps.healthTimeoutMs ?? 90_000);
+    const poll = this.deps.pollMs ?? 200;
+    while (Date.now() < deadline) {
+      if (!this.child) return false;
+      if (await this.healthy(port)) return true;
+      await new Promise((resolve) => setTimeout(resolve, poll));
+    }
+    return false;
+  }
+}
+
+let shared: LlamaSidecar | undefined;
+let pathConfig = {
+  isPackaged: false,
+  resourcesPath: "",
+  appRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
+  modelsDir: "",
+  userData: "",
+};
+
+/** Called from the Electron main process before the backend starts. */
+export function configureLlamaPaths(options: { isPackaged: boolean; resourcesPath: string; appRoot: string; modelsDir?: string; userData?: string }): void {
+  pathConfig = {
+    isPackaged: options.isPackaged,
+    resourcesPath: options.resourcesPath,
+    appRoot: options.appRoot,
+    modelsDir: options.modelsDir ?? pathConfig.modelsDir,
+    userData: options.userData ?? pathConfig.userData,
+  };
+}
+
+function engineLayout(): { resourceRoots: string[]; modelDirs: string[] } {
+  const resourceRoots = [
+    pathConfig.resourcesPath ? path.join(pathConfig.resourcesPath, "llama") : "",
+    pathConfig.appRoot ? path.join(pathConfig.appRoot, "resources", "llama") : "",
+  ].filter((dir) => dir.length > 0);
+  const userData = pathConfig.userData;
+  const modelDirs = uniqueDirs([
+    pathConfig.modelsDir,
+    userData,
+    userData ? path.join(userData, "models") : "",
+    userData ? path.join(userData, "llama") : "",
+    ...modelRoots(),
+    path.join(os.homedir(), ".nova"),
+  ]);
+  return { resourceRoots, modelDirs };
+}
+
+export function sharedSidecar(deps?: LlamaSidecarDeps): LlamaSidecar {
+  if (!shared) {
+    shared = new LlamaSidecar(deps ?? {
+      spawn: spawn as LlamaSpawn,
+      fetch,
+      allocatePort: allocateLoopbackPort,
+      resolveBinary: () => {
+        const layout = engineLayout();
+        return resolveLlamaBinary({ resourceRoots: layout.resourceRoots, modelDirs: layout.modelDirs, platform: process.platform, arch: process.arch });
+      },
+      allowed: (modelPath) => isAllowedModelFile(modelPath, modelRoots()),
+      env: process.env,
+    });
+  }
+  return shared;
+}
+
+export async function stopActiveSidecar(): Promise<void> {
+  if (shared) await shared.stop();
+}
+
+export async function dispatchRuntimeRequest(operation: "start" | "stop" | "status" | "metrics" | "inspect", modelPath?: string, contextTokens?: number, gpuLayers?: number): Promise<{ ok: boolean; result: SidecarStatus | { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } }> {
+  const sidecar = sharedSidecar();
+  try {
+    if (operation === "metrics") return { ok: true, result: await sidecar.metrics() };
+    if (operation === "inspect") return { ok: true, result: sidecar.inspect() };
+    if (operation === "status") return { ok: true, result: sidecar.current() };
+    if (operation === "stop") return { ok: true, result: await sidecar.stop() };
+    const status = await sidecar.start(modelPath ?? "", contextTokens ?? 8192, gpuLayers);
+    return { ok: status.phase === "ready", result: status };
+  } catch {
+    return { ok: false, result: { phase: "unhealthy", port: null, baseUrl: null } };
+  }
+}
+
+/** Test hook. Production keeps one sidecar for the life of the main process. */
+export function resetSharedSidecar(): void { shared = undefined; }

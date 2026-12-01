@@ -16,7 +16,8 @@ describe("code agent page", () => {
       const route = String(input).slice(String(input).indexOf("/api") + 4);
       if (route === "/mode") return reply({ mode: "simple" });
       if (route === "/code/workspace") return reply({ root: "C:\\dev\\nova" });
-      if (route === "/code/scan") return reply({ files: [{ path: "Widget.tsx", bytes: 24 }] });
+      if (route === "/code/tree") return reply({ nodes: [{ name: "Widget.tsx", path: "Widget.tsx", kind: "file", bytes: 24, children: [] }] });
+      if (route === "/code/context") return reply({ paths: [], tokens: 0, budget: 6000, files: [], omitted: [] });
       if (route === "/code/run") return reply({ summary: "Lade-Spinner ergänzt.", finished: true, steps: [{ action: "edit", detail: "Widget.tsx", ok: true }], changes: [{ path: "Widget.tsx", added: 1, removed: 0, preview: "+ spinner" }], tests: [{ command: "pnpm run typecheck", exitCode: 0, output: "ok" }] });
       if (route === "/status") return reply({ agent: "stopped", heartbeat: "stopped", monthlyEstimatedUsd: 0, monthlyLimitUsd: 5, dailyEstimatedUsd: 0, reason: "blocked" });
       return reply([]);
@@ -34,6 +35,71 @@ describe("code agent page", () => {
     expect(screen.getByText("+ spinner")).toBeTruthy();
     const call = fetcher.mock.calls.find(([url]) => String(url).endsWith("/code/run"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ task: "Füge einen Lade-Spinner ein", confirmed: true });
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the git branch and asks before creating a commit", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const route = String(input).slice(String(input).indexOf("/api") + 4);
+      if (route === "/mode") return reply({ mode: "simple" });
+      if (route === "/code/workspace") return reply({ root: "C:\\dev\\nova" });
+      if (route === "/code/tree") return reply({ nodes: [{ name: "Widget.tsx", path: "Widget.tsx", kind: "file", bytes: 24, children: [] }] });
+      if (route === "/code/context") return reply({ paths: [], tokens: 0, budget: 6000, files: [], omitted: [] });
+      if (route === "/code/git") return reply({ available: true, branch: "main", files: [{ path: "Widget.tsx", status: "M" }], commits: [{ hash: "abc1234", subject: "feat: start", date: "2026-01-01T00:00:00Z" }], skipped: [] });
+      if (route === "/code/git/commit") return reply({ hash: "def5678", message: "fix: update Widget.tsx", files: ["Widget.tsx"], skipped: [] });
+      if (route === "/status") return reply({ agent: "stopped", heartbeat: "stopped", monthlyEstimatedUsd: 0, monthlyLimitUsd: 5, dailyEstimatedUsd: 0, reason: "blocked" });
+      return reply([]);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<HashRouter><App /></HashRouter>);
+    fireEvent.click(screen.getByTestId("nav-code"));
+    expect((await screen.findByTestId("code-git-branch")).textContent).toContain("main");
+    expect(screen.getByTestId("code-git-mark-Widget.tsx").textContent).toBe("M");
+    expect(screen.getByTestId("code-git-commit-abc1234").textContent).toContain("feat: start");
+    fireEvent.change(screen.getByTestId("code-commit-message"), { target: { value: "fix: update Widget.tsx" } });
+    const commitForm = screen.getByTestId("code-commit-message").closest("form");
+    if (!commitForm) throw new Error("Commit-Formular fehlt.");
+    fireEvent.submit(commitForm);
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/code/git/commit"))).toBe(false);
+    fireEvent.submit(commitForm);
+    expect(await screen.findByText(/def5678/)).toBeTruthy();
+    const call = fetcher.mock.calls.find(([url]) => String(url).endsWith("/code/git/commit"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ message: "fix: update Widget.tsx", confirmed: true });
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before an install and sends the matching risk", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const fetcher = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const route = String(input).slice(String(input).indexOf("/api") + 4);
+      if (route === "/mode") return reply({ mode: "simple" });
+      if (route === "/code/workspace") return reply({ root: "C:\\dev\\nova" });
+      if (route === "/code/tree") return reply({ nodes: [] });
+      if (route === "/code/context") return reply({ paths: [], tokens: 0, budget: 6000, files: [], omitted: [] });
+      if (route === "/code/git") return reply({ available: false, branch: "", files: [], commits: [], skipped: [] });
+      if (route === "/code/plan") return reply({ command: "pnpm install", risk: "install" });
+      if (route === "/code/exec") return reply({ command: "pnpm install", exitCode: 0, output: "added", risk: "install", timedOut: false });
+      if (route === "/status") return reply({ agent: "stopped", heartbeat: "stopped", monthlyEstimatedUsd: 0, monthlyLimitUsd: 5, dailyEstimatedUsd: 0, reason: "blocked" });
+      return reply([]);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<HashRouter><App /></HashRouter>);
+    fireEvent.click(screen.getByTestId("nav-code"));
+    const input = await screen.findByTestId("code-command");
+    fireEvent.change(input, { target: { value: "pnpm install" } });
+    await waitFor(() => expect((screen.getByTestId("code-command-run") as HTMLButtonElement).disabled).toBe(false));
+    const commandForm = input.closest("form");
+    if (!commandForm) throw new Error("Befehlsformular fehlt.");
+    fireEvent.submit(commandForm);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/code/exec"))).toBe(false);
+    await waitFor(() => expect((screen.getByTestId("code-command-run") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.submit(commandForm);
+    expect(await screen.findByTestId("code-command-output")).toBeTruthy();
+    expect(screen.getByTestId("code-command-output").textContent).toContain("added");
+    const call = fetcher.mock.calls.find(([url]) => String(url).endsWith("/code/exec"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ command: "pnpm install", confirmed: true, risk: "install" });
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 });

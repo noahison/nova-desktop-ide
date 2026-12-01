@@ -1,0 +1,341 @@
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { assessLlamaBackend, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-llama-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function resourcePatternMatches(pattern: string, relativePath: string): boolean {
+  const expression = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*");
+  return new RegExp(`^${expression}$`, "i").test(relativePath);
+}
+
+describe("llama sidecar", () => {
+  it("points each desktop target at its own bundled binary", () => {
+    const resourcesPath = path.join("Program Files", "Local Agent Command Center", "resources");
+    expect(llamaBinaryPath({ isPackaged: true, resourcesPath, appRoot: path.join(resourcesPath, "app.asar"), platform: "win32", arch: "x64" })).toBe(path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe"));
+    expect(llamaBinaryPath({ isPackaged: true, resourcesPath: path.join("app", "resources"), appRoot: "src", platform: "win32", arch: "x64" })).toBe(path.join("app", "resources", "llama", "win32-x64", "llama-server.exe"));
+    expect(llamaBinaryPath({ isPackaged: false, resourcesPath: "", appRoot: "src", platform: "darwin", arch: "arm64" })).toBe(path.join("src", "resources", "llama", "darwin-arm64", "llama-server"));
+    expect(llamaBinaryPath({ isPackaged: true, resourcesPath: path.join("app", "resources"), appRoot: "src", platform: "linux", arch: "x64" })).toBe(path.join("app", "resources", "llama", "linux-x64", "llama-server"));
+    expect(llamaBinaryPath({ isPackaged: true, resourcesPath: path.join("app", "resources"), appRoot: "src", platform: "darwin", arch: "x64" })).toBe(path.join("app", "resources", "llama", "darwin-x64", "llama-server"));
+  });
+
+  it("starts llama-server on loopback with the tool-call template and without secrets", async () => {
+    const dir = tempDir();
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+    child.kill = () => true;
+    child.pid = 42;
+    let args: readonly string[] = [];
+    let env: NodeJS.ProcessEnv = {};
+    const spawn: LlamaSpawn = (_command, commandArgs, options) => {
+      args = commandArgs;
+      env = options.env;
+      return child as unknown as ReturnType<LlamaSpawn>;
+    };
+    const sidecar = new LlamaSidecar({
+      spawn,
+      fetch: async (input) => ({ ok: String(input).endsWith("/health") }) as Response,
+      allocatePort: async () => 18181,
+      resolveBinary: () => path.join(dir, "llama-server"),
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: { PATH: "keep", OPENAI_API_KEY: "sk-should-not-pass", HOME: "home" },
+      healthTimeoutMs: 1000,
+      pollMs: 1,
+      log: () => {},
+    });
+    const status = await sidecar.start(model, 8192);
+    expect(status).toMatchObject({ phase: "ready", port: 18181, baseUrl: "http://127.0.0.1:18181/v1" });
+    expect(args).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "-ngl", "0"]);
+    expect(env.PATH).toBe("keep");
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(isAllowedModelFile(path.join(tempDir(), "other.gguf"), [dir])).toBe(false);
+  });
+
+  it("passes GPU layers to llama-server and restarts when the count changes", async () => {
+    const dir = tempDir();
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+    child.kill = () => { queueMicrotask(() => child.emit("exit")); return true; };
+    child.pid = 42;
+    const seen: string[][] = [];
+    let spawned = 0;
+    const spawn: LlamaSpawn = (_command, commandArgs) => {
+      spawned += 1;
+      seen.push([...commandArgs]);
+      return child as unknown as ReturnType<LlamaSpawn>;
+    };
+    for (const name of WINDOWS_CUDA_RUNTIME_DLLS) fs.writeFileSync(path.join(dir, name), "dll");
+    const sidecar = new LlamaSidecar({
+      spawn,
+      fetch: async (input) => ({ ok: String(input).endsWith("/health") }) as Response,
+      allocatePort: async () => 18181,
+      resolveBinary: () => path.join(dir, "llama-server"),
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: {},
+      healthTimeoutMs: 1000,
+      pollMs: 1,
+      platform: "win32",
+      log: () => {},
+    });
+    expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
+    expect(seen[0]).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "-ngl", "33"]);
+    expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
+    expect(spawned).toBe(1);
+    expect(await sidecar.start(model, 8192, 0)).toMatchObject({ phase: "ready" });
+    expect(spawned).toBe(2);
+    expect(seen[1]?.at(-1)).toBe("0");
+    expect(await sidecar.start(model, 8192, 999)).toMatchObject({ phase: "ready" });
+    expect(seen[2]?.at(-1)).toBe("256");
+  });
+
+  it("does not spawn when the binary or the model path is missing", async () => {
+    const dir = tempDir();
+    const outside = path.join(tempDir(), "outside.gguf");
+    fs.writeFileSync(outside, "nope");
+    let spawned = 0;
+    const sidecar = new LlamaSidecar({
+      spawn: () => { spawned += 1; return new EventEmitter() as unknown as ReturnType<LlamaSpawn>; },
+      fetch: async () => ({ ok: false }) as Response,
+      allocatePort: async () => 1,
+      resolveBinary: () => null,
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: {},
+    });
+    expect(await sidecar.start(outside, 8192)).toMatchObject({ phase: "unhealthy" });
+    expect(spawned).toBe(0);
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    expect(await sidecar.start(model, 8192)).toMatchObject({ phase: "missing_binary" });
+    expect(spawned).toBe(0);
+  });
+
+  it("finds an executable engine in the bundle or the models directory and ignores the rest", () => {
+    const bundled = path.join("resources", "llama", "win32-x64", "llama-server.exe");
+    const models = path.join("AppData", "models", "llama-server.exe");
+    const layout = { resourcesLlamaRoot: path.join("resources", "llama"), modelDirs: [path.join("AppData", "models")], platform: "win32" as const, arch: "x64" };
+    const candidates = llamaBinaryCandidates(layout);
+    expect(candidates[0]).toBe(bundled);
+    expect(candidates).toContain(path.join("resources", "llama", "llama-server.exe"));
+    expect(candidates).toContain(path.join("AppData", "models", "win32-x64", "llama-server.exe"));
+    expect(candidates).toContain(models);
+    expect(candidates.indexOf(bundled)).toBeLessThan(candidates.indexOf(path.join("resources", "llama", "win32-arm64", "llama-server.exe")));
+    expect(candidates.indexOf(bundled)).toBeLessThan(candidates.indexOf(models));
+    expect(resolveLlamaBinary({ ...layout, executable: (file) => file === models })).toBe(models);
+    expect(resolveLlamaBinary({ ...layout, executable: () => false })).toBeNull();
+    expect(resolveLlamaBinary({ ...layout, platform: "linux", arch: "x64", executable: (file) => file.endsWith(`${path.sep}llama-server`) })).toBe(path.join("resources", "llama", "linux-x64", "llama-server"));
+  });
+
+  it("accepts a real engine in resources, user data, or the nova models directory and nowhere else", () => {
+    const root = tempDir();
+    const resources = path.join(root, "resources", "llama");
+    const userLlama = path.join(root, "userData", "llama", "win32-x64");
+    const nova = path.join(root, ".nova", "models");
+    fs.mkdirSync(path.join(resources, "win32-x64"), { recursive: true });
+    const bundled = path.join(resources, "win32-x64", "llama-server.exe");
+    fs.writeFileSync(bundled, "MZ");
+    fs.chmodSync(bundled, 0o644);
+    expect(resolveLlamaBinary({ resourceRoots: [resources], modelDirs: [path.join(root, "userData"), nova], platform: "win32", arch: "x64" })).toBe(bundled);
+
+    fs.rmSync(bundled);
+    fs.mkdirSync(userLlama, { recursive: true });
+    const placed = path.join(userLlama, "llama-server.exe");
+    fs.writeFileSync(placed, "MZ");
+    expect(resolveLlamaBinary({ resourceRoots: [resources], modelDirs: [path.join(root, "userData"), path.join(root, "userData", "llama"), nova], platform: "win32", arch: "arm64" })).toBe(placed);
+
+    fs.rmSync(placed);
+    fs.mkdirSync(nova, { recursive: true });
+    const homeCopy = path.join(nova, "llama-server.exe");
+    fs.writeFileSync(homeCopy, "MZ");
+    expect(resolveLlamaBinary({ resourceRoots: [path.join(root, "missing-resources")], modelDirs: [nova], platform: "win32", arch: "x64" })).toBe(homeCopy);
+
+    fs.writeFileSync(path.join(tempDir(), "llama-server.exe"), "MZ");
+    expect(resolveLlamaBinary({ resourceRoots: [path.join(root, "missing-resources")], modelDirs: [path.join(root, "missing-models")], platform: "win32", arch: "x64" })).toBeNull();
+  });
+
+  it("keeps the Windows CUDA engine and its runtime DLLs in the installer resources", () => {
+    const dir = path.resolve("resources/llama/win32-x64");
+    for (const name of ["llama-server.exe", "llama-server-impl.dll", "ggml.dll", "ggml-base.dll", "llama.dll", "llama-common.dll", "libomp.dll", "mtmd.dll", ...WINDOWS_CUDA_RUNTIME_DLLS]) {
+      expect(fs.statSync(path.join(dir, name)).size, name).toBeGreaterThan(0);
+    }
+    expect(fs.statSync(path.join(dir, "ggml-cuda.dll")).size).toBeGreaterThan(50_000_000);
+    expect(fs.statSync(path.join(dir, "cublas64_12.dll")).size).toBeGreaterThan(1_000_000);
+    expect(fs.statSync(path.join(dir, "cublasLt64_12.dll")).size).toBeGreaterThan(1_000_000);
+  });
+
+  it("ships the Metal-linked Apple Silicon llama-server", () => {
+    const dir = path.resolve("resources/llama/darwin-arm64");
+    const server = fs.readFileSync(path.join(dir, "llama-server"));
+    const metal = fs.readFileSync(path.join(dir, "libggml-metal.1.dylib"));
+    expect(server.includes(Buffer.from("@rpath/libggml-metal.1.dylib"))).toBe(true);
+    expect(metal.includes(Buffer.from("/System/Library/Frameworks/Metal.framework/Versions/A/Metal"))).toBe(true);
+    expect(fs.statSync(path.join(dir, "libggml-metal.dylib")).size).toBeGreaterThan(1_000_000);
+  });
+
+  it("resolves a packaged Windows install to resources/llama/win32-x64/llama-server.exe", () => {
+    const resourcesPath = path.join(tempDir(), "resources");
+    const binary = path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe");
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, "MZ");
+    fs.writeFileSync(path.join(path.dirname(binary), "llama-server-impl.dll"), "dll");
+    const expected = path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe");
+    expect(llamaBinaryPath({ isPackaged: true, resourcesPath, appRoot: path.join(resourcesPath, "app.asar"), platform: "win32", arch: "x64" })).toBe(expected);
+    expect(resolveLlamaBinary({ resourceRoots: [path.join(resourcesPath, "llama")], modelDirs: [path.join(tempDir(), "userData", "models")], platform: "win32", arch: "x64" })).toBe(expected);
+  });
+
+  it("treats only a non-empty regular file as an executable engine", () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "llama-server.exe");
+    fs.mkdirSync(folder);
+    expect(isExecutableFile(folder, "win32")).toBe(false);
+    expect(isExecutableFile(path.join(dir, "missing.exe"), "win32")).toBe(false);
+    const empty = path.join(dir, "empty.exe");
+    fs.writeFileSync(empty, "");
+    expect(isExecutableFile(empty, "win32")).toBe(false);
+    const file = path.join(dir, "real.exe");
+    fs.writeFileSync(file, "MZ");
+    expect(isExecutableFile(file, "win32")).toBe(true);
+    fs.chmodSync(file, 0o644);
+    if ((fs.statSync(file).mode & 0o111) === 0) expect(isExecutableFile(file, "linux")).toBe(false);
+    fs.chmodSync(file, 0o755);
+    if ((fs.statSync(file).mode & 0o111) !== 0) expect(isExecutableFile(file, "linux")).toBe(true);
+  });
+
+  it("reports a missing engine without spawning or opening a port", () => {
+    let spawned = 0;
+    let ports = 0;
+    const sidecar = new LlamaSidecar({
+      spawn: () => { spawned += 1; return new EventEmitter() as unknown as ReturnType<LlamaSpawn>; },
+      fetch: async () => { throw new Error("network"); },
+      allocatePort: async () => { ports += 1; return 9; },
+      resolveBinary: () => null,
+      allowed: () => true,
+      env: {},
+    });
+    expect(sidecar.inspect()).toMatchObject({ phase: "missing_binary", port: null, baseUrl: null });
+    expect(spawned).toBe(0);
+    expect(ports).toBe(0);
+  });
+
+  it("reports CUDA or Metal with the requested layers and forces -ngl 0 on CPU fallback", () => {
+    const binary = path.join("engines", "llama-server.exe");
+    const present = new Set(WINDOWS_CUDA_RUNTIME_DLLS.map((name) => path.join("engines", name)));
+    const cuda = assessLlamaBackend({ binaryPath: binary, platform: "win32", requestedLayers: 33, exists: (file) => present.has(file) });
+    expect(cuda).toMatchObject({ mode: "cuda", layers: 33, missing: [] });
+    expect(cuda.message).toContain("mode=cuda -ngl 33");
+    const missingRuntime = assessLlamaBackend({ binaryPath: binary, platform: "win32", requestedLayers: 33, exists: () => false });
+    expect(missingRuntime).toMatchObject({ mode: "cpu-fallback", layers: 0 });
+    expect(missingRuntime.missing).toEqual([...WINDOWS_CUDA_RUNTIME_DLLS]);
+    expect(missingRuntime.message).toContain("mode=cpu-fallback -ngl 0");
+    expect(missingRuntime.message).toContain("missing ggml-cuda.dll, cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll");
+    expect(missingRuntime.message).toContain("inference stays on the CPU with -ngl 0");
+    expect(missingRuntime.message).not.toMatch(/-ngl [1-9]/);
+    expect(assessLlamaBackend({ binaryPath: binary, platform: "win32", requestedLayers: 0, exists: () => true })).toMatchObject({ mode: "cpu", layers: 0 });
+    const metal = assessLlamaBackend({ binaryPath: path.join("engines", "llama-server"), platform: "darwin", requestedLayers: 48, list: () => ["libggml-metal.1.dylib", "libggml-cpu.dylib"] });
+    expect(metal).toMatchObject({ mode: "metal", layers: 48, missing: [] });
+    expect(metal.message).toContain("mode=metal -ngl 48");
+    const noMetal = assessLlamaBackend({ binaryPath: path.join("engines", "llama-server"), platform: "darwin", requestedLayers: 48, list: () => ["libggml-cpu.dylib"] });
+    expect(noMetal).toMatchObject({ mode: "cpu-fallback", layers: 0, missing: ["libggml-metal.dylib"] });
+    expect(noMetal.message).toContain("mode=cpu-fallback -ngl 0");
+    expect(noMetal.message).not.toMatch(/-ngl [1-9]/);
+    expect(isMetalBackendFile("libggml-metal.dylib")).toBe(true);
+    expect(isMetalBackendFile("libggml-metal.1.1.1.dylib")).toBe(true);
+    expect(isMetalBackendFile("libggml-cpu.1.dylib")).toBe(false);
+    const linux = assessLlamaBackend({ binaryPath: path.join("engines", "llama-server"), platform: "linux", requestedLayers: 12 });
+    expect(linux).toMatchObject({ mode: "cpu-fallback", layers: 0, missing: [] });
+    expect(linux.message).toContain("mode=cpu-fallback -ngl 0");
+    expect(linux.message).toContain("no GPU runtime for this platform");
+    expect(linux.message).not.toMatch(/-ngl [1-9]/);
+  });
+
+  it("passes -ngl for a GPU request and logs CUDA only when the runtime DLLs are beside the server", async () => {
+    const dir = tempDir();
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    const binary = path.join(dir, "llama-server.exe");
+    fs.writeFileSync(binary, "MZ");
+    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+    child.kill = () => { queueMicrotask(() => child.emit("exit")); return true; };
+    child.pid = 7;
+    const seen: string[][] = [];
+    const logs: string[] = [];
+    const sidecar = new LlamaSidecar({
+      spawn: (_command, commandArgs) => { seen.push([...commandArgs]); return child as unknown as ReturnType<LlamaSpawn>; },
+      fetch: async (input) => ({ ok: String(input).endsWith("/health") }) as Response,
+      allocatePort: async () => 18181,
+      resolveBinary: () => binary,
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: {},
+      healthTimeoutMs: 1000,
+      pollMs: 1,
+      platform: "win32",
+      log: (report) => { logs.push(report.message); },
+    });
+    expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
+    expect(seen[0]?.slice(-2)).toEqual(["-ngl", "0"]);
+    expect(logs[0]).toContain("mode=cpu-fallback -ngl 0");
+    expect(logs[0]).toContain("inference stays on the CPU with -ngl 0");
+    expect(logs[0]).toContain("ggml-cuda.dll");
+    expect(logs[0]).not.toMatch(/-ngl [1-9]/);
+    expect(await sidecar.start(model, 8192, 48)).toMatchObject({ phase: "ready" });
+    expect(seen).toHaveLength(1);
+    await sidecar.stop();
+    for (const name of WINDOWS_CUDA_RUNTIME_DLLS) fs.writeFileSync(path.join(dir, name), "dll");
+    expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
+    expect(seen.at(-1)?.slice(-2)).toEqual(["-ngl", "33"]);
+    expect(logs.at(-1)).toContain("mode=cuda -ngl 33");
+  });
+
+  it("logs Metal mode when the Apple Silicon library is beside llama-server", async () => {
+    const dir = tempDir();
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    const binary = path.join(dir, "llama-server");
+    fs.writeFileSync(binary, "engine");
+    fs.writeFileSync(path.join(dir, "libggml-metal.dylib"), "metal");
+    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+    child.kill = () => true;
+    child.pid = 8;
+    let args: readonly string[] = [];
+    const logs: string[] = [];
+    const sidecar = new LlamaSidecar({
+      spawn: (_command, commandArgs) => { args = commandArgs; return child as unknown as ReturnType<LlamaSpawn>; },
+      fetch: async (input) => ({ ok: String(input).endsWith("/health") }) as Response,
+      allocatePort: async () => 18181,
+      resolveBinary: () => binary,
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: {},
+      healthTimeoutMs: 1000,
+      pollMs: 1,
+      platform: "darwin",
+      log: (report) => { logs.push(report.message); },
+    });
+    expect(await sidecar.start(model, 8192, 36)).toMatchObject({ phase: "ready" });
+    expect(args.slice(-2)).toEqual(["-ngl", "36"]);
+    expect(logs[0]).toContain("mode=metal -ngl 36");
+  });
+
+  it("packs every CUDA DLL and the Metal library through extraResources", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")) as { build: { extraResources: Array<{ from?: string; filter?: string[] }> } };
+    const filters = pkg.build.extraResources.find((item) => item.from === "resources/llama")?.filter ?? [];
+    const covered = (relativePath: string) => filters.some((pattern) => resourcePatternMatches(pattern, relativePath));
+    for (const name of ["llama-server.exe", "ggml.dll", "llama.dll", "llama-common.dll", ...WINDOWS_CUDA_RUNTIME_DLLS]) {
+      expect(covered(`win32-x64/${name}`), name).toBe(true);
+    }
+    expect(covered("darwin-arm64/llama-server")).toBe(true);
+    expect(covered("darwin-arm64/libggml-metal.dylib")).toBe(true);
+    expect(covered("darwin-arm64/libggml-metal.1.dylib")).toBe(true);
+    expect(covered("darwin-arm64/LICENSE")).toBe(true);
+  });
+});

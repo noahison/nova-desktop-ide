@@ -1,4 +1,4 @@
-import { hasOnlyKeys, hasSingleKey, resolveModel } from "../../core/validation.js";
+import { hasOnlyKeys, hasSingleKey } from "../../core/validation.js";
 import { generateWorkflowFromPrompt, WorkflowPlanError } from "../../desktop-workflow-generator.js";
 import { badRequest } from "../../infrastructure/http/http-error.js";
 import { describeProviderError, problemBody, type ProviderProblem } from "../../infrastructure/llm/provider-errors.js";
@@ -60,9 +60,8 @@ export function workflowRoutes(s: DesktopServices): Route[] {
         return s.requests.run("Eine Anfrage läuft bereits.", async () => {
           const session = s.session();
           try {
-            const config = await session.config();
-            const model = resolveModel(config.model, process.env);
-            const provider = s.providerFactory(config);
+            const provider = await session.open();
+            const model = provider.model;
             const built = await generateWorkflowFromPrompt(prompt, model, (system, user) => completeText(provider, system, user));
             const saved = s.data.saveWorkflow({ name: built.name, graph: built.graph });
             const status = built.schedule ? s.scheduler.setSchedule({ id: saved.id, enabled: false, interval: built.schedule.interval, dailyTime: built.schedule.dailyTime, input: built.schedule.input }) : null;

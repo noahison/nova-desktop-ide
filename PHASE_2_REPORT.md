@@ -20,7 +20,7 @@ Die Phase-2-Implementierung liegt in `src/local-filesystem.ts` und `src/local-au
 
 ## Testumgebung
 
-Node 22.23.5 (ABI 127), npm 10.9.9 wurde aus der bereits vorhandenen portablen Installation ausschließlich per prozesslokalem `PATH` verwendet. Danach wurde Node 26.13.1 (ABI 147) als Standardumgebung erneut bestätigt. Keine Software oder Pakete wurden installiert. Testprovider und Conway-Clients waren gemockt; es gab keine echten OpenRouter-, Conway-, Wallet- oder Zahlungsaufrufe.
+Node 22.23.5 (ABI 127), npm 10.9.9 wurde aus der bereits vorhandenen portablen Installation ausschließlich per prozesslokalem `PATH` verwendet. Danach wurde Node 26.13.1 (ABI 147) als Standardumgebung erneut bestätigt. Keine Software oder Pakete wurden installiert. Testprovider und NOVA-Clients waren gemockt; es gab keine echten OpenRouter-, NOVA-, Wallet- oder Zahlungsaufrufe.
 
 ## Verifikation
 
@@ -31,9 +31,9 @@ Node 22.23.5 (ABI 127), npm 10.9.9 wurde aus der bereits vorhandenen portablen I
 | BESTANDEN | `npm run typecheck` | Exitcode 0 |
 | BESTANDEN | `npm run build` | Exitcode 0; Root und CLI gebaut |
 | BESTANDEN | Timeout-Prüfung | Lokaler Lauf beendet, kein Timeout |
-| NICHT AUSGEFÜHRT | Gesamte historische Repository-Suite | Remote-/Conway-Suites bewusst ausgeschlossen |
+| NICHT AUSGEFÜHRT | Gesamte historische Repository-Suite | Remote-/NOVA-Suites bewusst ausgeschlossen |
 
-`test:local` schließt alte Conway-/Remote-Suites aus, die externe Dienste oder langlaufende Remote-Mocks erwarten können. Der grüne Status gilt für die explizit aufgeführten lokal relevanten Suites, nicht für jede der 68 Repository-Testdateien.
+`test:local` schließt alte NOVA-/Remote-Suites aus, die externe Dienste oder langlaufende Remote-Mocks erwarten können. Der grüne Status gilt für die explizit aufgeführten lokal relevanten Suites, nicht für jede der 68 Repository-Testdateien.
 
 ## Lokaler Modus
 
@@ -51,6 +51,6 @@ npm run autonomous:local -- --resume <goal-id>
 
 ## Abschluss
 
-Die geforderten lokalen Sicherheits- und Funktionstests, Typecheck und Build sind BESTANDEN. Der frühere 600-Sekunden-Timeout trat im seriellen `test:local`-Lauf nicht auf. Ältere Remote-/Conway-Tests bleiben außerhalb dieses sicheren lokalen Testprofils und wurden nicht gestartet.
+Die geforderten lokalen Sicherheits- und Funktionstests, Typecheck und Build sind BESTANDEN. Der frühere 600-Sekunden-Timeout trat im seriellen `test:local`-Lauf nicht auf. Ältere Remote-/NOVA-Tests bleiben außerhalb dieses sicheren lokalen Testprofils und wurden nicht gestartet.
 
 **Phase 2 ist hiermit vollständig abgeschlossen.**

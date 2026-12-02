@@ -5,7 +5,7 @@ Projekt: `C:\Users\leona\automaton`
 
 ## Ergebnis
 
-**Phase 3 ist hiermit offiziell vollständig abgeschlossen.** Die Phase-3-Implementierung, der lokale Testlauf, Typecheck und Build wurden erfolgreich verifiziert. Alle neuen Web-Tests verwenden ausschließlich gemockte HTTP-/DNS-Abhängigkeiten; es wurden keine echten OpenRouter-, Conway-, Wallet- oder Zahlungsaufrufe ausgelöst.
+**Phase 3 ist hiermit offiziell vollständig abgeschlossen.** Die Phase-3-Implementierung, der lokale Testlauf, Typecheck und Build wurden erfolgreich verifiziert. Alle neuen Web-Tests verwenden ausschließlich gemockte HTTP-/DNS-Abhängigkeiten; es wurden keine echten OpenRouter-, NOVA-, Wallet- oder Zahlungsaufrufe ausgelöst.
 
 ## Dateien
 
@@ -51,7 +51,7 @@ Node 22.23.5 (ABI 127), npm 10.9.9 wurde über eine temporäre, nur für den jew
 | `npm run build` | BESTANDEN | Exitcode 0; Root und CLI |
 | Externe Dienste | NICHT AUSGEFÜHRT | Keine Live-Aufrufe |
 
-Die 11 lokalen Suites umfassen `command-injection` (102), `tools-security` (71), `skills-hardening` (30), `path-protection` (26), `local-web` (27), `local-economy` (10), `local-worker-harness` (5), `local-autonomous` (4), `local-filesystem` (4), `local-mode` (4) und `local-provider` (3). Der Lauf endete ohne Timeout. Es wurde das festgelegte lokale Testprofil ausgeführt, nicht die gesamte historische Repository-Suite mit alten Remote-/Conway-Tests.
+Die 11 lokalen Suites umfassen `command-injection` (102), `tools-security` (71), `skills-hardening` (30), `path-protection` (26), `local-web` (27), `local-economy` (10), `local-worker-harness` (5), `local-autonomous` (4), `local-filesystem` (4), `local-mode` (4) und `local-provider` (3). Der Lauf endete ohne Timeout. Es wurde das festgelegte lokale Testprofil ausgeführt, nicht die gesamte historische Repository-Suite mit alten Remote-/NOVA-Tests.
 
 ## Start und Beispiel
 

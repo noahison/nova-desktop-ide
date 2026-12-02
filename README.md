@@ -44,6 +44,6 @@ Workflows run only by explicit manual start, with node status held in memory for
 
 ## Attribution and licenses
 
-This independent project includes code derived from the MIT-licensed [upstream project by Conway Research](https://github.com/Conway-Research/automaton). The original copyright notice and MIT terms are retained in `LICENSE`; use of the upstream name here identifies provenance, not sponsorship. Compatibility identifiers and references to actual upstream services may remain in source code.
+This independent project includes MIT-licensed runtime code. The copyright notice and MIT terms are retained in `LICENSE`, as that license requires.
 
 See `THIRD_PARTY_LICENSES.md` for the dependency audit and unresolved redistribution questions, and `THIRD_PARTY_LICENSES.txt` for the existing production-dependency inventory and notices. Electron and Chromium carry their own notices. The LGPL dependency and incomplete notices require a release-specific review before redistribution; this repository is not a legal opinion or a trademark clearance.

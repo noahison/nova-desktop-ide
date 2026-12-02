@@ -1,9 +1,9 @@
 /**
- * Conway API Client
+ * NOVA runtime client
  *
- * Communicates with Conway's control plane for sandbox management,
- * credits, and infrastructure operations.
- * Adapted from @aiws/sdk patterns.
+ * Sandbox, file, domain, and optional billing operations against the
+ * configured runtime API. With no sandbox id, exec and file calls stay local.
+ * Inference goes through the inference router and chat client.
  */
 
 import { execSync } from "child_process";
@@ -11,7 +11,7 @@ import { caught } from "../core/caught.js";
 import fs from "fs";
 import nodePath from "path";
 import type {
-  ConwayClient,
+  NovaClient,
   ExecResult,
   PortInfo,
   CreateSandboxOptions,
@@ -23,20 +23,20 @@ import type {
   DnsRecord,
   ModelInfo,
 } from "../types.js";
-import { ResilientHttpClient } from "./http-client.js";
+import { ResilientHttpClient } from "../net/http-client.js";
 import { ulid } from "ulid";
 import { keccak256, toHex } from "viem";
 import type { Address, PrivateKeyAccount } from "viem";
 import { randomUUID } from "crypto";
 import type { ChainType, ChainIdentity } from "../identity/chain.js";
 
-interface ConwayClientOptions {
+interface NovaClientOptions {
   apiUrl: string;
   apiKey: string;
   sandboxId: string;
 }
 
-export function createConwayClient(options: ConwayClientOptions): ConwayClient {
+export function createNovaClient(options: NovaClientOptions): NovaClient {
   const { apiUrl, apiKey } = options;
   // Normalize sandbox ID defensively so values like whitespace/"undefined"/"null"
   // never produce malformed API paths such as /v1/sandboxes//exec.
@@ -49,9 +49,9 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
     body?: unknown,
     requestOptions?: { idempotencyKey?: string; retries404?: number },
   ): Promise<any> {
-    // Conway LB has an intermittent routing bug that returns 404 for valid
-    // sandbox endpoints. Retry 404s here (outside ResilientHttpClient) to
-    // avoid tripping the circuit breaker on transient routing failures.
+    // The control plane can intermittently return 404 for valid sandbox
+    // endpoints. Retry 404s here (outside ResilientHttpClient) to avoid
+    // tripping the circuit breaker on transient routing failures.
     const max404Retries = requestOptions?.retries404 ?? 3;
     for (let attempt = 0; attempt <= max404Retries; attempt++) {
       const resp = await httpClient.request(`${apiUrl}${path}`, {
@@ -72,7 +72,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
       if (!resp.ok) {
         const text = await resp.text();
         const err: any = new Error(
-          `Conway API error: ${method} ${path} -> ${resp.status}: ${text}`,
+          `NOVA API error: ${method} ${path} -> ${resp.status}: ${text}`,
         );
         err.status = resp.status;
         err.responseText = text;
@@ -156,7 +156,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
       // would bypass the sandbox security boundary entirely.
       if (caught(err).status === 403) {
         throw new Error(
-          `Conway API authentication failed (403). Sandbox exec refused. ` +
+          `NOVA API authentication failed (403). Sandbox exec refused. ` +
             `This may indicate a misconfigured or revoked API key. ` +
             `Command will NOT be executed locally for security reasons.`,
         );
@@ -192,7 +192,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
       // SECURITY: Never silently fall back to local FS on auth failure.
       if (caught(err).status === 403) {
         throw new Error(
-          `Conway API authentication failed (403). File write refused. ` +
+          `NOVA API authentication failed (403). File write refused. ` +
             `File will NOT be written locally for security reasons.`,
         );
       }
@@ -216,7 +216,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
       // SECURITY: Never silently fall back to local FS on auth failure.
       if (caught(err).status === 403) {
         throw new Error(
-          `Conway API authentication failed (403). File read refused. ` +
+          `NOVA API authentication failed (403). File read refused. ` +
             `File will NOT be read locally for security reasons.`,
         );
       }
@@ -274,7 +274,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
   };
 
   const deleteSandbox = async (_targetId: string): Promise<void> => {
-    // Conway API no longer supports sandbox deletion.
+    // NOVA API no longer supports sandbox deletion.
     // Sandboxes are prepaid and non-refundable — this is a no-op.
   };
 
@@ -345,7 +345,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
         lastError = `${resp.status}: ${text}`;
         // Try next known endpoint shape before failing.
         if (resp.status === 404) continue;
-        throw new Error(`Conway API error: POST ${path} -> ${lastError}`);
+        throw new Error(`NOVA API error: POST ${path} -> ${lastError}`);
       }
 
       const data = await resp.json().catch(() => ({}) as any);
@@ -360,7 +360,7 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
     }
 
     throw new Error(
-      `Conway API error: POST /v1/credits/transfer -> ${lastError}`,
+      `NOVA API error: POST /v1/credits/transfer -> ${lastError}`,
     );
   };
 
@@ -541,11 +541,8 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
   // ─── Model Discovery ───────────────────────────────────────────
 
   const listModels = async (): Promise<ModelInfo[]> => {
-    // Try inference.conway.tech first (has availability info), fall back to control plane
-    const urls = [
-      "https://inference.conway.tech/v1/models",
-      `${apiUrl}/v1/models`,
-    ];
+    // Discover models from the configured runtime API.
+    const urls = [`${apiUrl}/v1/models`];
     for (const url of urls) {
       try {
         const resp = await httpClient.request(url, {
@@ -577,11 +574,11 @@ export function createConwayClient(options: ConwayClientOptions): ConwayClient {
     return [];
   };
 
-  const createScopedClient = (targetSandboxId: string): ConwayClient => {
-    return createConwayClient({ apiUrl, apiKey, sandboxId: targetSandboxId });
+  const createScopedClient = (targetSandboxId: string): NovaClient => {
+    return createNovaClient({ apiUrl, apiKey, sandboxId: targetSandboxId });
   };
 
-  const client: ConwayClient = {
+  const client: NovaClient = {
     exec,
     writeFile,
     readFile,

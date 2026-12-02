@@ -1,8 +1,7 @@
 /**
  * x402 Payment Protocol
  *
- * Enables the automaton to make USDC micropayments via HTTP 402.
- * Adapted from conway-mcp/src/x402/index.ts
+ * Enables USDC micropayments via HTTP 402 against the configured billing API.
  */
 
 import {
@@ -13,7 +12,7 @@ import {
   type PrivateKeyAccount,
 } from "viem";
 import { base, baseSepolia } from "viem/chains";
-import { ResilientHttpClient } from "./http-client.js";
+import { ResilientHttpClient } from "../net/http-client.js";
 import type { ChainType } from "../identity/chain.js";
 import { caught } from "../core/caught.js";
 
@@ -323,7 +322,7 @@ export async function x402Fetch(
   if (chainType === "solana") {
     return {
       success: false,
-      error: "x402 payment requires an EVM wallet. Solana automatons should use Conway credits API instead.",
+      error: "x402 payment requires an EVM wallet. Solana automatons should use NOVA credits API instead.",
     };
   }
 

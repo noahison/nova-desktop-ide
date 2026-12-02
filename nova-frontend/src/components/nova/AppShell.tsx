@@ -14,7 +14,7 @@ import { Kbd } from "@/components/nova/primitives";
 import LanguageSelect from "@/components/LanguageSelect";
 import { RuntimeProvider, RuntimeSetup, RuntimeSwitch, LocalWelcome } from "@/components/nova/RuntimeControls";
 
-const ACTIVITY = ["chat", "code", "automation", "monitor"] as const;
+const ACTIVITY = ["dashboard", "chat", "code", "automation", "monitor"] as const;
 
 function ModeSwitch() {
   const { t } = useTranslation();
@@ -38,7 +38,7 @@ function ModeSwitch() {
           title={error ?? o.label}
           className={cn(
             "h-7 font-mono text-[10px] tracking-wide transition-colors",
-            mode === o.value ? "bg-raised text-ink" : "text-ink-3 hover:bg-raised hover:text-ink",
+            mode === o.value ? "bg-amber text-page" : "text-ink-3 hover:bg-raised hover:text-ink",
           )}
         >
           {o.mark}
@@ -57,13 +57,14 @@ function ActivityButton({ id }: { id: string }) {
   return (
     <NavLink
       to={item.path}
+      end={item.path === "/"}
       data-testid={`nav-${item.id}`}
       aria-label={label}
       title={label}
       className={({ isActive }) =>
         cn(
           "grid h-10 w-12 place-items-center border-l-2 transition-colors",
-          isActive ? "border-sky bg-raised text-ink" : "border-transparent text-ink-3 hover:bg-raised hover:text-ink",
+          isActive ? "border-amber bg-amber-dim text-amber" : "border-transparent text-ink-3 hover:bg-raised hover:text-ink",
         )
       }
     >
@@ -72,11 +73,33 @@ function ActivityButton({ id }: { id: string }) {
   );
 }
 
+function HomeMark() {
+  const { t } = useTranslation();
+  const label = t("shell.home");
+  return (
+    <NavLink
+      to="/"
+      end
+      aria-label={label}
+      title={label}
+      data-testid="nav-home"
+      className={({ isActive }) =>
+        cn(
+          "grid h-9 place-items-center border-b font-mono text-[11px] tracking-widest transition-colors",
+          isActive ? "border-amber bg-amber-dim text-amber" : "border-line text-ink-3 hover:bg-raised hover:text-ink",
+        )
+      }
+    >
+      N
+    </NavLink>
+  );
+}
+
 function ActivityBar() {
   const { error } = useMode();
   return (
     <aside id="tour-mode" className="flex h-screen w-12 flex-col border-r border-line bg-panel" data-testid="sidebar">
-      <div className="grid h-9 place-items-center border-b border-line font-mono text-[11px] tracking-widest text-ink-3">N</div>
+      <HomeMark />
       <nav className="flex flex-1 flex-col" aria-label="NOVA">
         {ACTIVITY.map((id) => <ActivityButton key={id} id={id} />)}
       </nav>
@@ -158,6 +181,34 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
   );
 }
 
+function HeaderModeSwitch() {
+  const { t } = useTranslation();
+  const { mode, setMode, loading } = useMode();
+  const options: { value: Mode; label: string }[] = [
+    { value: "simple", label: t("shell.simple") },
+    { value: "pro", label: t("shell.pro") },
+  ];
+  return (
+    <div className="flex h-6 overflow-hidden rounded-2xl border border-line" role="group" aria-label={t("shell.modeLabel")}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={mode === option.value}
+          disabled={loading}
+          onClick={() => setMode(option.value)}
+          className={cn(
+            "px-2.5 font-mono text-[10px] tracking-wide",
+            mode === option.value ? "bg-amber text-page" : "text-ink-3 hover:bg-raised hover:text-ink",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TopBar({ onSearch }: { onSearch: () => void }) {
   const { t, i18n } = useTranslation();
   const { pathname } = useLocation();
@@ -167,6 +218,7 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
     <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line bg-page px-3" data-testid="top-bar">
       <span className="truncate text-[13px] text-ink" data-testid="breadcrumb-current">{current ? t(`nav.${current.id}`) : t("shell.notFoundCrumb")}</span>
       <div className="flex items-center gap-1.5">
+        <HeaderModeSwitch />
         <RuntimeSwitch />
         <button
           type="button"

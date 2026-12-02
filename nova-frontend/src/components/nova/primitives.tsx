@@ -275,7 +275,7 @@ export function Rows({ children, className, testId }: { children: ReactNode; cla
 
 export const btn = {
   primary:
-    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-md bg-ink px-3 h-8 text-[13px] font-medium text-page transition-colors duration-150 hover:bg-white disabled:opacity-40 disabled:pointer-events-none",
+    "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-2xl bg-amber px-3 h-8 text-[13px] font-medium text-page transition-colors duration-150 hover:brightness-110 disabled:opacity-40 disabled:pointer-events-none",
   ghost:
     "inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-md border border-line bg-transparent px-3 h-8 text-[13px] text-ink-2 transition-colors duration-150 hover:bg-raised hover:text-ink disabled:opacity-40 disabled:pointer-events-none",
   quiet:

@@ -7,7 +7,7 @@
  * - Input validation rules (package names, skill names, git hashes, etc.)
  * - Registry functions use safe alternatives (no shell interpolation)
  * - Loader uses safe binary check
- * - pull_upstream uses conway.exec() not host execSync
+ * - pull_upstream uses nova.exec() not host execSync
  * - upstream.ts uses execFileSync with argument arrays
  */
 
@@ -574,8 +574,8 @@ describe("Source code injection safety", () => {
       fileURLToPath(new URL("../skills/registry.ts", import.meta.url)),
       "utf-8",
     );
-    // Should NOT have template literals in conway.exec calls
-    expect(source).not.toMatch(/conway\.exec\s*\(\s*`/);
+    // Should NOT have template literals in nova.exec calls
+    expect(source).not.toMatch(/nova\.exec\s*\(\s*`/);
     // Git imports now use the quarantine downloader, not a shell or git process.
     expect(source).not.toMatch(/execFileSync\s*\(/);
     expect(source).not.toMatch(/execSync\s*\(/);
@@ -596,7 +596,7 @@ describe("Source code injection safety", () => {
     expect(source).toMatch(/execFileSync\s*\(\s*"which"/);
   });
 
-  it("tools.ts pull_upstream uses conway.exec not host execSync", async () => {
+  it("tools.ts pull_upstream uses nova.exec not host execSync", async () => {
     const fs = await import("fs");
     const source = fs.readFileSync(
       fileURLToPath(new URL("../agent/tools.ts", import.meta.url)),
@@ -608,7 +608,7 @@ describe("Source code injection safety", () => {
       source.indexOf("name: \"modify_heartbeat\""),
     );
     expect(pullSection).not.toMatch(/import\s*\(\s*"child_process"\s*\)/);
-    expect(pullSection).toMatch(/ctx\.conway\.exec\(/);
+    expect(pullSection).toMatch(/ctx\.nova\.exec\(/);
   });
 
   it("tools.ts has defense-in-depth comment on FORBIDDEN_COMMAND_PATTERNS", async () => {

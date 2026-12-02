@@ -14,7 +14,7 @@ type PulseResult={generatedAt:string;sourceMethod:string;items:{title:string;sum
 type SocialResult={sections:{label:string;text:string}[];note:string};
 type Topic="models"|"agents"|"automation";
 const TOPICS:Topic[]=["models","agents","automation"];
-const FORMATS=["linkedin","carousel","video"] as const;
+const FORMATS=["linkedin","instagram","carousel","video"] as const;
 export default function Pulse(){
  const {t}=useTranslation();
  const [topics,setTopics]=useState<Topic[]>(["models","agents","automation"]);const [depth,setDepth]=useState<"simple"|"detailed">("simple");const [result,setResult]=useState<PulseResult|null>(null);const [social,setSocial]=useState<SocialResult|null>(null);const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [copied,setCopied]=useState(0);

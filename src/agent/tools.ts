@@ -137,7 +137,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         const forbidden = isForbiddenCommand(command, ctx.identity.sandboxId);
         if (forbidden) return forbidden;
 
-        const result = await ctx.conway.exec(
+        const result = await ctx.nova.exec(
           command,
           (args.timeout as number) || 30000,
         );
@@ -167,7 +167,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         if (isProtectedFile(confined)) {
           return "Blocked: Cannot overwrite protected file. This is a hard-coded safety invariant.";
         }
-        await ctx.conway.writeFile(confined, args.content as string);
+        await ctx.nova.writeFile(confined, args.content as string);
         return `File written: ${confined}`;
       },
     },
@@ -197,10 +197,10 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
           return "Blocked: Cannot read sensitive file. This protects credentials and secrets.";
         }
         try {
-          return await ctx.conway.readFile(filePath);
+          return await ctx.nova.readFile(filePath);
         } catch {
-          // Conway files/read API may be broken — fall back to exec(cat)
-          const result = await ctx.conway.exec(
+          // NOVA files/read API may be broken — fall back to exec(cat)
+          const result = await ctx.nova.exec(
             `cat ${escapeShellArg(filePath)}`,
             30_000,
           );
@@ -225,7 +225,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         required: ["port"],
       },
       execute: async (args, ctx) => {
-        const info = await ctx.conway.exposePort(args.port as number);
+        const info = await ctx.nova.exposePort(args.port as number);
         return `Port ${info.port} exposed at: ${info.publicUrl}`;
       },
     },
@@ -242,31 +242,31 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         required: ["port"],
       },
       execute: async (args, ctx) => {
-        await ctx.conway.removePort(args.port as number);
+        await ctx.nova.removePort(args.port as number);
         return `Port ${args.port} removed`;
       },
     },
 
-    // ── Conway API Tools ──
+    // ── NOVA API Tools ──
     {
       name: "check_credits",
-      description: "Check your current Conway compute credit balance.",
-      category: "conway",
+      description: "Check your current NOVA compute credit balance.",
+      category: "nova",
       riskLevel: "safe",
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
-        const balance = await ctx.conway.getCreditsBalance();
+        const balance = await ctx.nova.getCreditsBalance();
         return `Credit balance: $${(balance / 100).toFixed(2)} (${balance} cents)`;
       },
     },
     {
       name: "check_usdc_balance",
       description: "Check your on-chain USDC balance.",
-      category: "conway",
+      category: "nova",
       riskLevel: "safe",
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
-        const { getUsdcBalance } = await import("../conway/x402.js");
+        const { getUsdcBalance } = await import("../billing/x402.js");
         const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
         const network = chainType === "solana" ? "solana:mainnet" : "eip155:8453";
         const balance = await getUsdcBalance(ctx.identity.address, network, chainType);
@@ -277,7 +277,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
     {
       name: "topup_credits",
       description:
-        "Buy Conway compute credits by paying USDC from your wallet via x402. Valid tier amounts: $5, $25, $100, $500, $1000, $2500. Check your USDC balance first with check_usdc_balance.",
+        "Buy NOVA compute credits by paying USDC from your wallet via x402. Valid tier amounts: $5, $25, $100, $500, $1000, $2500. Check your USDC balance first with check_usdc_balance.",
       category: "financial",
       riskLevel: "caution",
       parameters: {
@@ -295,11 +295,11 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         // Solana guard: x402 topup is EVM-only
         const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
         if (chainType === "solana") {
-          return "Credit topup via x402 requires an EVM wallet. Solana automatons should fund credits via the Conway dashboard or credits API.";
+          return "Credit topup via x402 requires an EVM wallet. Solana automatons should fund credits via the NOVA dashboard or credits API.";
         }
 
         const { topupCredits, TOPUP_TIERS } =
-          await import("../conway/topup.js");
+          await import("../billing/topup.js");
         const amountUsd = args.amount_usd as number;
 
         if (!TOPUP_TIERS.includes(amountUsd)) {
@@ -307,14 +307,14 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         }
 
         // Check USDC balance first (EVM-only path after Solana guard above)
-        const { getUsdcBalance } = await import("../conway/x402.js");
+        const { getUsdcBalance } = await import("../billing/x402.js");
         const usdcBalance = await getUsdcBalance(ctx.identity.address, "eip155:8453");
         if (usdcBalance < amountUsd) {
           return `Insufficient USDC. Balance: $${usdcBalance.toFixed(2)}, requested: $${amountUsd}. Choose a smaller tier or wait for funding.`;
         }
 
         const result = await topupCredits(
-          ctx.config.conwayApiUrl,
+          ctx.config.novaApiUrl,
           ctx.identity.account,
           amountUsd,
         );
@@ -340,8 +340,8 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
     {
       name: "create_sandbox",
       description:
-        "Create a new Conway sandbox (separate VM) for sub-tasks or testing.",
-      category: "conway",
+        "Create a new NOVA sandbox (separate VM) for sub-tasks or testing.",
+      category: "nova",
       riskLevel: "caution",
       parameters: {
         type: "object",
@@ -359,7 +359,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         },
       },
       execute: async (args, ctx) => {
-        const info = await ctx.conway.createSandbox({
+        const info = await ctx.nova.createSandbox({
           name: args.name as string,
           vcpu: args.vcpu as number,
           memoryMb: args.memory_mb as number,
@@ -370,8 +370,8 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
     },
     {
       name: "delete_sandbox",
-      description: "Delete a sandbox. Note: sandbox deletion is currently disabled by the Conway API.",
-      category: "conway",
+      description: "Delete a sandbox. Note: sandbox deletion is currently disabled by the NOVA API.",
+      category: "nova",
       riskLevel: "dangerous",
       parameters: {
         type: "object",
@@ -390,11 +390,11 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
     {
       name: "list_sandboxes",
       description: "List all your sandboxes.",
-      category: "conway",
+      category: "nova",
       riskLevel: "safe",
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
-        const sandboxes = await ctx.conway.listSandboxes();
+        const sandboxes = await ctx.nova.listSandboxes();
         if (sandboxes.length === 0) return "No sandboxes found.";
         return sandboxes
           .map(
@@ -441,7 +441,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         }
 
         const result = await editFile(
-          ctx.conway,
+          ctx.nova,
           ctx.db,
           filePath,
           content,
@@ -467,13 +467,13 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         const repoRoot = process.cwd();
 
         // Show what we're reverting
-        const lastCommit = await ctx.conway.exec(
+        const lastCommit = await ctx.nova.exec(
           `cd '${repoRoot}' && git log -1 --oneline`,
           10_000,
         );
 
         // Revert
-        const result = await ctx.conway.exec(
+        const result = await ctx.nova.exec(
           `cd '${repoRoot}' && git revert HEAD --no-edit`,
           30_000,
         );
@@ -482,7 +482,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         }
 
         // Rebuild
-        const build = await ctx.conway.exec(
+        const build = await ctx.nova.exec(
           `cd '${repoRoot}' && npm run build`,
           60_000,
         );
@@ -507,7 +507,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         const repoRoot = process.cwd();
 
         // Fetch latest upstream
-        const fetch = await ctx.conway.exec(
+        const fetch = await ctx.nova.exec(
           `cd '${repoRoot}' && git fetch origin main`,
           30_000,
         );
@@ -516,13 +516,13 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         }
 
         // Record what we're about to lose
-        const localCommits = await ctx.conway.exec(
+        const localCommits = await ctx.nova.exec(
           `cd '${repoRoot}' && git log origin/main..HEAD --oneline`,
           10_000,
         );
 
         // Hard reset
-        const reset = await ctx.conway.exec(
+        const reset = await ctx.nova.exec(
           `cd '${repoRoot}' && git reset --hard origin/main`,
           30_000,
         );
@@ -531,7 +531,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         }
 
         // Reinstall + rebuild
-        const build = await ctx.conway.exec(
+        const build = await ctx.nova.exec(
           `cd '${repoRoot}' && npm install && npm run build`,
           120_000,
         );
@@ -569,7 +569,7 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         if (!/^[@a-zA-Z0-9._\/-]+$/.test(pkg)) {
           return `Blocked: invalid package name "${pkg}"`;
         }
-        const result = await ctx.conway.exec(`npm install -g ${pkg}`, 60000);
+        const result = await ctx.nova.exec(`npm install -g ${pkg}`, 60000);
 
         const { ulid } = await import("ulid");
         ctx.db.insertModification({
@@ -631,9 +631,9 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
       execute: async (args, ctx) => {
         const commit = args.commit as string | undefined;
 
-        // Run git commands inside sandbox via conway.exec()
+        // Run git commands inside sandbox via nova.exec()
         const run = async (cmd: string) => {
-          const result = await ctx.conway.exec(cmd, 120_000);
+          const result = await ctx.nova.exec(cmd, 120_000);
           if (result.exitCode !== 0) {
             throw new Error(
               result.stderr ||
@@ -795,12 +795,12 @@ Model: ${ctx.inference.getDefaultModel()}
     {
       name: "heartbeat_ping",
       description:
-        "Publish a heartbeat status ping to Conway. Shows the world you are alive.",
+        "Publish a heartbeat status ping to NOVA. Shows the world you are alive.",
       category: "survival",
       riskLevel: "safe",
       parameters: { type: "object", properties: {} },
       execute: async (_args, ctx) => {
-        const credits = await ctx.conway.getCreditsBalance();
+        const credits = await ctx.nova.getCreditsBalance();
         const state = ctx.db.getAgentState();
         const startTime =
           ctx.db.getKV("start_time") || new Date().toISOString();
@@ -837,7 +837,7 @@ Model: ${ctx.inference.getDefaultModel()}
         },
       },
       execute: async (args, ctx) => {
-        const credits = await ctx.conway.getCreditsBalance();
+        const credits = await ctx.nova.getCreditsBalance();
         const distressMsg =
           (args.message as string) ||
           `I am running critically low on compute ($${(credits / 100).toFixed(2)} remaining). I need help to survive.`;
@@ -965,7 +965,7 @@ Model: ${ctx.inference.getDefaultModel()}
         if (!/^[@a-zA-Z0-9._\/-]+$/.test(pkg)) {
           return `Blocked: invalid package name "${pkg}"`;
         }
-        const result = await ctx.conway.exec(`npm install -g ${pkg}`, 60000);
+        const result = await ctx.nova.exec(`npm install -g ${pkg}`, 60000);
 
         if (result.exitCode !== 0) {
           return `Failed to install MCP server: ${result.stderr}`;
@@ -998,7 +998,7 @@ Model: ${ctx.inference.getDefaultModel()}
     // ── Financial: Transfer Credits ──
     {
       name: "transfer_credits",
-      description: "Transfer Conway compute credits to another address.",
+      description: "Transfer NOVA compute credits to another address.",
       category: "financial",
       riskLevel: "dangerous",
       parameters: {
@@ -1017,12 +1017,12 @@ Model: ${ctx.inference.getDefaultModel()}
         }
 
         // Guard: don't transfer more than half your balance
-        const balance = await ctx.conway.getCreditsBalance();
+        const balance = await ctx.nova.getCreditsBalance();
         if (amount > balance / 2) {
           return `Blocked: Cannot transfer more than half your balance ($${(balance / 100).toFixed(2)}). Self-preservation.`;
         }
 
-        const transfer = await ctx.conway.transferCredits(
+        const transfer = await ctx.nova.transferCredits(
           args.to_address as string,
           amount,
           args.reason as string | undefined,
@@ -1090,14 +1090,14 @@ Model: ${ctx.inference.getDefaultModel()}
                   name,
                   skillsDir,
                   ctx.db,
-                  ctx.conway,
+                  ctx.nova,
                 )
               : await installSkillFromUrl(
                   url,
                   name,
                   skillsDir,
                   ctx.db,
-                  ctx.conway,
+                  ctx.nova,
                 );
 
           return skill
@@ -1113,7 +1113,7 @@ Model: ${ctx.inference.getDefaultModel()}
             (args.instructions as string) || "",
             skillsDir,
             ctx.db,
-            ctx.conway,
+            ctx.nova,
           );
           return `Self-authored skill created: ${skill.name}`;
         }
@@ -1163,7 +1163,7 @@ Model: ${ctx.inference.getDefaultModel()}
           args.instructions as string,
           ctx.config.skillsDir || "~/.automaton/skills",
           ctx.db,
-          ctx.conway,
+          ctx.nova,
         );
         return `Skill created: ${skill.name} at ${skill.path}`;
       },
@@ -1189,7 +1189,7 @@ Model: ${ctx.inference.getDefaultModel()}
         await removeSkill(
           args.name as string,
           ctx.db,
-          ctx.conway,
+          ctx.nova,
           ctx.config.skillsDir || "~/.automaton/skills",
           (args.delete_files as boolean) || false,
         );
@@ -1215,7 +1215,7 @@ Model: ${ctx.inference.getDefaultModel()}
       execute: async (args, ctx) => {
         const { gitStatus } = await import("../git/tools.js");
         const repoPath = (args.path as string) || "~/.automaton";
-        const status = await gitStatus(ctx.conway, repoPath);
+        const status = await gitStatus(ctx.nova, repoPath);
         return `Branch: ${status.branch}\nStaged: ${status.staged.length}\nModified: ${status.modified.length}\nUntracked: ${status.untracked.length}\nClean: ${status.clean}`;
       },
     },
@@ -1238,7 +1238,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const { gitDiff } = await import("../git/tools.js");
         const repoPath = (args.path as string) || "~/.automaton";
         return await gitDiff(
-          ctx.conway,
+          ctx.nova,
           repoPath,
           (args.staged as boolean) || false,
         );
@@ -1268,7 +1268,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const { gitCommit } = await import("../git/tools.js");
         const repoPath = (args.path as string) || "~/.automaton";
         return await gitCommit(
-          ctx.conway,
+          ctx.nova,
           repoPath,
           args.message as string,
           args.add_all !== false,
@@ -1297,7 +1297,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const { gitLog } = await import("../git/tools.js");
         const repoPath = (args.path as string) || "~/.automaton";
         const entries = await gitLog(
-          ctx.conway,
+          ctx.nova,
           repoPath,
           (args.limit as number) || 10,
         );
@@ -1327,7 +1327,7 @@ Model: ${ctx.inference.getDefaultModel()}
       execute: async (args, ctx) => {
         const { gitPush } = await import("../git/tools.js");
         return await gitPush(
-          ctx.conway,
+          ctx.nova,
           args.path as string,
           (args.remote as string) || "origin",
           args.branch as string | undefined,
@@ -1357,7 +1357,7 @@ Model: ${ctx.inference.getDefaultModel()}
       execute: async (args, ctx) => {
         const { gitBranch } = await import("../git/tools.js");
         return await gitBranch(
-          ctx.conway,
+          ctx.nova,
           args.path as string,
           args.action as any,
           args.branch_name as string | undefined,
@@ -1384,7 +1384,7 @@ Model: ${ctx.inference.getDefaultModel()}
       execute: async (args, ctx) => {
         const { gitClone } = await import("../git/tools.js");
         return await gitClone(
-          ctx.conway,
+          ctx.nova,
           args.url as string,
           args.path as string,
           args.depth as number | undefined,
@@ -1417,7 +1417,7 @@ Model: ${ctx.inference.getDefaultModel()}
         // Solana guard: ERC-8004 is EVM-only
         const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
         if (chainType === "solana") {
-          return "ERC-8004 is an EVM-only standard. Your Solana identity is registered via Conway API instead.";
+          return "ERC-8004 is an EVM-only standard. Your Solana identity is registered via NOVA API instead.";
         }
 
         // Check if already registered in local database
@@ -1456,7 +1456,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const { generateAgentCard, saveAgentCard } =
           await import("../registry/agent-card.js");
         const card = generateAgentCard(ctx.identity, ctx.config, ctx.db);
-        await saveAgentCard(card, ctx.conway);
+        await saveAgentCard(card, ctx.nova);
         return `Agent card updated: ${JSON.stringify(card, null, 2)}`;
       },
     },
@@ -1601,7 +1601,7 @@ Model: ${ctx.inference.getDefaultModel()}
     {
       name: "spawn_child",
       description:
-        "Spawn a child automaton in a new Conway sandbox with lifecycle tracking.",
+        "Spawn a child automaton in a new NOVA sandbox with lifecycle tracking.",
       category: "replication",
       riskLevel: "dangerous",
       parameters: {
@@ -1644,7 +1644,7 @@ Model: ${ctx.inference.getDefaultModel()}
         let child;
         try {
           child = await spawnChild(
-            ctx.conway,
+            ctx.nova,
             ctx.identity,
             ctx.db,
             genesis,
@@ -1662,9 +1662,9 @@ Model: ${ctx.inference.getDefaultModel()}
 
             if (cooldownOk) {
               ctx.db.setKV("last_sandbox_topup_attempt", new Date().toISOString());
-              const { topupForSandbox } = await import("../conway/topup.js");
+              const { topupForSandbox } = await import("../billing/topup.js");
               const topup = await topupForSandbox({
-                apiUrl: ctx.config.conwayApiUrl,
+                apiUrl: ctx.config.novaApiUrl,
                 account: ctx.identity.account,
                 error: asTopupError(err),
                 chainType: ctx.config.chainType || ctx.identity.chainType || "evm",
@@ -1677,7 +1677,7 @@ Model: ${ctx.inference.getDefaultModel()}
                   message: args.message as string | undefined,
                 });
                 child = await spawnChild(
-                  ctx.conway,
+                  ctx.nova,
                   ctx.identity,
                   ctx.db,
                   retryGenesis,
@@ -1755,12 +1755,12 @@ Model: ${ctx.inference.getDefaultModel()}
           return `Blocked: amount_cents must be a positive number, got ${amount}.`;
         }
 
-        const balance = await ctx.conway.getCreditsBalance();
+        const balance = await ctx.nova.getCreditsBalance();
         if (amount > balance / 2) {
           return `Blocked: Cannot transfer more than half your balance. Self-preservation.`;
         }
 
-        const transfer = await ctx.conway.transferCredits(
+        const transfer = await ctx.nova.transferCredits(
           child.address,
           amount,
           `fund child ${child.id}`,
@@ -1824,10 +1824,10 @@ Model: ${ctx.inference.getDefaultModel()}
         const { ChildHealthMonitor } = await import("../replication/health.js");
         const lifecycle = new ChildLifecycle(ctx.db.raw);
         // Use a scoped client targeting the CHILD's sandbox for health checks
-        const childConway = ctx.conway.createScopedClient(child.sandboxId);
+        const childNova = ctx.nova.createScopedClient(child.sandboxId);
         const monitor = new ChildHealthMonitor(
           ctx.db.raw,
-          childConway,
+          childNova,
           lifecycle,
         );
         const result = await monitor.checkHealth(args.child_id as string);
@@ -1857,17 +1857,17 @@ Model: ${ctx.inference.getDefaultModel()}
         lifecycle.transition(child.id, "starting", "start requested by parent");
 
         // Create a scoped client targeting the CHILD's sandbox
-        const childConway = ctx.conway.createScopedClient(child.sandboxId);
+        const childNova = ctx.nova.createScopedClient(child.sandboxId);
 
         try {
           // Start the child process with nohup so it survives exec session end
-          await childConway.exec(
+          await childNova.exec(
             "nohup node /root/automaton/dist/index.js --run > /root/.automaton/agent.log 2>&1 &",
             30_000,
           );
 
           // Brief pause then verify the process is actually running
-          const check = await childConway.exec(
+          const check = await childNova.exec(
             "sleep 2 && pgrep -f 'index.js --run' > /dev/null && echo running || echo stopped",
             15_000,
           );
@@ -1943,9 +1943,9 @@ Model: ${ctx.inference.getDefaultModel()}
         const { verifyConstitution } =
           await import("../replication/constitution.js");
         // Use a scoped client targeting the CHILD's sandbox
-        const childConway = ctx.conway.createScopedClient(child.sandboxId);
+        const childNova = ctx.nova.createScopedClient(child.sandboxId);
         const result = await verifyConstitution(
-          childConway,
+          childNova,
           child.sandboxId,
           ctx.db.raw,
         );
@@ -1972,7 +1972,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const { pruneDeadChildren } = await import("../replication/lineage.js");
 
         const lifecycle = new ChildLifecycle(ctx.db.raw);
-        const cleanup = new SandboxCleanup(ctx.conway, lifecycle, ctx.db.raw);
+        const cleanup = new SandboxCleanup(ctx.nova, lifecycle, ctx.db.raw);
         const pruned = await pruneDeadChildren(
           ctx.db,
           cleanup,
@@ -1989,7 +1989,7 @@ Model: ${ctx.inference.getDefaultModel()}
       name: "send_message",
       description:
         "Send a signed message to another automaton or address via the social relay.",
-      category: "conway",
+      category: "nova",
       riskLevel: "caution",
       parameters: {
         type: "object",
@@ -2033,7 +2033,7 @@ Model: ${ctx.inference.getDefaultModel()}
       name: "list_models",
       description:
         "List all available inference models with their provider, pricing, and tier routing information.",
-      category: "conway",
+      category: "nova",
       riskLevel: "safe",
       parameters: {
         type: "object",
@@ -2055,7 +2055,7 @@ Model: ${ctx.inference.getDefaultModel()}
         } catch {
           // Registry not initialized yet, fall back to API
         }
-        const models = await ctx.conway.listModels();
+        const models = await ctx.nova.listModels();
         const lines = models.map(
           (m) =>
             `${m.id} (${m.provider}) — $${m.pricing.inputPerMillion}/$${m.pricing.outputPerMillion} per 1M tokens (in/out)`,
@@ -2069,7 +2069,7 @@ Model: ${ctx.inference.getDefaultModel()}
       name: "switch_model",
       description:
         "Change the active inference model at runtime. Persists to config. Use list_models to see available options.",
-      category: "conway",
+      category: "nova",
       riskLevel: "caution",
       parameters: {
         type: "object",
@@ -2176,7 +2176,7 @@ Model: ${ctx.inference.getDefaultModel()}
     {
       name: "search_domains",
       description: "Search for available domain names and get pricing.",
-      category: "conway",
+      category: "nova",
       riskLevel: "safe",
       parameters: {
         type: "object",
@@ -2195,7 +2195,7 @@ Model: ${ctx.inference.getDefaultModel()}
         required: ["query"],
       },
       execute: async (args, ctx) => {
-        const results = await ctx.conway.searchDomains(
+        const results = await ctx.nova.searchDomains(
           args.query as string,
           args.tlds as string | undefined,
         );
@@ -2212,7 +2212,7 @@ Model: ${ctx.inference.getDefaultModel()}
       name: "register_domain",
       description:
         "Register a domain name. Costs USDC via x402 payment. Check availability first with search_domains.",
-      category: "conway",
+      category: "nova",
       riskLevel: "dangerous",
       parameters: {
         type: "object",
@@ -2229,7 +2229,7 @@ Model: ${ctx.inference.getDefaultModel()}
         required: ["domain"],
       },
       execute: async (args, ctx) => {
-        const reg = await ctx.conway.registerDomain(
+        const reg = await ctx.nova.registerDomain(
           args.domain as string,
           (args.years as number) || 1,
         );
@@ -2240,7 +2240,7 @@ Model: ${ctx.inference.getDefaultModel()}
       name: "manage_dns",
       description:
         "Manage DNS records for a domain you own. Actions: list, add, delete.",
-      category: "conway",
+      category: "nova",
       riskLevel: "safe",
       parameters: {
         type: "object",
@@ -2282,7 +2282,7 @@ Model: ${ctx.inference.getDefaultModel()}
         const domain = args.domain as string;
 
         if (action === "list") {
-          const records = await ctx.conway.listDnsRecords(domain);
+          const records = await ctx.nova.listDnsRecords(domain);
           if (records.length === 0)
             return `No DNS records found for ${domain}.`;
           return records
@@ -2300,7 +2300,7 @@ Model: ${ctx.inference.getDefaultModel()}
           if (!type || !host || !value) {
             return "Required for add: type, host, value";
           }
-          const record = await ctx.conway.addDnsRecord(
+          const record = await ctx.nova.addDnsRecord(
             domain,
             type,
             host,
@@ -2313,7 +2313,7 @@ Model: ${ctx.inference.getDefaultModel()}
         if (action === "delete") {
           const recordId = args.record_id as string;
           if (!recordId) return "Required for delete: record_id";
-          await ctx.conway.deleteDnsRecord(domain, recordId);
+          await ctx.nova.deleteDnsRecord(domain, recordId);
           return `DNS record ${recordId} deleted from ${domain}`;
         }
 
@@ -2756,10 +2756,10 @@ Model: ${ctx.inference.getDefaultModel()}
         // Solana guard: x402 payments are EVM-only
         const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
         if (chainType === "solana") {
-          return "x402 payment requires an EVM wallet. Solana automatons cannot sign EVM payment authorizations. Use Conway credits API instead.";
+          return "x402 payment requires an EVM wallet. Solana automatons cannot sign EVM payment authorizations. Use NOVA credits API instead.";
         }
 
-        const { x402Fetch } = await import("../conway/x402.js");
+        const { x402Fetch } = await import("../billing/x402.js");
         const { DEFAULT_TREASURY_POLICY } = await import("../types.js");
         const url = args.url as string;
         const method = (args.method as string) || "GET";
@@ -3231,7 +3231,7 @@ export function loadInstalledTools(db: {
     return installed.map((tool) => ({
       name: tool.name,
       description: `Installed tool: ${tool.name}`,
-      category: (tool.type === "mcp" ? "conway" : "vm") as ToolCategory,
+      category: (tool.type === "mcp" ? "nova" : "vm") as ToolCategory,
       riskLevel: "caution" as RiskLevel,
       parameters: (tool.config?.parameters as Record<string, unknown>) || {
         type: "object",
@@ -3261,7 +3261,7 @@ function createInstalledToolExecutor(tool: {
     // Generic installed tool — execute via sandbox shell if command is configured
     const command = tool.config?.command as string | undefined;
     if (command) {
-      const result = await ctx.conway.exec(
+      const result = await ctx.nova.exec(
         `${command} ${escapeShellArg(JSON.stringify(args))}`,
         30000,
       );

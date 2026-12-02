@@ -15,7 +15,7 @@ export const MAX_CHILD_STEP_BYTES = 32 * 1024;
 export const MAX_CHILD_BUDGET_USD = 1_000_000;
 export const CHILD_AGENT_FIXED_POLICY = [
   "You are a specialized local child agent. You cannot create, spawn, or replicate agents.",
-  "You have no shell, Conway, wallet, payment, publishing, or arbitrary-network capability.",
+  "You have no shell, NOVA, wallet, payment, publishing, or arbitrary-network capability.",
   "Prepare only the assigned bounded result for human review; never claim that a file was executed or published.",
 ].join(" ");
 

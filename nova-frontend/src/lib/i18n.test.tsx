@@ -43,7 +43,7 @@ describe("interface languages", () => {
     fireEvent.change(screen.getByTestId("language-select"), { target: { value: "en" } });
     await screen.findByRole("heading", { name: "Overview" });
     expect(screen.getByLabelText("Quick question")).toBeTruthy();
-    expect(screen.getByText("Prepare chat")).toBeTruthy();
+    expect(screen.getByText("Start task")).toBeTruthy();
     expect(document.documentElement.lang).toBe("en");
     expect(saved.get("nova.locale")).toBe("en");
     fireEvent.click(screen.getByTestId("nav-chat"));

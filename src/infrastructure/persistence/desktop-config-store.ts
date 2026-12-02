@@ -34,6 +34,7 @@ type StoredConfig = {
   allowUnknownModelPrices?: boolean;
   byokProvider?: string;
   byokSecrets?: Partial<Record<ByokProviderId, string>>;
+  uiMode?: "simple" | "pro";
 };
 
 export type PublicConfig = {
@@ -132,6 +133,19 @@ export class DesktopConfigStore {
   /** Daily limit without touching the vault (cheap enough for frequent status polling). */
   dailyLimitUsd(): number | null {
     return this.read().dailyLimitUsd ?? null;
+  }
+
+  /** Persists Simple/Pro beside the SQLite preference so a restarted shell keeps the same mode. */
+  setUiMode(value: "simple" | "pro"): "simple" | "pro" {
+    const next = this.read();
+    next.uiMode = value;
+    this.write(next);
+    return value;
+  }
+
+  uiMode(): "simple" | "pro" {
+    const value = this.read().uiMode;
+    return value === "pro" ? "pro" : "simple";
   }
 
   /** Which BYOK provider the saved endpoint belongs to. Never reads the key. */

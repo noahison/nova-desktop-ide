@@ -2,7 +2,7 @@
 
 ## Upstream attribution
 
-Local Agent Command Center is an independent project, not affiliated with or endorsed by Conway Research. It incorporates and modifies portions of the upstream Automaton project by Conway Research. The original MIT license and its original `Copyright (c) 2026 Conway` notice are preserved in `LICENSE`; copyright notices in inherited source files must also remain intact. References to the upstream name here identify provenance, not product branding or an endorsement.
+Local Agent Command Center is an independent NOVA application. It incorporates and modifies MIT-licensed runtime code. The original copyright notice is preserved verbatim in `LICENSE`, and copyright notices in inherited source files must also remain intact. That notice is retained because the MIT license requires it; it is not product branding.
 
 ## Automated dependency inventory
 

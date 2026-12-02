@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import { installGithubSkill, parseGithubRepository } from "../skills/github-quarantine.js";
 import { createDesktopServer } from "../desktop-server.js";
 import { installSkillFromGit, installSkillFromUrl } from "../skills/registry.js";
-import type { AutomatonDatabase, ConwayClient } from "../types.js";
+import type { AutomatonDatabase, NovaClient } from "../types.js";
 
 const roots: string[] = []; let server: Server | undefined;
 const commit = "a".repeat(40), tree = "b".repeat(40);
@@ -37,14 +37,14 @@ describe("legacy skill installation safety",()=>{
   it("blocks arbitrary direct URLs without fetching or registering them",async()=>{
     const dir=await root(); const network=vi.fn(); vi.stubGlobal("fetch",network);
     const upsertSkill=vi.fn(); const db={upsertSkill} as unknown as AutomatonDatabase;
-    await expect(installSkillFromUrl("https://example.org/SKILL.md","demo",path.join(dir,"skills"),db,{} as ConwayClient)).rejects.toThrow(/disabled/);
+    await expect(installSkillFromUrl("https://example.org/SKILL.md","demo",path.join(dir,"skills"),db,{} as NovaClient)).rejects.toThrow(/disabled/);
     expect(network).not.toHaveBeenCalled(); expect(upsertSkill).not.toHaveBeenCalled();
     await expect(fs.stat(path.join(dir,"skills"))).rejects.toThrow();
   });
   it("routes the legacy GitHub installer to quarantine without database registration",async()=>{
     const dir=await root(); const {request}=mockedFetch(); vi.stubGlobal("fetch",request);
     const upsertSkill=vi.fn(); const db={upsertSkill} as unknown as AutomatonDatabase;
-    const result=await installSkillFromGit("https://github.com/example/repository","demo",path.join(dir,"skills"),db,{} as ConwayClient);
+    const result=await installSkillFromGit("https://github.com/example/repository","demo",path.join(dir,"skills"),db,{} as NovaClient);
     expect(result).toMatchObject({name:"safe-demo",enabled:false,autoActivate:false,instructions:""});
     expect(result?.path).toContain("skill-quarantine"); expect(upsertSkill).not.toHaveBeenCalled();
     await expect(fs.stat(path.join(dir,"skills"))).rejects.toThrow();

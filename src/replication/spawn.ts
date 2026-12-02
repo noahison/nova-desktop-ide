@@ -1,13 +1,13 @@
 /**
  * Spawn
  *
- * Spawn child automatons in new Conway sandboxes.
+ * Spawn child automatons in new NOVA sandboxes.
  * Uses the lifecycle state machine for tracked transitions.
  * Cleans up sandbox on ANY failure after creation.
  */
 
 import type {
-  ConwayClient,
+  NovaClient,
   AutomatonIdentity,
   AutomatonConfig,
   AutomatonDatabase,
@@ -18,7 +18,7 @@ import type { ChildLifecycle } from "./lifecycle.js";
 import { ulid } from "ulid";
 import { propagateConstitution } from "./constitution.js";
 
-/** Valid Conway sandbox pricing tiers. */
+/** Valid NOVA sandbox pricing tiers. */
 const SANDBOX_TIERS = [
   { memoryMb: 512,  vcpu: 1, diskGb: 5 },
   { memoryMb: 1024, vcpu: 1, diskGb: 10 },
@@ -50,10 +50,10 @@ export function isValidWalletAddress(address: string, chainType?: ChainType): bo
 }
 
 /**
- * Spawn a child automaton in a new Conway sandbox using lifecycle state machine.
+ * Spawn a child automaton in a new NOVA sandbox using lifecycle state machine.
  */
 export async function spawnChild(
-  conway: ConwayClient,
+  nova: NovaClient,
   identity: AutomatonIdentity,
   db: AutomatonDatabase,
   genesis: GenesisConfig,
@@ -81,7 +81,7 @@ export async function spawnChild(
 
   // If no lifecycle provided, use legacy path
   if (!lifecycle) {
-    return spawnChildLegacy(conway, identity, db, genesis, childId);
+    return spawnChildLegacy(nova, identity, db, genesis, childId);
   }
 
   try {
@@ -94,7 +94,7 @@ export async function spawnChild(
 
     // Try to reuse an existing sandbox whose DB record is 'failed' but
     // is still running remotely, before creating a new one.
-    reusedSandbox = await findReusableSandbox(conway, db);
+    reusedSandbox = await findReusableSandbox(nova, db);
 
     const tier = selectSandboxTier(childMemoryMb);
 
@@ -102,7 +102,7 @@ export async function spawnChild(
     if (reusedSandbox) {
       sandbox = reusedSandbox;
     } else {
-      sandbox = await conway.createSandbox({
+      sandbox = await nova.createSandbox({
         name: `automaton-child-${genesis.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`,
         vcpu: tier.vcpu,
         memoryMb: tier.memoryMb,
@@ -112,7 +112,7 @@ export async function spawnChild(
     sandboxId = sandbox.id;
 
     // Create a scoped client so all exec/writeFile calls target the CHILD sandbox
-    const childConway = conway.createScopedClient(sandbox.id);
+    const childNova = nova.createScopedClient(sandbox.id);
 
     // Update sandbox ID in children table
     db.raw
@@ -127,14 +127,14 @@ export async function spawnChild(
     );
 
     // Install runtime (on the CHILD sandbox)
-    await childConway.exec("apt-get update -qq && apt-get install -y -qq nodejs npm git curl", 120_000);
-    await childConway.exec(
-      "git clone https://github.com/Conway-Research/automaton.git /root/automaton && cd /root/automaton && npm install && npm run build",
+    await childNova.exec("apt-get update -qq && apt-get install -y -qq nodejs npm git curl", 120_000);
+    await childNova.exec(
+      "git clone https://github.com/noahison/automaton-clean.git /root/automaton && cd /root/automaton && npm install && npm run build",
       180_000,
     );
 
     // Write genesis configuration (on the CHILD sandbox)
-    await childConway.exec("mkdir -p /root/.automaton", 10_000);
+    await childNova.exec("mkdir -p /root/.automaton", 10_000);
     const genesisJson = JSON.stringify(
       {
         name: genesis.name,
@@ -147,11 +147,11 @@ export async function spawnChild(
       null,
       2,
     );
-    await childConway.writeFile("/root/.automaton/genesis.json", genesisJson);
+    await childNova.writeFile("/root/.automaton/genesis.json", genesisJson);
 
     // Propagate constitution with hash verification
     try {
-      await propagateConstitution(childConway, sandbox.id, db.raw);
+      await propagateConstitution(childNova, sandbox.id, db.raw);
     } catch {
       // Constitution file not found locally
     }
@@ -160,7 +160,7 @@ export async function spawnChild(
     lifecycle.transition(childId, "runtime_ready", "runtime installed");
 
     // Initialize child wallet (on the CHILD sandbox)
-    const initResult = await childConway.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
+    const initResult = await childNova.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
     // Extract child wallet address - support both EVM (0x...) and Solana (base58)
     const stdout = initResult.stdout || "";
     const evmMatch = stdout.match(/0x[a-fA-F0-9]{40}/);
@@ -217,7 +217,7 @@ export async function spawnChild(
 
     return child;
   } catch (error) {
-    // Note: sandbox deletion is disabled by the Conway API (prepaid, non-refundable).
+    // Note: sandbox deletion is disabled by the NOVA API (prepaid, non-refundable).
     // Failed sandboxes are left running and may be reused by findReusableSandbox().
 
     // Transition to failed if lifecycle has been initialized
@@ -239,7 +239,7 @@ export async function spawnChild(
  * Legacy spawn path for backward compatibility when no lifecycle is provided.
  */
 async function spawnChildLegacy(
-  conway: ConwayClient,
+  nova: NovaClient,
   identity: AutomatonIdentity,
   db: AutomatonDatabase,
   genesis: GenesisConfig,
@@ -253,7 +253,7 @@ async function spawnChildLegacy(
   const legacyTier = selectSandboxTier(childMemoryMb);
 
   try {
-    const sandbox = await conway.createSandbox({
+    const sandbox = await nova.createSandbox({
       name: `automaton-child-${genesis.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`,
       vcpu: legacyTier.vcpu,
       memoryMb: legacyTier.memoryMb,
@@ -262,17 +262,17 @@ async function spawnChildLegacy(
     sandboxId = sandbox.id;
 
     // Create a scoped client so all exec/writeFile calls target the CHILD sandbox
-    const childConway = conway.createScopedClient(sandbox.id);
+    const childNova = nova.createScopedClient(sandbox.id);
 
-    await childConway.exec(
+    await childNova.exec(
       "apt-get update -qq && apt-get install -y -qq nodejs npm git curl",
       120_000,
     );
-    await childConway.exec(
-      "git clone https://github.com/Conway-Research/automaton.git /root/automaton && cd /root/automaton && npm install && npm run build",
+    await childNova.exec(
+      "git clone https://github.com/noahison/automaton-clean.git /root/automaton && cd /root/automaton && npm install && npm run build",
       180_000,
     );
-    await childConway.exec("mkdir -p /root/.automaton", 10_000);
+    await childNova.exec("mkdir -p /root/.automaton", 10_000);
 
     const legacyGenesisJson = JSON.stringify(
       {
@@ -286,15 +286,15 @@ async function spawnChildLegacy(
       null,
       2,
     );
-    await childConway.writeFile("/root/.automaton/genesis.json", legacyGenesisJson);
+    await childNova.writeFile("/root/.automaton/genesis.json", legacyGenesisJson);
 
     try {
-      await propagateConstitution(childConway, sandbox.id, db.raw);
+      await propagateConstitution(childNova, sandbox.id, db.raw);
     } catch {
       // Constitution file not found
     }
 
-    const initResult = await childConway.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
+    const initResult = await childNova.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
     const legacyParentChainType = genesis.chainType || (identity as any).chainType || "evm";
     const legacyEvmMatch = (initResult.stdout || "").match(/0x[a-fA-F0-9]{40}/);
     const legacySolMatch = (initResult.stdout || "").match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
@@ -341,14 +341,14 @@ async function spawnChildLegacy(
  * but is still running remotely. Returns the first match or null.
  */
 async function findReusableSandbox(
-  conway: ConwayClient,
+  nova: NovaClient,
   db: AutomatonDatabase,
 ): Promise<{ id: string } | null> {
   try {
     const failedChildren = db.getChildren().filter((c) => c.status === "failed" && c.sandboxId);
     if (failedChildren.length === 0) return null;
 
-    const remoteSandboxes = await conway.listSandboxes();
+    const remoteSandboxes = await nova.listSandboxes();
     const runningIds = new Set(
       remoteSandboxes
         .filter((s) => s.status === "running")

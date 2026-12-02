@@ -36,7 +36,7 @@ Alle Prüfungen wurden mit **Node v22.23.5 / ABI 127** ausgeführt. Node 22 wurd
 | `npm run typecheck` | **BESTANDEN – Exitcode 0** |
 | `npm run build` | **BESTANDEN – Root und CLI kompiliert** |
 
-Der lokale Testlauf endete ohne Timeout. Es wurden keine Conway-, Wallet-, Zahlungs- oder echten Provider-Aufrufe ausgelöst; der autonome Agent wurde nicht gestartet.
+Der lokale Testlauf endete ohne Timeout. Es wurden keine NOVA-, Wallet-, Zahlungs- oder echten Provider-Aufrufe ausgelöst; der autonome Agent wurde nicht gestartet.
 
 ## Start- und Bedienbefehle
 

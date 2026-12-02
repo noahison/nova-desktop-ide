@@ -1,9 +1,9 @@
 #!/bin/sh
 # Automaton Installer
-# curl -fsSL https://conway.tech/automaton.sh | sh
+# Installs this repository.
 set -e
 
-REPO="https://github.com/Conway-Research/automaton.git"
+REPO="https://github.com/noahison/automaton-clean.git"
 
 # Determine install directory
 if [ -n "$AUTOMATON_DIR" ]; then

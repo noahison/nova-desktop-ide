@@ -8,7 +8,7 @@ function usage(): string {
     "  npm run autonomous:local -- --resume <goal-id>",
     "",
     "This local-only path uses the shared OPENAI_* provider adapter and SQLite state.",
-    "No Conway, wallets, payments, remote sandboxes, or shells are initialized. Child agents are gated by verified ledger profit, capped at three active, non-recursive, budget-reserved, and limited to inert text artifacts.",
+    "No NOVA, wallets, payments, remote sandboxes, or shells are initialized. Child agents are gated by verified ledger profit, capped at three active, non-recursive, budget-reserved, and limited to inert text artifacts.",
     "Self-modification stores and validates proposals only under workspace/proposals; protected files are never edited or executed.",
   ].join("\n");
 }

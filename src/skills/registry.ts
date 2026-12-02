@@ -6,7 +6,7 @@ import type {
   Skill,
   SkillSource,
   AutomatonDatabase,
-  ConwayClient,
+  NovaClient,
 } from "../types.js";
 import { installGithubSkill } from "./github-quarantine.js";
 
@@ -36,7 +36,7 @@ export async function installSkillFromGit(
   name: string,
   skillsDir: string,
   db: AutomatonDatabase,
-  _conway: ConwayClient,
+  _nova: NovaClient,
 ): Promise<Skill | null> {
   // Validate inputs to prevent injection
   if (!SKILL_NAME_RE.test(name)) {
@@ -63,7 +63,7 @@ export async function installSkillFromUrl(
   name: string,
   skillsDir: string,
   db: AutomatonDatabase,
-  _conway: ConwayClient,
+  _nova: NovaClient,
 ): Promise<Skill | null> {
   // Validate inputs to prevent injection
   if (!SKILL_NAME_RE.test(name)) {
@@ -89,7 +89,7 @@ export async function createSkill(
   instructions: string,
   skillsDir: string,
   db: AutomatonDatabase,
-  conway: ConwayClient,
+  nova: NovaClient,
 ): Promise<Skill> {
   // Validate name to prevent path traversal/injection
   if (!SKILL_NAME_RE.test(name)) {
@@ -115,7 +115,7 @@ export async function createSkill(
   const content = `---\n${frontmatter}---\n\n${safeInstructions}`;
 
   const skillMdPath = path.join(targetDir, "SKILL.md");
-  await conway.writeFile(skillMdPath, content);
+  await nova.writeFile(skillMdPath, content);
 
   const skill: Skill = {
     name,
@@ -139,7 +139,7 @@ export async function createSkill(
 export async function removeSkill(
   name: string,
   db: AutomatonDatabase,
-  _conway: ConwayClient,
+  _nova: NovaClient,
   skillsDir: string,
   deleteFiles: boolean = false,
 ): Promise<void> {

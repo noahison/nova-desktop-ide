@@ -1,12 +1,12 @@
 /**
- * Conway Credits Management
+ * Survival credit tiers
  *
- * Monitors the automaton's compute credit balance and triggers
- * survival mode transitions.
+ * Maps a credit balance in cents to a survival tier.
+ * Inference spend is enforced by the spend tracker and inference budget.
  */
 
 import type {
-  ConwayClient,
+  NovaClient,
   FinancialState,
   SurvivalTier,
 } from "../types.js";
@@ -16,10 +16,10 @@ import { SURVIVAL_THRESHOLDS } from "../types.js";
  * Check the current financial state of the automaton.
  */
 export async function checkFinancialState(
-  conway: ConwayClient,
+  nova: NovaClient,
   usdcBalance: number,
 ): Promise<FinancialState> {
-  const creditsCents = await conway.getCreditsBalance();
+  const creditsCents = await nova.getCreditsBalance();
 
   return {
     creditsCents,

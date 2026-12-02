@@ -51,7 +51,7 @@ const PLAN_SYSTEM_PROMPT = [
   "Return only a JSON object: {\"tasks\":[{\"title\":string,\"description\":string,\"dependsOn\":number[],\"priority\":number}]}.",
   `Create 1 to ${LOCAL_AUTONOMOUS_LIMITS.maxTasksPerGoal} small, sequentially executable tasks. Dependencies are zero-based indexes into the tasks array.`,
   "For a digital product goal, plan public read-only research when useful, create a project, build the requested artifact using workspace tools, link the artifact, and finish in ready_for_review. Do not mark work published.",
-  "Never propose payments, wallet operations, remote execution, shell commands, or Conway calls. Publishing and revenue entry remain manual human actions. Child agents may be created only when the SQLite success gate passes; the code enforces a maximum of three active children, budget reservations, no recursion, and bounded text-only steps.",
+  "Never propose payments, wallet operations, remote execution, shell commands, or NOVA calls. Publishing and revenue entry remain manual human actions. Child agents may be created only when the SQLite success gate passes; the code enforces a maximum of three active children, budget reservations, no recursion, and bounded text-only steps.",
   "Self-modification can only save and validate inert proposals under workspace/proposals; never apply or execute a proposal. Protected provider, economy, replication, workspace, web, and environment files are rejected by code.",
   "Available capabilities are local arithmetic/time, bounded workspace files, safe public HTTP/HTTPS GET research, project/ledger tools, gated child-agent lifecycle tools, and inert self-modification proposal tools.",
 ].join(" ");
@@ -59,7 +59,7 @@ const PLAN_SYSTEM_PROMPT = [
 const TASK_SYSTEM_PROMPT = [
   "You are a bounded local task worker. Execute only the saved task using local arithmetic/time, safe public read-only web research, project tools, and workspace tools.",
   "The workspace file tools are confined by code to the configured workspace directory. Never try path traversal or symlinks. Link only real files you have created inside workspace/.",
-  "You have no shell, arbitrary network, wallet, payment, or Conway capability. web_get permits only bounded GET requests to public HTTP/HTTPS hosts; it blocks local/private addresses and unsafe redirects. Child-agent tools are available only behind the persisted success gate and have strict active-agent, budget, recursion, and step limits.",
+  "You have no shell, arbitrary network, wallet, payment, or NOVA capability. web_get permits only bounded GET requests to public HTTP/HTTPS hosts; it blocks local/private addresses and unsafe redirects. Child-agent tools are available only behind the persisted success gate and have strict active-agent, budget, recursion, and step limits.",
   "Use the SQLite ledger as the sole source of economic claims. You cannot add revenue or ledger entries. Report net profit only from project_balance or economy_total_balance. Publishing remains a manual human action.",
   "Self-modification tools store inert proposal text only under workspace/proposals. They never apply patches or execute scripts; the protected file list is enforced in code.",
   "For a digital-product goal, create one project, set it in_progress, research only when useful, create and link the deliverable in workspace/, and finish with ready_for_review. Never mark a project published; that is a manual human action.",
@@ -456,7 +456,7 @@ function buildTaskPrompt(db: ReturnType<typeof createDatabase>["raw"], goalId: s
     `Current task: ${task.title}`,
     `Task instructions: ${task.description}`,
     completedDependencies.length ? `Completed prerequisite results:\n${completedDependencies.join("\n")}` : "",
-    "Use web_get only for public read-only research. Use project tools to track digital-product work and the ledger tools for evidence-based balances. Create artifacts only under workspace/, link them to the project, and finish completed product work as ready_for_review. Revenue recording, publishing, payments, shell commands, and Conway are unavailable; child-agent creation is allowed only when the code-enforced SQLite success gate passes.",
+    "Use web_get only for public read-only research. Use project tools to track digital-product work and the ledger tools for evidence-based balances. Create artifacts only under workspace/, link them to the project, and finish completed product work as ready_for_review. Revenue recording, publishing, payments, shell commands, and NOVA are unavailable; child-agent creation is allowed only when the code-enforced SQLite success gate passes.",
     "Child agents have no recursive replication, a hard maximum of three active agents, reserved budgets, and at most five queued/finished text-only steps. A child step writes a new inert result file in that agent's isolated workspace and never executes content. Self-modification only records inert proposals under workspace/proposals; protected targets are rejected and proposals are never applied.",
     "Work only with local arithmetic/time, bounded workspace files, safe public GET research, and the listed project, ledger, child-agent, and proposal tools. Return a concise result or explain what cannot be completed with these tools.",
   ].filter(Boolean).join("\n\n");

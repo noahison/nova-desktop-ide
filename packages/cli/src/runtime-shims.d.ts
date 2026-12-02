@@ -6,8 +6,8 @@ declare module "@noahison/local-agent-command-center/config.js" {
     sandboxId: string;
     dbPath: string;
     inferenceModel: string;
-    conwayApiUrl: string;
-    conwayApiKey: string;
+    novaApiUrl: string;
+    novaApiKey: string;
     openaiApiKey?: string;
     anthropicApiKey?: string;
     socialRelayUrl?: string;

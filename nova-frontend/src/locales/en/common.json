@@ -29,6 +29,7 @@
     "search": "Search or jump to…",
     "missingTitle": "This view does not exist.",
     "missingHome": "Back to dashboard",
+    "home": "NOVA overview",
     "proEyebrow": "Pro module",
     "proTitle": "{{label}} is part of NOVA Pro",
     "proBody": "Pro mode reveals the technical layer — agents, models, prompts and logs. Your data and context stay exactly where they are.",

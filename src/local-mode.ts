@@ -126,7 +126,7 @@ export async function runLocalAssistant(): Promise<void> {
   const provider = createLocalOpenRouterProvider();
   const agent = localAgentContext();
   const configuredPrompt = process.env.OPENAI_SYSTEM_PROMPT?.trim() || agent.prompt;
-  const systemPrompt = `${configuredPrompt || `Du bist ${agent.name}, ein hilfreicher lokaler Assistent. Antworte direkt und sachlich.`}\n\nLokaler OpenAI-kompatibler Modus: Es sind ausschließlich die lokalen Werkzeuge calculate und get_local_time verfügbar. Nutze keine Conway-Dienste, Cloud-VMs, Zahlungen, Wallets, Domains, Social-Media- oder anderen Remote-Tools. Behaupte nicht, außerhalb dieses Chats gehandelt zu haben.`;
+  const systemPrompt = `${configuredPrompt || `Du bist ${agent.name}, ein hilfreicher lokaler Assistent. Antworte direkt und sachlich.`}\n\nLokaler OpenAI-kompatibler Modus: Es sind ausschließlich die lokalen Werkzeuge calculate und get_local_time verfügbar. Nutze keine NOVA-Dienste, Cloud-VMs, Zahlungen, Wallets, Domains, Social-Media- oder anderen Remote-Tools. Behaupte nicht, außerhalb dieses Chats gehandelt zu haben.`;
   const messages: ChatCompletionMessageParam[] = [{ role: "system", content: systemPrompt }];
   const monthlySpend = provider.getMonthlyEstimate();
 

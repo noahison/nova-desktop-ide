@@ -131,7 +131,7 @@ async function start(): Promise<void> {
     const checks = await window.webContents.executeJavaScript(`(async () => {
       const deadline = Date.now() + 10000;
       while (!document.querySelector('[data-testid="nav-dashboard"]') && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
-      const names = ['dashboard', 'chat', 'assistants', 'projects', 'pulse', 'knowledge', 'settings'];
+      const names = ['chat', 'code', 'automation', 'monitor', 'settings'];
       const missing = names.filter(name => !document.querySelector('[data-testid="nav-' + name + '"]'));
       if (missing.length) throw Error('React navigation missing: ' + missing.join(','));
       const root = location.pathname + '/api';
@@ -141,7 +141,7 @@ async function start(): Promise<void> {
       const rootElement = document.querySelector('[data-testid="main-content"]')?.parentElement?.parentElement;
       if (!rootElement) throw Error('App shell missing');
       const pageBackground = getComputedStyle(rootElement).backgroundColor;
-      if (pageBackground !== 'rgb(13, 14, 18)') throw Error('NOVA stylesheet missing: ' + pageBackground);
+      if (pageBackground !== 'rgb(9, 9, 11)') throw Error('NOVA stylesheet missing: ' + pageBackground);
       return { title: document.title, reactNavigation: true, mode: mode.mode, locksVerified: true, pageBackground };
     })()`, true) as { title: string; reactNavigation: boolean; mode: string; locksVerified: boolean; pageBackground: string };
     if (!window.isVisible() || checks.title !== "Local Agent Command Center") throw new Error("React desktop window did not render");

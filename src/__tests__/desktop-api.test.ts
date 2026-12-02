@@ -222,6 +222,8 @@ describe("desktop command center APIs", () => {
     expect(pulse).toMatchObject({ simulated: true, sourceBased: true, matchedSentences: 2, summary: "Robotics improved. Robotics costs fell." });
     const social = await (await request("/social/format", "POST", { summary: pulse.summary, format: "carousel" })).json();
     expect(social).toMatchObject({ published: false, simulated: true, sections: [{ label: "Folie 1", text: "Robotics improved." }, { label: "Folie 2", text: "Robotics costs fell." }] });
+    const instagram = await (await request("/social/format", "POST", { summary: pulse.summary, format: "instagram" })).json();
+    expect(instagram).toMatchObject({ published: false, simulated: true, format: "instagram", sections: [{ label: "Bildtext", text: pulse.summary }, { label: "Hashtags", text: "#Robotics #Robotics" }] });
     expect(factory).not.toHaveBeenCalled();
     expect((await request("/social/format", "POST", { summary: "x", format: "publish" })).status).toBe(400);
     expect((await request("/pulse/simulate", "POST", { source: "x", topics: [], complexity: "simple", length: "short" }, "https://attacker.invalid")).status).toBe(403);
@@ -294,7 +296,9 @@ describe("desktop command center APIs", () => {
     await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined;
     const reopened = new DesktopData(dir);
     expect(reopened.mode()).toBe("pro");
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "desktop-config.json"), "utf8")).uiMode).toBe("pro");
     expect(reopened.setMode("simple")).toBe("simple");
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "desktop-config.json"), "utf8")).uiMode).toBe("simple");
     reopened.close();
     const db = createDatabase(path.join(dir, "state.db"));
     try { expect(db.getKV("desktop_ui_mode")).toBe("simple"); expect(db.getKV("unrelated_test")).toBe("untouched"); } finally { db.close(); }

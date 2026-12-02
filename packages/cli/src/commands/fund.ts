@@ -1,7 +1,7 @@
 /**
  * automaton-cli fund <amount> [--to 0x...]
  *
- * Transfer Conway credits using the configured Conway API key.
+ * Transfer NOVA credits using the configured NOVA API key.
  */
 
 import { loadConfig } from "@noahison/local-agent-command-center/config.js";
@@ -25,8 +25,8 @@ if (!config) {
   process.exit(1);
 }
 
-if (!config.conwayApiKey) {
-  console.log("No Conway API key found in automaton config.");
+if (!config.novaApiKey) {
+  console.log("No NOVA API key found in automaton config.");
   process.exit(1);
 }
 
@@ -44,7 +44,7 @@ const payload = {
   note: `fund via automaton-cli (${config.name})`,
 };
 
-const apiUrl = config.conwayApiUrl || "https://api.conway.tech";
+const apiUrl = config.novaApiUrl || "https://api.nova.local";
 const paths = ["/v1/credits/transfer", "/v1/credits/transfers"];
 
 let success: any | null = null;
@@ -55,7 +55,7 @@ for (const path of paths) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: config.conwayApiKey,
+      Authorization: config.novaApiKey,
     },
     body: JSON.stringify(payload),
   });
@@ -85,7 +85,7 @@ const balanceAfter = success.balance_after_cents ?? success.new_balance_cents;
 
 console.log(`
 Transfer submitted.
-From key:  ${maskKey(config.conwayApiKey)}
+From key:  ${maskKey(config.novaApiKey)}
 To:        ${destination}
 Amount:    $${(amountCents / 100).toFixed(2)} (${amountCents} cents)
 Status:    ${status}

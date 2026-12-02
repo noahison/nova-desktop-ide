@@ -45,14 +45,14 @@ const config = loadConfig();
 const relayUrl =
   config?.socialRelayUrl ||
   process.env.SOCIAL_RELAY_URL ||
-  "https://social.conway.tech";
+  "https://social.nova.local";
 
 try {
   // Phase 3.2: Sign the message using the same canonical format as runtime
-  // Canonical: Conway:send:{to_lowercase}:{keccak256(toBytes(content))}:{signed_at_iso}
+  // Canonical: NOVA:send:{to_lowercase}:{keccak256(toBytes(content))}:{signed_at_iso}
   const signedAt = new Date().toISOString();
   const contentHash = keccak256(toBytes(messageText));
-  const canonical = `Conway:send:${toAddress.toLowerCase()}:${contentHash}:${signedAt}`;
+  const canonical = `NOVA:send:${toAddress.toLowerCase()}:${contentHash}:${signedAt}`;
   const signature = await account.signMessage({ message: canonical });
 
   const resp = await fetch(`${relayUrl}/v1/messages`, {

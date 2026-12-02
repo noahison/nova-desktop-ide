@@ -10,9 +10,19 @@ export function simulatePulse(input: Record<string, unknown>) {
 }
 
 export function formatSocial(input: Record<string, unknown>) {
-  if (Object.keys(input).some(k => !["summary", "format"].includes(k)) || typeof input.summary !== "string" || !input.summary.trim() || input.summary.length > 10000 || !["linkedin", "carousel", "video"].includes(input.format as string)) throw new Error("Invalid social input");
+  if (Object.keys(input).some(k => !["summary", "format"].includes(k)) || typeof input.summary !== "string" || !input.summary.trim() || input.summary.length > 10000 || !["linkedin", "instagram", "carousel", "video"].includes(input.format as string)) throw new Error("Invalid social input");
   const summary = input.summary.trim();
   const parts = summary.split(/(?<=[.!?])\s+|\n+/u).map(s => s.trim()).filter(Boolean);
-  const sections = input.format === "linkedin" ? [{ label: "Beitrag", text: summary }] : input.format === "carousel" ? parts.slice(0, 8).map((text, i) => ({ label: `Folie ${i + 1}`, text })) : [{ label: "Sprechtext", text: summary }];
+  const tags = parts.slice(0, 5).map((part) => {
+    const word = part.split(/\s+/u)[0]?.replace(/[^\p{L}\p{N}]/gu, "") ?? "";
+    return word ? `#${word}` : "#nova";
+  });
+  const sections = input.format === "linkedin"
+    ? [{ label: "Beitrag", text: summary }]
+    : input.format === "instagram"
+      ? [{ label: "Bildtext", text: summary.slice(0, 2200) }, { label: "Hashtags", text: tags.join(" ") }]
+      : input.format === "carousel"
+        ? parts.slice(0, 8).map((text, i) => ({ label: `Folie ${i + 1}`, text }))
+        : [{ label: "Sprechtext", text: summary }];
   return { format: input.format, sections, simulated: true, published: false, note: "Lokaler Entwurf; nicht veröffentlicht und nicht KI-generiert." };
 }

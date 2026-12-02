@@ -2,7 +2,7 @@
 
 **Prüfdatum:** 2026-11-21  
 **Projekt:** `C:\Users\leona\automaton`  
-**Ergebnis:** **Phase 1 ist vollständig abgeschlossen** im vereinbarten lokalen, kostenbegrenzten Umfang. Der autonome Loop wurde mit einem Mock-Provider und echter SQLite-Persistenz getestet; der OpenRouter-Adapter wurde separat mit SDK-Mocks geprüft. Es wurden keine echten OpenRouter- oder Conway-Anfragen, Wallet-Aktionen oder Zahlungen ausgelöst.
+**Ergebnis:** **Phase 1 ist vollständig abgeschlossen** im vereinbarten lokalen, kostenbegrenzten Umfang. Der autonome Loop wurde mit einem Mock-Provider und echter SQLite-Persistenz getestet; der OpenRouter-Adapter wurde separat mit SDK-Mocks geprüft. Es wurden keine echten OpenRouter- oder NOVA-Anfragen, Wallet-Aktionen oder Zahlungen ausgelöst.
 
 ## 1. Zusammenfassung
 
@@ -29,11 +29,11 @@ Die bereits vorhandenen Änderungen an `package.json`, `package-lock.json`, `src
 
 Der konkrete npm-Aufruf `npm run autonomous:local -- --help` gab die erwartete Verwendung aus. Ein produktiver CLI-Lauf mit echter Provideranfrage wurde absichtlich nicht gestartet. Die Ausführung des Loop-Kerns mit injiziertem Mock-Provider sowie Persistenz/Wiederaufnahme ist durch den erfolgreichen SQLite-Integrationstest belegt.
 
-## 4. Conway-Unabhängigkeit
+## 4. NOVA-Unabhängigkeit
 
 Nach `npm run build` wurde der transitive Runtime-Importgraph aus `dist/autonomous-local-cli.js` untersucht. Er löst ausschließlich diese Projektmodule auf: `local-autonomous.js`, `local-mode.js`, `local-provider.js`, `observability/logger.js`, `orchestration/task-graph.js`, `state/database.js`, `state/schema.js` und `types.js`. Externe Runtime-Module im Graph: `better-sqlite3`, `openai`, `ulid` sowie Node-Built-ins.
 
-Der Scan einschließlich statischer und dynamischer Import-/require-Ausdrücke meldete **keine unaufgelösten Imports und keine Conway-, Wallet-, x402-, Payment-, Sandbox-, Child-Agent-, Replikations-, Remote-Agent- oder Shell-Module**. `autonomous-local-cli.ts` führt selbst keine Conway-Initialisierung aus. Der alte Conway-Code bleibt im restlichen Repository bestehen und wird dadurch nicht entfernt oder geändert.
+Der Scan einschließlich statischer und dynamischer Import-/require-Ausdrücke meldete **keine unaufgelösten Imports und keine NOVA-, Wallet-, x402-, Payment-, Sandbox-, Child-Agent-, Replikations-, Remote-Agent- oder Shell-Module**. `autonomous-local-cli.ts` führt selbst keine NOVA-Initialisierung aus. Der alte NOVA-Code bleibt im restlichen Repository bestehen und wird dadurch nicht entfernt oder geändert.
 
 ## 5. Loop, Persistenz und Mid-task-Resume
 
@@ -53,7 +53,7 @@ Der Test bestanden unter Node 22 mit echtem `better-sqlite3`; kein Test-Provider
 
 `LOCAL_AUTONOMOUS_LIMITS` in `src/local-autonomous.ts` setzt im Code: maximal 8 Tasks pro Ziel, 24 Provideraufrufe, 20.000 Tokens pro Lauf, 15 Minuten Laufzeit, 1.024 Outputtokens je Request, 3 Toolrunden pro Task, 3 Toolcalls je Runde, einen Retry und genau eine parallele Task.
 
-Der lokale Tool-Allowlist in `src/local-mode.ts` bietet ausschließlich `calculate` und `get_local_time`; unbekannte Tools wie `run_shell` werden abgewiesen. Das ist Code-Validierung, nicht allein Prompttext. SIGINT/SIGTERM und Laufzeitlimit verwenden AbortSignal; pausierte Tasks und Audit-/Konversationsereignisse werden in SQLite gespeichert. Selbstmodifikation, Child-Agent-Erzeugung, Wallets, Zahlungen, x402, Conway-Sandboxes und uneingeschränkte Shell-Ausführung sind im neuen Pfad nicht aktiviert.
+Der lokale Tool-Allowlist in `src/local-mode.ts` bietet ausschließlich `calculate` und `get_local_time`; unbekannte Tools wie `run_shell` werden abgewiesen. Das ist Code-Validierung, nicht allein Prompttext. SIGINT/SIGTERM und Laufzeitlimit verwenden AbortSignal; pausierte Tasks und Audit-/Konversationsereignisse werden in SQLite gespeichert. Selbstmodifikation, Child-Agent-Erzeugung, Wallets, Zahlungen, x402, NOVA-Sandboxes und uneingeschränkte Shell-Ausführung sind im neuen Pfad nicht aktiviert.
 
 Der lokale Monats-Guard von `src/local-provider.ts` arbeitet mit Preisen/Usage-Schätzungen und einem Ledger. Er ist eine zusätzliche lokale Schutzschicht, **keine garantierte Kostengrenze des Providers**.
 
@@ -114,7 +114,7 @@ Zusätzliche Prüfungen:
 | `npm run autonomous:local -- --help` | BESTANDEN | korrekter Script-/CLI-Einstieg |
 | Gebauter Runtime-Importgraph | BESTANDEN | keine verbotenen Imports |
 | Echter OpenRouter-Aufruf | NICHT AUSGEFÜHRT | absichtlich kein Netzwerkaufruf |
-| Conway-/Wallet-/Zahlungsaktion | NICHT AUSGEFÜHRT | absichtlich deaktiviert |
+| NOVA-/Wallet-/Zahlungsaktion | NICHT AUSGEFÜHRT | absichtlich deaktiviert |
 
 ## 9. Verbleibende Grenzen und Abschluss
 
@@ -122,7 +122,7 @@ Nicht getestet wurden tatsächliche Erreichbarkeit, Modellverfügbarkeit oder Ab
 
 Eine frühere Ausführung meldete außerdem eine unbeabsichtigte separate npm-`_npx`-Cache-Auflösung für `node@27.0.0-alpha.0.1.1`. Sie wurde in diesem Schritt nicht benutzt oder entfernt; sie gehört weder zum Projekt noch zum PATH. Dieser Cacheeintrag ändert nicht die verifizierte Node-26-Systemstandardversion.
 
-**Abschlussentscheidung: Phase 1 ist vollständig abgeschlossen** für den definierten lokalen Umfang: autonomer Loop mit Mock-Provider und echter SQLite-Persistenz/Resume bestanden; Provideradapter mit Mock geprüft; Conway-Unabhängigkeit des gebauten Startpfads statisch bestätigt; alle 11 fokussierten Tests, Typecheck und Build bestanden. Es wurde keine Phase 2 begonnen.
+**Abschlussentscheidung: Phase 1 ist vollständig abgeschlossen** für den definierten lokalen Umfang: autonomer Loop mit Mock-Provider und echter SQLite-Persistenz/Resume bestanden; Provideradapter mit Mock geprüft; NOVA-Unabhängigkeit des gebauten Startpfads statisch bestätigt; alle 11 fokussierten Tests, Typecheck und Build bestanden. Es wurde keine Phase 2 begonnen.
 
 **Startbefehl für ein neues Ziel:** `npm run autonomous:local -- --goal "<Ziel>"`  
 **Startbefehl zum Fortsetzen:** `npm run autonomous:local -- --resume <goal-id>`  

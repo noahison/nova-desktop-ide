@@ -49,17 +49,17 @@
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
 
-    /* Cursor / Linear precision */
+    /* Editorial graphite with amber active states */
     --color-page: #09090B;
-    --color-panel: #0E0E11;
-    --color-raised: #16161A;
-    --color-line: rgba(255, 255, 255, 0.08);
+    --color-panel: #121216;
+    --color-raised: #1A1A20;
+    --color-line: #26262B;
     --color-ink: #ECECEE;
     --color-ink-2: #A1A1AA;
     --color-ink-3: #71717A;
     --color-ink-body: #C2C2CA;
-    --color-amber: #A1A1AA;
-    --color-amber-dim: #16161A;
+    --color-amber: #E5A93B;
+    --color-amber-dim: #2A2112;
     --color-ok: #34D399;
     --color-sky: #67E8F9;
     --color-sage: #86EFAC;
@@ -73,36 +73,36 @@
 :root, .dark {
     --background: #09090B;
     --foreground: #ECECEE;
-    --card: #0E0E11;
+    --card: #121216;
     --card-foreground: #ECECEE;
-    --popover: #0E0E11;
+    --popover: #121216;
     --popover-foreground: #ECECEE;
-    --primary: #E4E4E7;
+    --primary: #E5A93B;
     --primary-foreground: #09090B;
-    --secondary: #16161A;
+    --secondary: #1A1A20;
     --secondary-foreground: #ECECEE;
-    --muted: #16161A;
+    --muted: #1A1A20;
     --muted-foreground: #A1A1AA;
-    --accent: #16161A;
-    --accent-foreground: #ECECEE;
+    --accent: #2A2112;
+    --accent-foreground: #E5A93B;
     --destructive: #F87171;
-    --border: rgba(255, 255, 255, 0.08);
-    --input: rgba(255, 255, 255, 0.08);
-    --ring: #67E8F9;
+    --border: #26262B;
+    --input: #26262B;
+    --ring: #E5A93B;
     --chart-1: #E4E4E7;
     --chart-2: #A1A1AA;
     --chart-3: #71717A;
     --chart-4: #34D399;
     --chart-5: #F87171;
-    --radius: 0.25rem;
-    --sidebar: #0E0E11;
+    --radius: 16px;
+    --sidebar: #121216;
     --sidebar-foreground: #ECECEE;
-    --sidebar-primary: #E4E4E7;
+    --sidebar-primary: #E5A93B;
     --sidebar-primary-foreground: #09090B;
-    --sidebar-accent: #16161A;
-    --sidebar-accent-foreground: #ECECEE;
-    --sidebar-border: rgba(255, 255, 255, 0.08);
-    --sidebar-ring: #67E8F9;
+    --sidebar-accent: #2A2112;
+    --sidebar-accent-foreground: #E5A93B;
+    --sidebar-border: #26262B;
+    --sidebar-ring: #E5A93B;
     color-scheme: dark;
 }
 
@@ -118,11 +118,11 @@
     @apply font-sans;
   }
   ::selection {
-    background: rgba(103, 232, 249, 0.28);
+    background: rgba(229, 169, 59, 0.35);
   }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 6px; border: 3px solid #09090B; }
+  ::-webkit-scrollbar-thumb { background: #26262B; border-radius: 6px; border: 3px solid #09090B; }
   ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
 }
 
@@ -135,7 +135,7 @@
   }
   .bento {
     @apply border border-line bg-panel;
-    border-radius: 0;
+    border-radius: 16px;
     box-shadow: none;
   }
   .bento-hover {
@@ -154,7 +154,7 @@
     transition: background-color 120ms ease-out;
   }
   .bento table tbody tr:hover {
-    background-color: #16161A;
+    background-color: #1A1A20;
   }
   .bento table td:first-child, .bento table th:first-child { padding-left: 12px; }
   .glow-amber {

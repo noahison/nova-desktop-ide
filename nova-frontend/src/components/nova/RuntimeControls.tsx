@@ -249,7 +249,7 @@ export function RuntimeSwitch() {
             disabled={!snapshot || busy || (snapshot.switchable === false && mode !== value)}
             title={snapshot && !snapshot.switchable ? t("runtime.locked") : t("runtime.noFallback")}
             onClick={() => choose(value)}
-            className={`px-2 font-mono text-[10px] tracking-wide ${mode === value ? "bg-ink text-page" : "text-ink-3 hover:bg-raised hover:text-ink"}`}
+            className={`px-2 font-mono text-[10px] tracking-wide ${mode === value ? "bg-amber text-page" : "text-ink-3 hover:bg-raised hover:text-ink"}`}
           >
             {t(value === "local" ? "runtime.local" : "runtime.byok")}
           </button>

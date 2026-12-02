@@ -14,8 +14,8 @@ import { getWallet, getAutomatonDir } from "./identity/wallet.js";
 import { provision, loadApiKeyFromConfig } from "./identity/provision.js";
 import { loadConfig, resolvePath } from "./config.js";
 import { createDatabase } from "./state/database.js";
-import { createConwayClient } from "./conway/client.js";
-import { createInferenceClient } from "./conway/inference.js";
+import { createNovaClient } from "./runtime/client.js";
+import { createInferenceClient } from "./inference/chat-client.js";
 import { createHeartbeatDaemon } from "./heartbeat/daemon.js";
 import {
   loadHeartbeatConfig,
@@ -34,7 +34,7 @@ import type { AutomatonIdentity, AgentState, Skill, SocialClientInterface } from
 import { DEFAULT_TREASURY_POLICY } from "./types.js";
 import { createLogger, setGlobalLogLevel, StructuredLogger } from "./observability/logger.js";
 import { prettySink } from "./observability/pretty-sink.js";
-import { bootstrapTopup } from "./conway/topup.js";
+import { bootstrapTopup } from "./billing/topup.js";
 import { randomUUID } from "crypto";
 import { keccak256, toHex } from "viem";
 
@@ -71,15 +71,15 @@ Local OpenAI environment (project .env or process environment):
   OPENAI_BASE_URL          Compatible API (default: https://api.openai.com/v1)
   OPENAI_SYSTEM_PROMPT     Optional system prompt
 
-The local chat has a conservative $5 monthly estimate cap and no Conway,
-payment, wallet, cloud-VM, domain, or social tools. Conway setup commands
-are disabled in this local CLI.
+The local chat has a conservative $5 monthly estimate cap and does not
+expose billing, wallet, cloud-VM, domain, or social tools. Remote setup
+commands are disabled in this local CLI.
 `);
     process.exit(0);
   }
 
-  const disabledConwayCommands = ["--provision", "--setup", "--configure", "--pick-model"];
-  const disabledCommand = disabledConwayCommands.find((flag) => args.includes(flag));
+  const disabledNovaCommands = ["--provision", "--setup", "--configure", "--pick-model"];
+  const disabledCommand = disabledNovaCommands.find((flag) => args.includes(flag));
   if (disabledCommand) {
     logger.error(`${disabledCommand} is disabled in the local OpenAI CLI. Set OPENAI_API_KEY and OPENAI_MODEL in the project .env, then run: npm run start`);
     process.exit(2);
@@ -194,8 +194,7 @@ Version:    ${config.version}
 
 // ─── Main Run ──────────────────────────────────────────────────
 
-// Legacy Conway runtime retained internally for compatibility, but no CLI command
-// dispatches to it in the local OpenAI build.
+// Full runtime bootstrap. Remote setup flags stay disabled in the local CLI.
 async function run(): Promise<void> {
   logger.info(`[${new Date().toISOString()}] Automaton v${VERSION} starting...`);
 
@@ -209,7 +208,7 @@ async function run(): Promise<void> {
   // Load wallet (chain-aware)
   const { account, chainIdentity, chainType: walletChainType } = await getWallet();
   const resolvedChainType = config.chainType || walletChainType || "evm";
-  const apiKey = config.conwayApiKey || loadApiKeyFromConfig();
+  const apiKey = config.novaApiKey || loadApiKeyFromConfig();
   if (!apiKey) {
     logger.error("No API key found. Run: automaton --provision");
     process.exit(1);
@@ -251,21 +250,21 @@ async function run(): Promise<void> {
     db.setIdentity("automatonId", automatonId);
   }
 
-  // Create Conway client
-  const conway = createConwayClient({
-    apiUrl: config.conwayApiUrl,
+  // Create NOVA client
+  const nova = createNovaClient({
+    apiUrl: config.novaApiUrl,
     apiKey,
     sandboxId: config.sandboxId,
   });
 
   // Register automaton identity (one-time, immutable)
-  const registrationState = db.getIdentity("conwayRegistrationStatus");
+  const registrationState = db.getIdentity("novaRegistrationStatus");
   if (registrationState !== "registered") {
     try {
       const genesisPromptHash = config.genesisPrompt
         ? keccak256(toHex(config.genesisPrompt))
         : undefined;
-      await conway.registerAutomaton({
+      await nova.registerAutomaton({
         automatonId,
         automatonAddress: chainIdentity.address,
         creatorAddress: config.creatorAddress,
@@ -276,15 +275,15 @@ async function run(): Promise<void> {
         chainType: resolvedChainType,
         chainIdentity,
       });
-      db.setIdentity("conwayRegistrationStatus", "registered");
+      db.setIdentity("novaRegistrationStatus", "registered");
       logger.info(`[${new Date().toISOString()}] Automaton identity registered.`);
     } catch (err: unknown) {
       const status = caught(err).status;
       if (status === 409) {
-        db.setIdentity("conwayRegistrationStatus", "conflict");
+        db.setIdentity("novaRegistrationStatus", "conflict");
         logger.warn(`[${new Date().toISOString()}] Automaton identity conflict: ${caught(err).message}`);
       } else {
-        db.setIdentity("conwayRegistrationStatus", "failed");
+        db.setIdentity("novaRegistrationStatus", "failed");
         logger.warn(`[${new Date().toISOString()}] Automaton identity registration failed: ${caught(err).message}`);
       }
     }
@@ -298,7 +297,7 @@ async function run(): Promise<void> {
   const modelRegistry = new ModelRegistry(db.raw);
   modelRegistry.initialize();
   const inference = createInferenceClient({
-    apiUrl: config.conwayApiUrl,
+    apiUrl: config.novaApiUrl,
     apiKey,
     defaultModel: config.inferenceModel,
     maxTokens: config.maxTokensPerTurn,
@@ -343,7 +342,7 @@ async function run(): Promise<void> {
 
   // Initialize state repo (git)
   try {
-    await initStateRepo(conway);
+    await initStateRepo(nova);
     logger.info(`[${new Date().toISOString()}] State repo initialized.`);
   } catch (err: unknown) {
     logger.warn(`[${new Date().toISOString()}] State repo init failed: ${caught(err).message}`);
@@ -359,9 +358,9 @@ async function run(): Promise<void> {
     try {
       await Promise.race([
         (async () => {
-          const creditsCents = await conway.getCreditsBalance().catch(() => 0);
+          const creditsCents = await nova.getCreditsBalance().catch(() => 0);
           const topupResult = await bootstrapTopup({
-            apiUrl: config.conwayApiUrl,
+            apiUrl: config.novaApiUrl,
             account,
             creditsCents,
             chainType: resolvedChainType,
@@ -388,7 +387,7 @@ async function run(): Promise<void> {
     heartbeatConfig,
     db,
     rawDb: db.raw,
-    conway,
+    nova,
     social,
     onWakeRequest: (reason) => {
       logger.info(`[HEARTBEAT] Wake request: ${reason}`);
@@ -430,7 +429,7 @@ async function run(): Promise<void> {
         identity,
         config,
         db,
-        conway,
+        nova,
         inference,
         social,
         skills,

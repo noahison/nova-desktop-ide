@@ -140,7 +140,11 @@ export class DesktopData {
   sidebarPreferences() { return this.repositories().preferences.sidebar(); }
   setSidebarPreference(name: unknown, collapsed: unknown) { return this.repositories().preferences.setSidebar(name, collapsed); }
   mode() { return this.repositories().preferences.mode(); }
-  setMode(value: unknown) { return this.repositories().preferences.setMode(value); }
+  setMode(value: unknown) {
+    const mode = this.repositories().preferences.setMode(value);
+    this.settings.setUiMode(mode);
+    return mode;
+  }
   codeWorkspace() { return this.repositories().preferences.codeWorkspace(); }
   setCodeWorkspace(root: string) { return this.repositories().preferences.setCodeWorkspace(root); }
   projectContext() { return this.repositories().preferences.projectContext(); }

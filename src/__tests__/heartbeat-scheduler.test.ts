@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { DurableScheduler } from "../heartbeat/scheduler.js";
 import { buildTickContext } from "../heartbeat/tick-context.js";
 import {
-  MockConwayClient,
+  MockNovaClient,
   createTestDb,
   createTestIdentity,
   createTestConfig,
@@ -49,13 +49,13 @@ const DEFAULT_HB_CONFIG: HeartbeatConfig = {
 
 function createLegacyContext(
   db: AutomatonDatabase,
-  conway: MockConwayClient,
+  nova: MockNovaClient,
 ): HeartbeatLegacyContext {
   return {
     identity: createTestIdentity(),
     config: createTestConfig(),
     db,
-    conway,
+    nova,
   };
 }
 
@@ -88,12 +88,12 @@ function seedScheduleRow(
 describe("DurableScheduler", () => {
   let db: AutomatonDatabase;
   let rawDb: DatabaseType;
-  let conway: MockConwayClient;
+  let nova: MockNovaClient;
 
   beforeEach(() => {
     db = createTestDb();
     rawDb = db.raw;
-    conway = new MockConwayClient();
+    nova = new MockNovaClient();
   });
 
   afterEach(() => {
@@ -115,7 +115,7 @@ describe("DurableScheduler", () => {
         rawDb,
         DEFAULT_HB_CONFIG,
         tasks,
-        createLegacyContext(db, conway),
+        createLegacyContext(db, nova),
       );
 
       // Start two ticks simultaneously
@@ -142,7 +142,7 @@ describe("DurableScheduler", () => {
         rawDb,
         DEFAULT_HB_CONFIG,
         tasks,
-        createLegacyContext(db, conway),
+        createLegacyContext(db, nova),
       );
 
       await scheduler.tick();
@@ -319,7 +319,7 @@ describe("DurableScheduler", () => {
         rawDb,
         DEFAULT_HB_CONFIG,
         tasks,
-        createLegacyContext(db, conway),
+        createLegacyContext(db, nova),
       );
 
       await scheduler.tick();
@@ -342,7 +342,7 @@ describe("DurableScheduler", () => {
         rawDb,
         DEFAULT_HB_CONFIG,
         tasks,
-        createLegacyContext(db, conway),
+        createLegacyContext(db, nova),
       );
 
       await scheduler.tick();
@@ -356,11 +356,11 @@ describe("DurableScheduler", () => {
 
   describe("TickContext building", () => {
     it("fetches balance once and builds context", async () => {
-      conway.creditsCents = 5_000;
+      nova.creditsCents = 5_000;
 
       const ctx = await buildTickContext(
         rawDb,
-        conway,
+        nova,
         DEFAULT_HB_CONFIG,
       );
 
@@ -375,13 +375,13 @@ describe("DurableScheduler", () => {
 
     it("handles API failure gracefully", async () => {
       // Make getCreditsBalance throw
-      conway.getCreditsBalance = async () => {
+      nova.getCreditsBalance = async () => {
         throw new Error("API unavailable");
       };
 
       const ctx = await buildTickContext(
         rawDb,
-        conway,
+        nova,
         DEFAULT_HB_CONFIG,
       );
 

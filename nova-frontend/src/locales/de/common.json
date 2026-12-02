@@ -29,6 +29,7 @@
     "search": "Suchen oder springen …",
     "missingTitle": "Diese Ansicht gibt es nicht.",
     "missingHome": "Zurück zur Übersicht",
+    "home": "Nova-Übersicht",
     "proEyebrow": "Pro-Modul",
     "proTitle": "{{label}} gehört zu NOVA Pro",
     "proBody": "Der Pro-Modus zeigt die technische Ebene: Assistenten, Modelle, Prompts und Protokolle. Deine Daten und dein Kontext bleiben genau dort, wo sie sind.",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type DragEvent, type Keybo
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiGet, apiPost, apiDelete, apiUpload } from "@/lib/api";
+import { claimChatLaunch, completeChatLaunch, peekChatLaunch, releaseChatLaunch, type ChatLaunch } from "@/lib/chat-launch";
 import { clearChatDraft, getLastActiveChatId, moveChatDraft, rememberActiveChat, setChatDraft, useChatDraft } from "@/lib/chat-drafts";
 import Markdown from "@/components/nova/Markdown";
 import { useSidebarPreference } from "@/lib/sidebar";
@@ -23,15 +24,12 @@ const DEFAULT_CHAT_NAME = "Neuer Chat";
 export default function Chat() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
+  const launchAtStart = useRef(peekChatLaunch());
   const sidebar=useSidebarPreference("chat");
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="b"){e.preventDefault();void sidebar.toggle();}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[sidebar.collapsed,sidebar.loading]);
   const [agents,setAgents] = useState<Agent[]>([]), [chats,setChats] = useState<ChatItem[]>([]);
-  const [active,setActive] = useState(() => {
-    const id = getLastActiveChatId();
-    const prepared = params.get("q");
-    if (prepared) setChatDraft(id, prepared);
-    return id;
-  }), [agent,setAgent] = useState(params.get("a") ?? "automatic");
+  const [active,setActive] = useState(() => launchAtStart.current?.chatId || getLastActiveChatId());
+  const [agent,setAgent] = useState(params.get("a") ?? "automatic");
   const [input,setInput] = useChatDraft(active);
   const [messages,setMessages] = useState<Message[]>([]), [files,setFiles] = useState<Attachment[]>([]);
   const [busy,setBusy] = useState(false), [error,setError] = useState(""), [uploadStatus,setUploadStatus] = useState("");
@@ -43,7 +41,9 @@ export default function Chat() {
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const query = params.toString();
-  const userChoseChat = useRef(false);
+  const userChoseChat = useRef(Boolean(launchAtStart.current));
+  const ownedSend = useRef(launchAtStart.current?.chatId ?? "");
+  const sendLaunchRef = useRef<(job: ChatLaunch) => Promise<void>>(async () => {});
   const titleWatch = useRef(0);
   const titleTimers = useRef<number[]>([]);
   useEffect(() => () => {
@@ -51,6 +51,24 @@ export default function Chat() {
     for (const timer of titleTimers.current) window.clearTimeout(timer);
   }, []);
   useEffect(() => { if (hydrated) rememberActiveChat(active); }, [active, hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    const job = claimChatLaunch();
+    if (!job) return;
+    let alive = true;
+    let started = false;
+    void (async () => {
+      await Promise.resolve();
+      if (!alive) return;
+      started = true;
+      completeChatLaunch(job.chatId);
+      await sendLaunchRef.current(job);
+    })();
+    return () => {
+      alive = false;
+      if (!started) releaseChatLaunch(job.chatId);
+    };
+  }, [hydrated]);
   useEffect(()=>{
     let live=true;
     Promise.all([apiGet<Agent[]>("/agents"),apiGet<ChatItem[]>("/chats")]).then(([a,c])=>{
@@ -60,13 +78,18 @@ export default function Chat() {
       if (userChoseChat.current) return;
       const remembered = getLastActiveChatId();
       const next = c.some((item) => item.id === remembered) ? remembered : (c[0]?.id ?? "");
-      const prepared = new URLSearchParams(query).get("q");
-      if (prepared && next !== remembered) setChatDraft(next, prepared);
       setActive(next);
     }).catch(e=>{if(live)setError(errorText(e)||t("chat.loadFailed"));}).finally(()=>{if(live)setHydrated(true);});
     return()=>{live=false;};
   },[t, query]);
-  useEffect(()=>{let live=true; setMessages([]);setFiles([]); if(active) Promise.all([apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(active)}`),apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(active)}`)]).then(([m,f])=>{if(live){setMessages(m);setFiles(f);}}).catch(e=>{if(live)setError(errorText(e)||t("chat.openFailed"));});return()=>{live=false;};},[active,t]);
+  useEffect(() => {
+    let live = true;
+    if (ownedSend.current && ownedSend.current === active) return () => { live = false; };
+    setMessages([]);
+    setFiles([]);
+    if (active) Promise.all([apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(active)}`), apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(active)}`)]).then(([m, f]) => { if (live) { setMessages(m); setFiles(f); } }).catch((e) => { if (live) setError(errorText(e) || t("chat.openFailed")); });
+    return () => { live = false; };
+  }, [active, t]);
   useEffect(()=>{const thread=threadRef.current; if(thread) thread.scrollTop=thread.scrollHeight;},[messages,busy,suggestions]);
   useEffect(() => {
     const field = messageRef.current;
@@ -118,26 +141,45 @@ export default function Chat() {
   async function remove(c:ChatItem){try{await apiDelete("/chats",{id:c.id});const rest=chats.filter(x=>x.id!==c.id);setChats(rest);setDeleteId("");if(active===c.id)selectChat(rest[0]?.id??"");clearChatDraft(c.id);}catch(e){setError(errorText(e)||t("chat.deleteFailed"));}}
   async function addFiles(list:FileList|File[]){if(busy)return;setBusy(true);setError("");setUploadStatus("");try{let id=active;if(!id)id=(await createChat()).id;for(const f of Array.from(list)){const ext=f.name.split(".").pop()?.toLowerCase()??"",mime=mimeByExtension[ext];if(!mime)throw new Error(t("chat.typeUnsupported"));const image=mime.startsWith("image/");const limit=image?200000:150000000;if(f.size>limit||!f.size)throw new Error(t("chat.tooLarge",{limit:image?"200 KB":"150 MB"}));setUploadStatus(f.size>1000000?t("chat.indexing"):t("chat.processing"));const result=await apiUpload<Attachment>(id,f,mime);setUploadStatus(result.sections?t("chat.indexed",{count:result.sections}):t("chat.ready"));}setFiles(await apiGet<Attachment[]>(`/chats/files?id=${encodeURIComponent(id)}`));}catch(e){setError(errorText(e)||t("chat.attachFailed"));setUploadStatus("");}finally{setBusy(false);}}
   async function removeFile(file:Attachment){try{await apiDelete("/chats/files",{chatId:active,id:file.id});setFiles(x=>x.filter(f=>f.id!==file.id));setDeleteFileId("");}catch(e){setError(errorText(e)||t("chat.removeFailed"));}}
-  async function send(event:FormEvent){
-    event.preventDefault();
-    const text=input.trim();
-    if(!text||busy)return;
+  async function send(event?: FormEvent, launch?: ChatLaunch) {
+    event?.preventDefault();
+    const text = (launch?.text ?? input).trim();
+    if (!text || busy) {
+      if (launch && ownedSend.current === launch.chatId) ownedSend.current = "";
+      return;
+    }
     setBusy(true);
     setError("");
-    let id=active;
-    let previousName=chats.find((item)=>item.id===id)?.name ?? "";
-    try{
-      if(!id){const created=await createChat();id=created.id;previousName=created.name;}
-      setMessages(m=>[...m,{role:"user",text}]);
-      await apiPost<{answer:string;agent:{id:string;name:string}|null}>("/chat",{text,chatId:id,...(agent==="automatic"?{automatic:true}:agent?{agentId:agent}:{})});
+    let id = launch?.chatId || active;
+    let previousName = launch?.name || chats.find((item) => item.id === id)?.name || "";
+    try {
+      if (!id) {
+        const created = await createChat();
+        id = created.id;
+        previousName = created.name;
+      } else if (launch) {
+        const chatId = id;
+        const chatName = previousName || DEFAULT_CHAT_NAME;
+        setChats((list) => list.some((item) => item.id === chatId) ? list : [{ id: chatId, name: chatName }, ...list]);
+        if (active !== chatId) selectChat(chatId);
+        setChatDraft(chatId, text);
+      }
+      setMessages((m) => [...m, { role: "user", text }]);
+      await apiPost<{ answer: string; agent: { id: string; name: string } | null }>("/chat", { text, chatId: id, ...(agent === "automatic" ? { automatic: true } : agent ? { agentId: agent } : {}) });
       clearChatDraft(id);
       setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));
-      if(!previousName || previousName===DEFAULT_CHAT_NAME) watchTitle(id, previousName || DEFAULT_CHAT_NAME);
-    }catch(e){
-      setError(errorText(e)||t("chat.sendFailed"));
-      if(id){try{setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));}catch{/* Fehler bleibt sichtbar */}}
-    }finally{setBusy(false);notifyBudgetChanged();}
+      if (!previousName || previousName === DEFAULT_CHAT_NAME) watchTitle(id, previousName || DEFAULT_CHAT_NAME);
+    } catch (e) {
+      setError(errorText(e) || t("chat.sendFailed"));
+      if (launch && id) setChatDraft(id, text);
+      if (id) { try { setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`)); } catch { /* Fehler bleibt sichtbar */ } }
+    } finally {
+      if (launch && ownedSend.current === id) ownedSend.current = "";
+      setBusy(false);
+      notifyBudgetChanged();
+    }
   }
+  sendLaunchRef.current = (job) => send(undefined, job);
   function drop(e:DragEvent){e.preventDefault();if(e.dataTransfer.files.length)void addFiles(e.dataTransfer.files);}
   function grow(event: FormEvent<HTMLTextAreaElement>) {
     const field = event.currentTarget;

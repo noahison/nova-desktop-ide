@@ -10,6 +10,7 @@ const KEYS = {
   mode: "desktop_ui_mode",
   workspace: "desktop_code_workspace",
   projectContext: "desktop_project_context",
+  workspaceRag: "desktop_workspace_rag",
   sidebar: (name: SidebarName) => `desktop_sidebar_${name}`,
 } as const;
 
@@ -67,6 +68,17 @@ export class PreferenceRepository {
     if (!Array.isArray(value) || paths.length !== value.length) throw new Error("Invalid project context");
     this.db.setKV(KEYS.projectContext, JSON.stringify(paths));
     return paths;
+  }
+
+  /** Whether chat may attach locally retrieved project excerpts. Default off. */
+  workspaceRag(): boolean {
+    return this.db.getKV(KEYS.workspaceRag) === "true";
+  }
+
+  setWorkspaceRag(value: unknown): boolean {
+    if (typeof value !== "boolean") throw new Error("Invalid workspace rag");
+    this.db.setKV(KEYS.workspaceRag, value ? "true" : "false");
+    return value;
   }
 }
 

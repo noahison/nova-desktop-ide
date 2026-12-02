@@ -25,7 +25,10 @@ interface Node {
 }
 type RunState = "waiting" | "running" | "success" | "error";
 type WorkflowRun = {id:string;status:"running"|"success"|"error";nodes:Record<string,{status:RunState;message?:string;output?:string}>};
-type Schedule = {workflowId:string;scheduleEnabled:boolean;scheduleInterval:"hourly"|"daily";dailyTime:string;input:string;lastRunAt:string|null;nextRunAt:string|null};
+const INTERVALS = ["15m", "30m", "hourly", "6h", "12h", "daily", "weekly", "monthly", "custom"] as const;
+type ScheduleInterval = (typeof INTERVALS)[number];
+type EveryUnit = "minutes" | "hours" | "days";
+type Schedule = {workflowId:string;scheduleEnabled:boolean;scheduleInterval:ScheduleInterval;dailyTime:string;everyCount:number;everyUnit:EveryUnit;weekday:number;monthDay:number;input:string;lastRunAt:string|null;nextRunAt:string|null};
 type ScheduleStatus = {dailyLimit:number|null;todayCount:number|null;schedules:Schedule[];schedulesKnown:boolean};
 
 // API responses are untrusted: an older backend or partial response must not break the view.
@@ -41,8 +44,12 @@ function normalizeScheduleStatus(value: unknown): ScheduleStatus {
     schedules.push({
       workflowId: item.workflowId,
       scheduleEnabled: item.scheduleEnabled,
-      scheduleInterval: item.scheduleInterval === "daily" ? "daily" : "hourly",
-      dailyTime: typeof item.dailyTime === "string" ? item.dailyTime : "09:00",
+      scheduleInterval: INTERVALS.includes(item.scheduleInterval as ScheduleInterval) ? item.scheduleInterval as ScheduleInterval : "hourly",
+      dailyTime: typeof item.dailyTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.dailyTime) ? item.dailyTime : "09:00",
+      everyCount: typeof item.everyCount === "number" && Number.isInteger(item.everyCount) && item.everyCount >= 1 && item.everyCount <= 525600 ? item.everyCount : 1,
+      everyUnit: item.everyUnit === "minutes" || item.everyUnit === "days" ? item.everyUnit : "hours",
+      weekday: typeof item.weekday === "number" && Number.isInteger(item.weekday) && item.weekday >= 0 && item.weekday <= 6 ? item.weekday : 1,
+      monthDay: typeof item.monthDay === "number" && Number.isInteger(item.monthDay) && item.monthDay >= 1 && item.monthDay <= 28 ? item.monthDay : 1,
       input: typeof item.input === "string" ? item.input : "",
       lastRunAt: typeof item.lastRunAt === "string" ? item.lastRunAt : null,
       nextRunAt: typeof item.nextRunAt === "string" && Number.isFinite(Date.parse(item.nextRunAt)) ? item.nextRunAt : null,
@@ -86,12 +93,18 @@ function AutomationStudio() {
   const [running, setRunning] = useState(false);
   const [runInput, setRunInput] = useState("");
   const [schedules, setSchedules] = useState<ScheduleStatus | null>(null);
-  const [scheduleInterval, setScheduleInterval] = useState<"hourly"|"daily">("hourly");
+  const [scheduleInterval, setScheduleInterval] = useState<ScheduleInterval>("hourly");
   const [dailyTime, setDailyTime] = useState("09:00");
+  const [everyCount, setEveryCount] = useState("1");
+  const [everyUnit, setEveryUnit] = useState<EveryUnit>("hours");
+  const [weekday, setWeekday] = useState("1");
+  const [monthDay, setMonthDay] = useState("1");
   const [scheduleInput, setScheduleInput] = useState("");
   const [dailyLimit, setDailyLimit] = useState("10");
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const [wire, setWire] = useState<{ from: string; x: number; y: number } | null>(null);
+  const wireRef = useRef<{ from: string; x: number; y: number } | null>(null);
   const drag = useRef<{ id: string; ox: number; oy: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const openedFromPrompt = useRef("");
@@ -103,12 +116,15 @@ function AutomationStudio() {
   useEffect(() => { if (workflowsQuery.error) setNotice(errorText(workflowsQuery.error) || t("automation.unavailable")); }, [workflowsQuery.error, t]);
   useEffect(() => { void loadSchedules(); }, []);
   const currentSchedule = schedules?.schedules.find(s=>s.workflowId===workflowId);
-  useEffect(() => { setScheduleInterval(currentSchedule?.scheduleInterval??"hourly"); setDailyTime(currentSchedule?.dailyTime??"09:00"); setScheduleInput(currentSchedule?.input??""); }, [workflowId,currentSchedule?.scheduleInterval,currentSchedule?.dailyTime,currentSchedule?.input]);
+  useEffect(() => { setScheduleInterval(currentSchedule?.scheduleInterval??"hourly"); setDailyTime(currentSchedule?.dailyTime??"09:00"); setEveryCount(String(currentSchedule?.everyCount??1)); setEveryUnit(currentSchedule?.everyUnit??"hours"); setWeekday(String(currentSchedule?.weekday??1)); setMonthDay(String(currentSchedule?.monthDay??1)); setScheduleInput(currentSchedule?.input??""); }, [workflowId,currentSchedule?.scheduleInterval,currentSchedule?.dailyTime,currentSchedule?.everyCount,currentSchedule?.everyUnit,currentSchedule?.weekday,currentSchedule?.monthDay,currentSchedule?.input]);
   const updateSchedule = async (enabled:boolean) => {
     if (!workflowId || !schedules || scheduleBusy || (enabled && (!schedules.schedulesKnown || schedules.dailyLimit === null))) return;
+    const count = Number(everyCount);
+    const max = everyUnit === "minutes" ? 525600 : everyUnit === "hours" ? 8760 : 366;
+    if (enabled && scheduleInterval === "custom" && (!Number.isInteger(count) || count < 1 || count > max)) { setNotice(t("automation.customInvalid")); return; }
     if (enabled && !window.confirm(t("automation.scheduleConfirm", { limit: schedules.dailyLimit }))) return;
     setScheduleBusy(true);
-    try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?t("automation.enabled"):t("automation.disabled")) : t("automation.refreshStatus")); }
+    try { const status=normalizeScheduleStatus(await apiPost<unknown>("/workflows/schedule",{id:workflowId,enabled,interval:scheduleInterval,dailyTime,input:scheduleInput,everyCount:Number.isInteger(count)&&count>=1?count:1,everyUnit,weekday:Number(weekday),monthDay:Number(monthDay),confirmed:enabled}));setSchedules(status);setNotice(status.schedulesKnown ? (enabled?t("automation.enabled"):t("automation.disabled")) : t("automation.refreshStatus")); }
     catch(e){setNotice(errorText(e)||t("automation.scheduleFailed"));} finally{setScheduleBusy(false);}
   };
   const updateLimit = async () => {
@@ -205,30 +221,58 @@ function AutomationStudio() {
     setEdges((es) => es.filter(([a, b]) => a !== id && b !== id));
     setSel(null);
   };
-  const clickPort = (id: string, side: "in" | "out") => {
-    if (side === "out") {
-      setConnectFrom(id);
-      return;
-    }
-    if (connectFrom && connectFrom !== id && !edges.some(([a, b]) => a === connectFrom && b === id)) {
-      setEdges((es) => [...es, [connectFrom, id]]);
-      toast(t("automation.connected"), { description: `${nodes.find((n) => n.id === connectFrom)?.title} → ${nodes.find((n) => n.id === id)?.title}` });
+  const rememberWire = (next: { from: string; x: number; y: number } | null) => {
+    wireRef.current = next;
+    setWire(next);
+  };
+  const finishLink = (from: string, to: string) => {
+    if (from !== to && !edges.some(([a, b]) => a === from && b === to)) {
+      setEdges((es) => [...es, [from, to]]);
+      toast(t("automation.connected"), { description: `${nodes.find((n) => n.id === from)?.title} → ${nodes.find((n) => n.id === to)?.title}` });
     }
     setConnectFrom(null);
+    rememberWire(null);
+  };
+  const onPortDown = (e: RPointerEvent<HTMLButtonElement>, id: string, side: "in" | "out") => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (side === "in") {
+      if (connectFrom) finishLink(connectFrom, id);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setConnectFrom(id);
+    const p = toCanvas(e);
+    rememberWire({ from: id, x: p.x, y: p.y });
+  };
+  const onPortMove = (e: RPointerEvent<HTMLButtonElement>) => {
+    if (!wireRef.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const p = toCanvas(e);
+    rememberWire({ from: wireRef.current.from, x: p.x, y: p.y });
+  };
+  const onPortUp = (e: RPointerEvent<HTMLButtonElement>) => {
+    const current = wireRef.current;
+    if (!current) return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const port = hit instanceof Element ? hit.closest("[data-port='in']") : null;
+    const to = port?.getAttribute("data-node") ?? "";
+    if (to) finishLink(current.from, to);
+    else rememberWire(null);
   };
 
   const pos = Object.fromEntries(nodes.map((n) => [n.id, n]));
 
   return (
-    <div className="flex h-full flex-col" data-testid="automation-page">
+    <div className="flex h-full min-h-0 flex-col" data-testid="automation-page">
+      <div className="max-h-[46%] shrink-0 overflow-y-auto">
       <WorkflowPrompt onSaved={showGenerated} />
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+      <div className="border-b border-line">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <span className="micro-label">{t("nav.automation")}</span>
           <select className="rounded border border-line bg-page p-1" value={workflowId} disabled={running} onChange={e => openWorkflow(e.target.value)} aria-label={t("automation.pick")}><option value="">{t("automation.new")}</option>{workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
           <input className="rounded border border-line bg-page p-1" placeholder={t("automation.name")} maxLength={100} value={workflowName} onChange={e => setWorkflowName(e.target.value)} aria-label={t("automation.name")} />
           <button type="button" className={btn.ghost} onClick={() => void saveWorkflow()} disabled={!workflowName.trim()}>{t("automation.save")}</button>
-          <span role="status" className="text-[12px] text-ink-3">{notice}</span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="mr-2 flex items-center gap-2 text-[13px] text-ink-3">
@@ -261,27 +305,35 @@ function AutomationStudio() {
           </button>
         </div>
       </div>
+      <p role="status" className="h-5 truncate px-4 text-[12px] leading-5 text-ink-2" title={notice}>{notice || "\u00a0"}</p>
+      </div>
 
       <section aria-label={t("automation.schedule")} className="flex shrink-0 flex-wrap items-end gap-3 border-b border-line px-4 py-3 text-sm">
-        <label>{t("automation.interval")} <select aria-label={t("automation.intervalLabel")} className="rounded border border-line bg-page p-1" value={scheduleInterval} onChange={e=>setScheduleInterval(e.target.value as "hourly"|"daily")}><option value="hourly">{t("automation.hourly")}</option><option value="daily">{t("automation.daily")}</option></select></label>
-        {scheduleInterval==="daily" && <label>{t("automation.time")} <input aria-label={t("automation.timeLabel")} className="rounded border border-line bg-page p-1" type="time" value={dailyTime} onChange={e=>setDailyTime(e.target.value)} /></label>}
+        <label>{t("automation.interval")} <select aria-label={t("automation.intervalLabel")} className="rounded border border-line bg-page p-1" value={scheduleInterval} onChange={e=>setScheduleInterval(e.target.value as ScheduleInterval)}>{INTERVALS.map(id=><option key={id} value={id}>{t(`automation.${id==="15m"?"every15":id==="30m"?"every30":id==="6h"?"every6h":id==="12h"?"every12h":id}`)}</option>)}</select></label>
+        {scheduleInterval==="weekly" && <label>{t("automation.weekday")} <select aria-label={t("automation.weekday")} className="rounded border border-line bg-page p-1" value={weekday} onChange={e=>setWeekday(e.target.value)}>{[0,1,2,3,4,5,6].map(day=><option key={day} value={day}>{t(`automation.weekdays.${day}`)}</option>)}</select></label>}
+        {scheduleInterval==="monthly" && <label>{t("automation.monthDay")} <input aria-label={t("automation.monthDay")} className="w-16 rounded border border-line bg-page p-1" type="number" min={1} max={28} value={monthDay} onChange={e=>setMonthDay(e.target.value)} /></label>}
+        {(scheduleInterval==="daily"||scheduleInterval==="weekly"||scheduleInterval==="monthly") && <label>{t("automation.time")} <input aria-label={t("automation.timeLabel")} className="rounded border border-line bg-page p-1" type="time" value={dailyTime} onChange={e=>setDailyTime(e.target.value)} /></label>}
+        {scheduleInterval==="custom" && <><label>{t("automation.everyCount")} <input aria-label={t("automation.everyCount")} className="w-24 rounded border border-line bg-page p-1" type="number" min={1} max={525600} value={everyCount} onChange={e=>setEveryCount(e.target.value)} /></label><label>{t("automation.everyUnit")} <select aria-label={t("automation.everyUnit")} className="rounded border border-line bg-page p-1" value={everyUnit} onChange={e=>setEveryUnit(e.target.value as EveryUnit)}><option value="minutes">{t("automation.units.minutes")}</option><option value="hours">{t("automation.units.hours")}</option><option value="days">{t("automation.units.days")}</option></select></label></>}
         <label>{t("automation.startText")} <input aria-label={t("automation.autoText")} className="rounded border border-line bg-page p-1" maxLength={4000} value={scheduleInput} onChange={e=>setScheduleInput(e.target.value)} /></label>
         <button type="button" className={btn.ghost} disabled={!workflowId||!schedules?.schedulesKnown||schedules.dailyLimit===null||scheduleBusy||running} onClick={()=>void updateSchedule(true)}>{t("automation.enable")}</button>
         {currentSchedule?.scheduleEnabled && <button type="button" className={btn.ghost} disabled={scheduleBusy} onClick={()=>void updateSchedule(false)}>{t("automation.disable")}</button>}
         <label>{t("automation.dailyLimit")} <input aria-label={t("automation.dailyLimitLabel")} type="number" min={1} max={100} className="w-16 rounded border border-line bg-page p-1" value={dailyLimit} onChange={e=>setDailyLimit(e.target.value)} /></label>
         <button type="button" className={btn.ghost} disabled={!schedules||scheduleBusy} onClick={()=>void updateLimit()}>{t("automation.saveLimit")}</button>
         <button type="button" className={btn.ghost} onClick={()=>void loadSchedules()}>{t("automation.refresh")}</button>
-        <p className="w-full text-xs text-ink-3">{t("automation.today", { count: schedules?.todayCount ?? "—", limit: schedules?.dailyLimit ?? "—" })} {!schedules?.schedulesKnown || schedules.dailyLimit === null ? t("automation.incomplete") : currentSchedule?.scheduleEnabled ? (currentSchedule.nextRunAt ? t("automation.next", { time: new Date(currentSchedule.nextRunAt).toLocaleString(formatLocale()) }) : t("automation.unknownNext")) : t("automation.pickSchedule")} {t("automation.scheduleNote")}</p>
+        <p className="w-full pb-1 text-sm leading-5 text-ink-2">{t("automation.today", { count: schedules?.todayCount ?? "—", limit: schedules?.dailyLimit ?? "—" })} {!schedules?.schedulesKnown || schedules.dailyLimit === null ? t("automation.incomplete") : currentSchedule?.scheduleEnabled ? (currentSchedule.nextRunAt ? t("automation.next", { time: new Date(currentSchedule.nextRunAt).toLocaleString(formatLocale()) }) : t("automation.unknownNext")) : t("automation.pickSchedule")} {t("automation.scheduleNote")}</p>
       </section>
+      </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
+        <div className="relative min-h-0">
         <div
           ref={canvasRef}
-          className="line-grid relative overflow-auto bg-page"
+          className="line-grid relative h-full overflow-auto bg-page"
           onPointerMove={onMove}
           onPointerUp={onUp}
           onPointerDown={() => {
             setSel(null);
             setConnectFrom(null);
+            rememberWire(null);
           }}
           data-testid="automation-canvas"
         >
@@ -308,6 +360,9 @@ function AutomationStudio() {
                   />
                 );
               })}
+              {wire && pos[wire.from] && (
+                <path d={`M ${pos[wire.from].x + W} ${pos[wire.from].y + 58} L ${wire.x} ${wire.y}`} fill="none" stroke="#E5A93B" strokeWidth={1.75} data-testid="automation-wire" />
+              )}
             </svg>
             {nodes.map((n) => {
               const Icon = KIND_META[n.kind].icon;
@@ -346,18 +401,22 @@ function AutomationStudio() {
                   <button
                     type="button"
                     data-port="in"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => clickPort(n.id, "in")}
-                    className={cn("absolute -left-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom ? "border-amber" : "border-ink-3")}
+                    data-node={n.id}
+                    onPointerDown={(e) => onPortDown(e, n.id, "in")}
+                    title={t("automation.connectHelp")}
+                    className={cn("absolute -left-1 top-[58px] size-4 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom ? "border-amber" : "border-ink-2")}
                     data-testid={`automation-port-in-${n.id}`}
                     aria-label={t("automation.portIn")}
                   />
                   <button
                     type="button"
                     data-port="out"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => clickPort(n.id, "out")}
-                    className={cn("absolute -right-[1px] top-[58px] size-3 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-sky bg-sky" : "border-ink-3")}
+                    data-node={n.id}
+                    onPointerDown={(e) => onPortDown(e, n.id, "out")}
+                    onPointerMove={onPortMove}
+                    onPointerUp={onPortUp}
+                    title={t("automation.connectHelp")}
+                    className={cn("absolute -right-1 top-[58px] size-4 -translate-y-1/2 rounded-full border-2 bg-page", connectFrom === n.id ? "border-sky bg-sky" : "border-ink-2")}
                     data-testid={`automation-port-out-${n.id}`}
                     aria-label={t("automation.portOut")}
                   />
@@ -365,14 +424,13 @@ function AutomationStudio() {
               );
             })}
           </div>
-          {connectFrom && (
-            <div className="pointer-events-none sticky bottom-4 left-4 ml-4 inline-block rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] text-ink-2" data-testid="automation-connect-hint">
-              {t("automation.connectHint")}
-            </div>
-          )}
+        </div>
+        <p className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-lg rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] leading-5 text-ink-2" data-testid="automation-connect-hint">
+          {connectFrom ? t("automation.connectHint") : t("automation.connectHelp")}
+        </p>
         </div>
 
-        <aside className="flex min-h-0 flex-col border-l border-line bg-panel" data-testid="automation-config-panel">
+        <aside className="flex min-h-0 flex-col overflow-hidden border-l border-line bg-panel" data-testid="automation-config-panel">
           <div className="flex h-11 items-center justify-between border-b border-line px-5">
             <span className="micro-label">{t("automation.inspector")}</span>
             {selected && (
@@ -381,8 +439,9 @@ function AutomationStudio() {
               </button>
             )}
           </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
           {selected ? (
-            <div key={selected.id} className="flex-1 space-y-5 overflow-y-auto px-5 py-5 animate-fade-up">
+            <div key={selected.id} className="space-y-5 px-5 py-5 animate-fade-up">
               <div>
                 <label className="micro-label mb-1.5 block">{t("automation.nodeName")}</label>
                 <input
@@ -422,11 +481,12 @@ function AutomationStudio() {
               </div>
             </div>
           ) : (
-            <div className="px-5 py-6 text-[14px] leading-relaxed text-ink-3" data-testid="automation-config-empty">
+            <div className="px-5 py-6 text-[14px] leading-relaxed text-ink-2" data-testid="automation-config-empty">
 {t("automation.empty")}
             </div>
           )}
-          <div className="border-t border-line px-5 py-3 font-mono text-[12px] text-ink-3">
+          </div>
+          <div className="shrink-0 border-t border-line px-5 py-3 font-mono text-[12px] leading-5 text-ink-2">
             {t("automation.counts", { nodes: nodes.length, edges: edges.length })}<br />{t("automation.footer")}
           </div>
         </aside>

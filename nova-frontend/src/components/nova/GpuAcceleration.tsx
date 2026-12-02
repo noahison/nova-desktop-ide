@@ -38,10 +38,10 @@ export function acceleratorName(backend: GpuView["backend"], t: TFunction): stri
 
 export function acceleratorSummary(gpu: GpuView | null, t: TFunction): string {
   const backend = gpu?.backend ?? "none";
-  const name = acceleratorName(backend, t);
-  if (!gpu || backend === "none" || gpu.preference === "off" || gpu.layers <= 0) return `${t("runtime.accel")}: ${backend === "none" ? t("runtime.accelCpu") : `${name} · ${t("runtime.accelOff")}`}`;
+  const running = gpu && backend !== "none" && gpu.preference !== "off" && gpu.layers > 0;
+  if (!running) return `${t("runtime.accel")}: ${t("runtime.accelOff")}`;
   const mode = gpu.preference === "gpu" ? t("runtime.accelGpu") : t("runtime.accelAuto");
-  return `${t("runtime.accel")}: ${name} · ${mode}`;
+  return `${t("runtime.accel")}: ${acceleratorName(backend, t)} · ${mode}`;
 }
 
 const OPTIONS = [
@@ -65,6 +65,7 @@ export function GpuAcceleration({ gpu, onChange }: { gpu: GpuView; onChange: (pr
   return (
     <div className="mt-3 space-y-3" data-testid="gpu-accel">
       <p className="font-mono text-[12px] text-ink-body" data-testid="gpu-accel-status">{acceleratorSummary(gpu, t)}</p>
+      <p className="text-[13px] leading-5 text-ink-body" data-testid="gpu-hardware">{t("runtime.hardwareSeen", { name: acceleratorName(gpu.backend, t) })}</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {OPTIONS.map((option) => {
           const selected = gpu.preference === option.id;

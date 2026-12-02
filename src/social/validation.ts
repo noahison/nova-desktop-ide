@@ -9,9 +9,9 @@
 
 import type { MessageValidationResult } from "../types.js";
 import { MESSAGE_LIMITS } from "./signing.js";
-import { isValidAddress } from "../identity/chain.js";
+import { isValidAddress } from "./address.js";
 
-export { isValidAddress } from "../identity/chain.js";
+export { isValidAddress } from "./address.js";
 
 /**
  * Validate a social message for size, timestamp, and address constraints.
@@ -77,5 +77,3 @@ export function validateRelayUrl(url: string): void {
     throw new Error(`Relay URL must use HTTPS: ${url}`);
   }
 }
-
-// isValidAddress is re-exported from ../identity/chain.js (supports both EVM and Solana)

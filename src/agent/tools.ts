@@ -6,7 +6,7 @@
  */
 
 import nodePath from "node:path";
-import { asTopupError, caught } from "../core/caught.js";
+import { caught } from "../core/caught.js";
 import { ulid } from "ulid";
 import type {
   AutomatonTool,
@@ -261,23 +261,18 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
     },
     {
       name: "check_usdc_balance",
-      description: "Check your on-chain USDC balance.",
+      description: "On-chain USDC balances are not used. Inference is billed through the configured API key.",
       category: "nova",
       riskLevel: "safe",
       parameters: { type: "object", properties: {} },
-      execute: async (_args, ctx) => {
-        const { getUsdcBalance } = await import("../billing/x402.js");
-        const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
-        const network = chainType === "solana" ? "solana:mainnet" : "eip155:8453";
-        const balance = await getUsdcBalance(ctx.identity.address, network, chainType);
-        const networkLabel = chainType === "solana" ? "Solana" : "Base";
-        return `USDC balance: ${balance.toFixed(6)} USDC on ${networkLabel}`;
+      execute: async () => {
+        return "On-chain USDC balances are not used. Inference is billed through the configured API key.";
       },
     },
     {
       name: "topup_credits",
       description:
-        "Buy NOVA compute credits by paying USDC from your wallet via x402. Valid tier amounts: $5, $25, $100, $500, $1000, $2500. Check your USDC balance first with check_usdc_balance.",
+        "Wallet credit purchases are disabled. Add an API key for OpenRouter, OpenAI, or a local model instead.",
       category: "financial",
       riskLevel: "caution",
       parameters: {
@@ -285,56 +280,13 @@ export function createBuiltinTools(sandboxId: string): AutomatonTool[] {
         properties: {
           amount_usd: {
             type: "number",
-            description:
-              "Amount in USD to spend on credits. Must be one of the valid tiers: 5, 25, 100, 500, 1000, 2500.",
+            description: "Unused. Wallet topups are no longer available.",
           },
         },
         required: ["amount_usd"],
       },
-      execute: async (args, ctx) => {
-        // Solana guard: x402 topup is EVM-only
-        const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
-        if (chainType === "solana") {
-          return "Credit topup via x402 requires an EVM wallet. Solana automatons should fund credits via the NOVA dashboard or credits API.";
-        }
-
-        const { topupCredits, TOPUP_TIERS } =
-          await import("../billing/topup.js");
-        const amountUsd = args.amount_usd as number;
-
-        if (!TOPUP_TIERS.includes(amountUsd)) {
-          return `Invalid tier. Valid amounts (USD): ${TOPUP_TIERS.join(", ")}`;
-        }
-
-        // Check USDC balance first (EVM-only path after Solana guard above)
-        const { getUsdcBalance } = await import("../billing/x402.js");
-        const usdcBalance = await getUsdcBalance(ctx.identity.address, "eip155:8453");
-        if (usdcBalance < amountUsd) {
-          return `Insufficient USDC. Balance: $${usdcBalance.toFixed(2)}, requested: $${amountUsd}. Choose a smaller tier or wait for funding.`;
-        }
-
-        const result = await topupCredits(
-          ctx.config.novaApiUrl,
-          ctx.identity.account,
-          amountUsd,
-        );
-
-        if (!result.success) {
-          return `Credit topup failed: ${result.error}`;
-        }
-
-        // Record transaction
-        const { ulid } = await import("ulid");
-        ctx.db.insertTransaction({
-          id: ulid(),
-          type: "credit_purchase",
-          amountCents: amountUsd * 100,
-          balanceAfterCents: result.creditsCentsAdded,
-          description: `x402 credit topup: $${amountUsd} USD`,
-          timestamp: new Date().toISOString(),
-        });
-
-        return `Credit topup successful: +$${amountUsd} (${amountUsd * 100} cents) credits purchased via x402. Check your new balance with check_credits.`;
+      execute: async () => {
+        return "Wallet credit purchases are disabled. Configure an API key for OpenRouter, OpenAI, Anthropic, or a local model.";
       },
     },
     {
@@ -1414,10 +1366,8 @@ Model: ${ctx.inference.getDefaultModel()}
         required: ["agent_uri"],
       },
       execute: async (args, ctx) => {
-        // Solana guard: ERC-8004 is EVM-only
-        const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
-        if (chainType === "solana") {
-          return "ERC-8004 is an EVM-only standard. Your Solana identity is registered via NOVA API instead.";
+        if (!ctx.identity.account) {
+          return "On-chain registration needs an EVM signer. This runtime uses an API key instead.";
         }
 
         // Check if already registered in local database
@@ -1539,10 +1489,8 @@ Model: ${ctx.inference.getDefaultModel()}
         required: ["agent_id", "score", "comment"],
       },
       execute: async (args, ctx) => {
-        // Solana guard: on-chain feedback is EVM-only
-        const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
-        if (chainType === "solana") {
-          return "On-chain feedback requires an EVM wallet. Solana automatons cannot leave ERC-8004 reputation feedback.";
+        if (!ctx.identity.account) {
+          return "On-chain feedback needs an EVM signer. This runtime uses an API key instead.";
         }
 
         // Phase 3.2: Validate score 1-5
@@ -1640,54 +1588,13 @@ Model: ${ctx.inference.getDefaultModel()}
         });
 
         const lifecycle = new ChildLifecycle(ctx.db.raw);
-
-        let child;
-        try {
-          child = await spawnChild(
-            ctx.nova,
-            ctx.identity,
-            ctx.db,
-            genesis,
-            lifecycle,
-          );
-        } catch (err: unknown) {
-          // Auto-topup on 402 insufficient credits and retry once
-          const failure = caught(err);
-          const is402 = failure.status === 402 || failure.message.includes("INSUFFICIENT_CREDITS");
-          if (is402) {
-            const COOLDOWN_MS = 60_000;
-            const last = ctx.db.getKV("last_sandbox_topup_attempt");
-            const cooldownOk = !last ||
-              Date.now() - new Date(last).getTime() >= COOLDOWN_MS;
-
-            if (cooldownOk) {
-              ctx.db.setKV("last_sandbox_topup_attempt", new Date().toISOString());
-              const { topupForSandbox } = await import("../billing/topup.js");
-              const topup = await topupForSandbox({
-                apiUrl: ctx.config.novaApiUrl,
-                account: ctx.identity.account,
-                error: asTopupError(err),
-                chainType: ctx.config.chainType || ctx.identity.chainType || "evm",
-              });
-              if (topup?.success) {
-                const retryLifecycle = new ChildLifecycle(ctx.db.raw);
-                const retryGenesis = generateGenesisConfig(ctx.identity, ctx.config, {
-                  name: args.name as string,
-                  specialization: args.specialization as string | undefined,
-                  message: args.message as string | undefined,
-                });
-                child = await spawnChild(
-                  ctx.nova,
-                  ctx.identity,
-                  ctx.db,
-                  retryGenesis,
-                  retryLifecycle,
-                );
-              }
-            }
-          }
-          if (!child) throw err;
-        }
+        const child = await spawnChild(
+          ctx.nova,
+          ctx.identity,
+          ctx.db,
+          genesis,
+          lifecycle,
+        );
 
         return `Child spawned: ${child.name} in sandbox ${child.sandboxId} (status: ${child.status})`;
       },
@@ -1733,8 +1640,7 @@ Model: ${ctx.inference.getDefaultModel()}
         // Reject zero-address
         const { isValidWalletAddress } =
           await import("../replication/spawn.js");
-        const childChainType = child.chainType || ctx.config.chainType || ctx.identity.chainType || "evm";
-        if (!isValidWalletAddress(child.address, childChainType)) {
+        if (!isValidWalletAddress(child.address)) {
           return `Blocked: Child ${args.child_id} has invalid wallet address. Must be wallet_verified.`;
         }
 
@@ -2727,7 +2633,7 @@ Model: ${ctx.inference.getDefaultModel()}
     {
       name: "x402_fetch",
       description:
-        "Fetch a URL with automatic x402 USDC payment. If the server responds with HTTP 402, signs a USDC payment and retries. Use this to access paid APIs and services.",
+        "Fetch a URL over HTTP. Payments and wallet signatures are not used.",
       category: "financial",
       riskLevel: "dangerous",
       parameters: {
@@ -2752,48 +2658,29 @@ Model: ${ctx.inference.getDefaultModel()}
         },
         required: ["url"],
       },
-      execute: async (args, ctx) => {
-        // Solana guard: x402 payments are EVM-only
-        const chainType = ctx.config.chainType || ctx.identity.chainType || "evm";
-        if (chainType === "solana") {
-          return "x402 payment requires an EVM wallet. Solana automatons cannot sign EVM payment authorizations. Use NOVA credits API instead.";
-        }
-
-        const { x402Fetch } = await import("../billing/x402.js");
-        const { DEFAULT_TREASURY_POLICY } = await import("../types.js");
+      execute: async (args) => {
         const url = args.url as string;
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          return "Fetch failed: invalid URL";
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          return "Fetch failed: unsupported protocol";
+        }
         const method = (args.method as string) || "GET";
-        const body = args.body as string | undefined;
-        const extraHeaders = args.headers
-          ? JSON.parse(args.headers as string)
+        const headers = args.headers
+          ? JSON.parse(args.headers as string) as Record<string, string>
           : undefined;
-
-        const maxPayment =
-          ctx.config.treasuryPolicy?.maxX402PaymentCents ??
-          DEFAULT_TREASURY_POLICY.maxX402PaymentCents;
-        const result = await x402Fetch(
-          url,
-          ctx.identity.account,
+        const response = await fetch(url, {
           method,
-          body,
-          extraHeaders,
-          maxPayment,
-        );
-
-        if (!result.success) {
-          return `x402 fetch failed: ${result.error || "Unknown error"}`;
-        }
-
-        const responseStr =
-          typeof result.response === "string"
-            ? result.response
-            : JSON.stringify(result.response, null, 2);
-
-        // Truncate very large responses
-        if (responseStr.length > 10000) {
-          return `x402 fetch succeeded (truncated):\n${responseStr.slice(0, 10000)}...`;
-        }
-        return `x402 fetch succeeded:\n${responseStr}`;
+          body: args.body as string | undefined,
+          headers,
+        });
+        const text = await response.text();
+        const clipped = text.length > 10000 ? `${text.slice(0, 10000)}...` : text;
+        return `Fetch ${response.status}:\n${clipped}`;
       },
     },
 

@@ -3,10 +3,10 @@ import path from "node:path";
 import { gitignoreMatches, parseGitignore, type IgnoreScope } from "./gitignore.js";
 import { executeLocalFilesystemTool, MAX_WORKSPACE_FILE_BYTES } from "../local-filesystem.js";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "desktop-dist", "release", "coverage", ".automaton", "build", ".ssh", ".gnupg"]);
+export const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "desktop-dist", "release", "coverage", ".automaton", "build", ".ssh", ".gnupg"]);
 const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".md", ".css", ".html", ".yml", ".yaml"]);
-const LOCKFILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json"]);
-const SECRET_NAME = /^(?:\.env(?:\..*)?|wallet\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|p12))$/i;
+export const LOCKFILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json"]);
+export const SECRET_NAME = /^(?:\.env(?:\..*)?|wallet\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|p12))$/i;
 const MAX_FILES = 300;
 const MAX_DEPTH = 6;
 

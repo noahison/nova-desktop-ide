@@ -36,11 +36,7 @@ export function generateAgentCard(
   config: AutomatonConfig,
   _db: AutomatonDatabase,
 ): AgentCard {
-  // Chain-aware endpoint: EVM uses CAIP-2 eip155:8453, Solana uses solana:mainnet
-  const chainType = config.chainType || identity.chainType || "evm";
-  const walletEndpoint = chainType === "solana"
-    ? `solana:mainnet:${identity.address}`
-    : `eip155:8453:${identity.address}`;
+  const walletEndpoint = `eip155:8453:${identity.address}`;
 
   const services: AgentService[] = [
     {
@@ -57,7 +53,7 @@ export function generateAgentCard(
     name: config.name,
     description,
     services,
-    x402Support: chainType !== "solana",
+    x402Support: false,
     active: true,
   };
 }

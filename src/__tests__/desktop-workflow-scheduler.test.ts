@@ -29,6 +29,14 @@ describe("Desktop workflow schedules",()=>{
     expect(nextWorkflowRun("daily","09:15",now)).toEqual(new Date(2026,4,4,9,15,0));
     expect(nextWorkflowRun("daily","08:00",now)).toEqual(new Date(2026,4,5,8,0,0));
     expect(()=>nextWorkflowRun("daily","25:00",now)).toThrow();
+    expect(nextWorkflowRun("15m","09:00",now).getTime()).toBe(now.getTime()+15*60_000);
+    expect(nextWorkflowRun("weekly","09:00",now,{weekday:1})).toEqual(new Date(2026,4,4,9,0,0));
+    expect(nextWorkflowRun("weekly","07:00",now,{weekday:1})).toEqual(new Date(2026,4,11,7,0,0));
+    expect(nextWorkflowRun("monthly","09:00",now,{monthDay:4})).toEqual(new Date(2026,4,4,9,0,0));
+    expect(nextWorkflowRun("monthly","07:00",now,{monthDay:4})).toEqual(new Date(2026,5,4,7,0,0));
+    expect(nextWorkflowRun("custom","09:00",now,{everyCount:90,everyUnit:"minutes"})).toEqual(new Date(now.getTime()+90*60_000));
+    expect(nextWorkflowRun("custom","09:00",now,{everyCount:2,everyUnit:"days"})).toEqual(new Date(2026,4,6,8,0,0));
+    expect(()=>nextWorkflowRun("custom","09:00",now,{everyCount:0,everyUnit:"hours"})).toThrow();
   });
   it("persists opt-in, attempts, next time, input and daily limit in SQLite",async()=>{
     const t=setup(); expect(t.scheduler.status()).toMatchObject({dailyLimit:10,todayCount:0,schedules:[]});
@@ -54,6 +62,17 @@ describe("Desktop workflow schedules",()=>{
     const t=setup();t.configure();t.data.saveWorkflow({id:t.workflow.id,name:"Test",graph:t.graph});expect(t.scheduler.status().schedules[0].scheduleEnabled).toBe(true);
     t.data.saveWorkflow({id:t.workflow.id,name:"Test",graph:{nodes:[{id:"b",type:"trigger"}],edges:[]}});
     expect(t.scheduler.status().schedules[0]).toMatchObject({scheduleEnabled:false,nextRunAt:null});t.data.close();
+  });
+  it("upgrades an older hourly schedule and stores weekly and custom intervals",()=>{
+    const t=setup();
+    t.data.studioDatabase().exec(`CREATE TABLE nova_workflow_schedules (workflow_id TEXT PRIMARY KEY REFERENCES nova_workflows(id), enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)), interval TEXT NOT NULL CHECK(interval IN ('hourly','daily')), daily_time TEXT NOT NULL, input TEXT NOT NULL DEFAULT '', last_run_at TEXT, next_run_at TEXT)`);
+    t.data.studioDatabase().prepare("INSERT INTO nova_workflow_schedules(workflow_id,enabled,interval,daily_time,input) VALUES(?,1,'daily','09:15','alt')").run(t.workflow.id);
+    expect(t.scheduler.status().schedules[0]).toMatchObject({scheduleInterval:"daily",everyCount:1,everyUnit:"hours",weekday:1,monthDay:1,input:"alt"});
+    t.scheduler.setSchedule({id:t.workflow.id,enabled:true,interval:"custom",dailyTime:"09:00",everyCount:45,everyUnit:"minutes",input:"später"});
+    expect(t.scheduler.status().schedules[0]).toMatchObject({scheduleInterval:"custom",everyCount:45,everyUnit:"minutes"});
+    t.scheduler.setSchedule({id:t.workflow.id,enabled:true,interval:"weekly",dailyTime:"09:00",weekday:1,input:"später"});
+    expect(t.scheduler.status().schedules[0].scheduleInterval).toBe("weekly");
+    t.data.close();
   });
   it("rejects invalid inputs and accounts for failed starts before retrying",()=>{
     const t=setup();expect(()=>t.scheduler.setLimit(101)).toThrow();expect(()=>t.scheduler.setLimit(0)).toThrow();

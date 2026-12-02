@@ -226,10 +226,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   return <RuntimeContext.Provider value={{ snapshot, notice, busy, choose, setup, decide, configureGpu, configureModel }}>{children}</RuntimeContext.Provider>;
 }
 
-function useRuntime(): RuntimeContextValue {
+export function useRuntime(): RuntimeContextValue {
   const value = useContext(RuntimeContext);
   if (!value) throw new Error("RuntimeProvider missing");
   return value;
+}
+
+export function useOptionalRuntime(): RuntimeContextValue | null {
+  return useContext(RuntimeContext);
 }
 
 export function RuntimeSwitch() {
@@ -247,7 +251,7 @@ export function RuntimeSwitch() {
             aria-selected={mode === value}
             data-testid={`runtime-toggle-${value}`}
             disabled={!snapshot || busy || (snapshot.switchable === false && mode !== value)}
-            title={snapshot && !snapshot.switchable ? t("runtime.locked") : t("runtime.noFallback")}
+            title={snapshot && !snapshot.switchable ? t("runtime.locked") : value === "local" ? t("runtime.localHint") : t("runtime.byokHint")}
             onClick={() => choose(value)}
             className={`px-2 font-mono text-[10px] tracking-wide ${mode === value ? "bg-amber text-page" : "text-ink-3 hover:bg-raised hover:text-ink"}`}
           >

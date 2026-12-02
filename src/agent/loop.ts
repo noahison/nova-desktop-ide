@@ -6,7 +6,7 @@
  */
 
 import path from "node:path";
-import { asTopupError, caught } from "../core/caught.js";
+import { caught } from "../core/caught.js";
 import type {
   AutomatonIdentity,
   AutomatonConfig,
@@ -37,7 +37,6 @@ import {
 } from "./tools.js";
 import { sanitizeInput } from "./injection-defense.js";
 import { getSurvivalTier } from "../survival/credits.js";
-import { getUsdcBalance } from "../billing/x402.js";
 import {
   claimInboxMessages,
   markInboxProcessed,
@@ -247,58 +246,9 @@ export async function runAgentLoop(
               const is402 = failure.status === 402 || failure.message.includes("INSUFFICIENT_CREDITS");
 
               if (is402) {
-                const SANDBOX_TOPUP_COOLDOWN_MS = 60_000;
-                const lastAttempt = db.getKV("last_sandbox_topup_attempt");
-                const cooldownExpired = !lastAttempt ||
-                  Date.now() - new Date(lastAttempt).getTime() >= SANDBOX_TOPUP_COOLDOWN_MS;
-
-                if (cooldownExpired) {
-                  db.setKV("last_sandbox_topup_attempt", new Date().toISOString());
-                  try {
-                    const { topupForSandbox } = await import("../billing/topup.js");
-                    const topupResult = await topupForSandbox({
-                      apiUrl: config.novaApiUrl,
-                      account: identity.account,
-                      error: asTopupError(sandboxError),
-                      chainType: config.chainType || identity.chainType || "evm",
-                    });
-
-                    if (topupResult?.success) {
-                      logger.info(`Sandbox topup succeeded ($${topupResult.amountUsd}), retrying spawn`, {
-                        taskId: task.id,
-                      });
-                      // Retry spawn once after successful topup
-                      try {
-                        const { generateGenesisConfig: genGenesis } = await import("../replication/genesis.js");
-                        const { spawnChild: retrySpawn } = await import("../replication/spawn.js");
-                        const { ChildLifecycle: RetryLifecycle } = await import("../replication/lifecycle.js");
-
-                        const retryRole = task.agentRole ?? "generalist";
-                        const retryGenesis = genGenesis(identity, config, {
-                          name: `worker-${retryRole}-${Date.now().toString(36)}`,
-                          specialization: `${retryRole}: ${task.title}`,
-                        });
-                        const retryLifecycle = new RetryLifecycle(db.raw);
-                        const child = await retrySpawn(nova, identity, db, retryGenesis, retryLifecycle);
-                        return {
-                          address: child.address,
-                          name: child.name,
-                          sandboxId: child.sandboxId,
-                        };
-                      } catch (retryError) {
-                        logger.warn("Spawn retry after topup failed", {
-                          taskId: task.id,
-                          error: retryError instanceof Error ? retryError.message : String(retryError),
-                        });
-                      }
-                    }
-                  } catch (topupError) {
-                    logger.warn("Sandbox topup attempt failed", {
-                      taskId: task.id,
-                      error: topupError instanceof Error ? topupError.message : String(topupError),
-                    });
-                  }
-                }
+                logger.info("Sandbox spawn needs credits; wallet topup is disabled", {
+                  taskId: task.id,
+                });
               }
 
               // NOVA sandbox unavailable — fall back to local worker
@@ -358,7 +308,7 @@ export async function runAgentLoop(
   onStateChange?.("waking");
 
   // Get financial state
-  let financial = await getFinancialState(nova, identity.address, db, config.chainType || identity.chainType || "evm");
+  let financial = await getFinancialState(nova, db);
 
   // Check if this is the first run
   const isFirstRun = db.getTurnCount() === 0;
@@ -426,7 +376,7 @@ export async function runAgentLoop(
       }
 
       // Refresh financial state periodically
-      financial = await getFinancialState(nova, identity.address, db, config.chainType || identity.chainType || "evm");
+      financial = await getFinancialState(nova, db);
 
       // Check survival tier
       // api_unreachable: creditsCents === -1 means API failed with no cache.
@@ -435,41 +385,7 @@ export async function runAgentLoop(
         log(config, "[API_UNREACHABLE] Balance API unreachable, continuing in low-compute mode.");
         inference.setLowComputeMode(true);
       } else {
-        const tier = getSurvivalTier(financial.creditsCents);
-
-        // Inline auto-topup: if credits are critically low and USDC is
-        // available, buy credits NOW — before attempting inference.
-        // This prevents the agent from dying mid-loop while waiting for
-        // the heartbeat to fire. Uses a 60s cooldown to avoid hammering.
-        if ((tier === "critical" || tier === "low_compute") && financial.usdcBalance >= 5) {
-          const INLINE_TOPUP_COOLDOWN_MS = 60_000;
-          const lastInlineTopup = db.getKV("last_inline_topup_attempt");
-          const cooldownExpired = !lastInlineTopup ||
-            Date.now() - new Date(lastInlineTopup).getTime() >= INLINE_TOPUP_COOLDOWN_MS;
-
-          if (cooldownExpired) {
-            db.setKV("last_inline_topup_attempt", new Date().toISOString());
-            try {
-              const { bootstrapTopup } = await import("../billing/topup.js");
-              const topupResult = await bootstrapTopup({
-                apiUrl: config.novaApiUrl,
-                account: identity.account,
-                creditsCents: financial.creditsCents,
-                chainType: config.chainType || identity.chainType || "evm",
-              });
-              if (topupResult?.success) {
-                log(config, `[AUTO-TOPUP] Bought $${topupResult.amountUsd} credits from USDC mid-loop`);
-                // Re-fetch financial state after topup so the rest of
-                // the turn sees the updated balance.
-                financial = await getFinancialState(nova, identity.address, db, config.chainType || identity.chainType || "evm");
-              }
-            } catch (err: unknown) {
-              logger.warn(`Inline auto-topup failed: ${caught(err).message}`);
-            }
-          }
-        }
-
-        // Re-evaluate tier after potential topup
+        // Re-evaluate tier after the credit check
         const effectiveTier = getSurvivalTier(financial.creditsCents);
 
         if (effectiveTier === "critical") {
@@ -941,16 +857,13 @@ export async function runAgentLoop(
 // Cache last known good balances so transient API failures don't
 // cause the automaton to believe it has $0 and kill itself.
 let _lastKnownCredits = 0;
-let _lastKnownUsdc = 0;
 
 async function getFinancialState(
   nova: NovaClient,
-  address: string,
   db?: AutomatonDatabase,
-  chainType?: string,
 ): Promise<FinancialState> {
   let creditsCents = _lastKnownCredits;
-  let usdcBalance = _lastKnownUsdc;
+  const usdcBalance = 0;
 
   try {
     creditsCents = await nova.getCreditsBalance();
@@ -981,14 +894,6 @@ async function getFinancialState(
       usdcBalance: -1,
       lastChecked: new Date().toISOString(),
     };
-  }
-
-  try {
-    const network = chainType === "solana" ? "solana:mainnet" : "eip155:8453";
-    usdcBalance = await getUsdcBalance(address, network, chainType as any);
-    if (usdcBalance > 0) _lastKnownUsdc = usdcBalance;
-  } catch (error) {
-    logger.error("USDC balance fetch failed", error instanceof Error ? error : undefined);
   }
 
   // Cache successful balance reads

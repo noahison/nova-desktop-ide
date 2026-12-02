@@ -4,6 +4,7 @@ import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost } from "@/lib/api";
 import { GpuAcceleration, parseGpuView, type GpuPreference, type GpuView } from "@/components/nova/GpuAcceleration";
 import { LocalModelChoices, parseModels, type ModelOption } from "@/components/nova/LocalModelChoices";
+import { useOptionalRuntime } from "@/components/nova/RuntimeControls";
 import { btn } from "@/components/nova/primitives";
 import { useMode } from "@/lib/mode";
 import { BUDGET_CHANGED_EVENT, formatUsd, parseBudget } from "@/lib/budget";
@@ -136,9 +137,57 @@ function LocalGpuSettings() {
   );
 }
 
+function parseRagEnabled(value: unknown): boolean | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const enabled = (value as { enabled?: unknown }).enabled;
+  return typeof enabled === "boolean" ? enabled : null;
+}
+
+function WorkspaceRagSetting() {
+  const { t } = useTranslation();
+  const [enabled, setEnabled] = useState(false);
+  const [error, setError] = useState("");
+  const touched = useRef(false);
+  useEffect(() => {
+    let live = true;
+    apiGet<unknown>("/code/rag").then((body) => {
+      const parsed = parseRagEnabled(body);
+      if (live && !touched.current && parsed !== null) setEnabled(parsed);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  async function toggle() {
+    const next = !enabled;
+    touched.current = true;
+    setEnabled(next);
+    try {
+      const saved = parseRagEnabled(await apiPost("/code/rag", { enabled: next }));
+      if (saved === null) throw new Error("invalid");
+      setEnabled(saved);
+      setError("");
+    } catch (toggleError) {
+      setEnabled(!next);
+      setError(errorText(toggleError) || t("settings.changeFailed"));
+    }
+  }
+  return (
+    <div className="border-b border-line px-4 py-4" data-testid="settings-rag">
+      <h2 className="text-[13px] font-medium text-ink">{t("settings.ragTitle")}</h2>
+      <p className="mt-1 text-[13px] leading-5 text-ink-body">{t("settings.ragBody")}</p>
+      <label className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
+        <input type="checkbox" data-testid="settings-rag-toggle" checked={enabled} onChange={() => void toggle()} />
+        {t("settings.ragToggle")}
+      </label>
+      {error ? <p role="alert" className="mt-2 text-[13px] text-err">{error}</p> : null}
+    </div>
+  );
+}
+
 function SettingsView() {
   const { t } = useTranslation();
   const { isPro } = useMode();
+  const runtime = useOptionalRuntime();
+  const localAi = runtime?.snapshot?.mode === "local";
   const cache = useQueryClient();
   const configQuery = useDesktopConfig();
   const hydrated = useRef(false);
@@ -208,6 +257,7 @@ function SettingsView() {
         <button type="button" className={`${btn.ghost} mt-3`} onClick={() => void apiPost("/inference/setup-choice", { choice: "prompt" })}>{t("settings.localSetup")}</button>
         <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.localSetupHint")}</p>
       </header>
+      <WorkspaceRagSetting />
       <div className="grid min-[1100px]:grid-cols-2 min-[1100px]:items-start">
       <LocalGpuSettings />
       <div>
@@ -261,7 +311,13 @@ function SettingsView() {
           <div id="tour-provider">
             <Row>
               <h2 className="text-[13px] font-medium text-ink">{t("settings.provider")}</h2>
-              <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.modeHint")} {t("settings.byokNote")}</p>
+              <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.modeHint")} {localAi ? "" : t("settings.byokNote")}</p>
+              {localAi ? (
+                <div className="mt-3 space-y-3">
+                  <p className="text-[13px] leading-5 text-ink-2">{t("settings.localInstead")}</p>
+                  <p id="tour-pricing" className="text-[13px] leading-5 text-ink-2">{t("settings.localCosts")}</p>
+                </div>
+              ) : (<>
               {!config ? <p role="status" className="mt-3 text-[13px] text-ink-body">{message || t("settings.loadingPro")}</p> : (
                 <form onSubmit={save} className="mt-3 space-y-3">
                   <p className="text-[13px] text-ink-2">{config.secureStorageAvailable ? t("settings.securePro") : t("settings.insecurePro")} {config.keySource === "environment" && t("settings.envKey")}</p>
@@ -284,6 +340,7 @@ function SettingsView() {
                   <span role="status" className="ml-3 text-[13px] text-ink-2">{message}</span>
                 </form>
               )}
+              </>)}
             </Row>
           </div>
           <BackgroundStatus />

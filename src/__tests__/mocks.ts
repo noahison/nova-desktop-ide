@@ -214,12 +214,12 @@ export class MockNovaClient implements NovaClient {
 
   async registerAutomaton(_params: {
     automatonId: string;
-    automatonAddress: import("viem").Address;
-    creatorAddress: import("viem").Address;
+    automatonAddress: string;
+    creatorAddress: string;
     name: string;
     bio?: string;
     genesisPromptHash?: `0x${string}`;
-    account: import("viem").PrivateKeyAccount;
+    account?: import("viem").PrivateKeyAccount;
     nonce?: string;
   }): Promise<{ automaton: Record<string, unknown> }> {
     return { automaton: {} };

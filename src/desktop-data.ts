@@ -149,6 +149,10 @@ export class DesktopData {
   setCodeWorkspace(root: string) { return this.repositories().preferences.setCodeWorkspace(root); }
   projectContext() { return this.repositories().preferences.projectContext(); }
   setProjectContext(paths: unknown) { return this.repositories().preferences.setProjectContext(paths); }
+  workspaceRag() { return this.repositories().preferences.workspaceRag(); }
+  setWorkspaceRag(enabled: unknown) { return this.repositories().preferences.setWorkspaceRag(enabled); }
+  /** Shared SQLite connection for the local workspace chunk index. */
+  indexDatabase(): Database.Database { return this.database().raw; }
 
   tasks() { return this.repositories().runtime.tasks(); }
   audit() { return this.repositories().runtime.audit(); }

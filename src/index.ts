@@ -7,11 +7,8 @@
  * the heartbeat daemon + agent loop.
  */
 
-import fs from "fs";
 import { caught } from "./core/caught.js";
-import path from "path";
-import { getWallet, getAutomatonDir } from "./identity/wallet.js";
-import { provision, loadApiKeyFromConfig } from "./identity/provision.js";
+import { getAutomatonDir, getOrCreateLocalAgentId, loadApiKeyFromConfig } from "./paths.js";
 import { loadConfig, resolvePath } from "./config.js";
 import { createDatabase } from "./state/database.js";
 import { createNovaClient } from "./runtime/client.js";
@@ -34,7 +31,6 @@ import type { AutomatonIdentity, AgentState, Skill, SocialClientInterface } from
 import { DEFAULT_TREASURY_POLICY } from "./types.js";
 import { createLogger, setGlobalLogLevel, StructuredLogger } from "./observability/logger.js";
 import { prettySink } from "./observability/pretty-sink.js";
-import { bootstrapTopup } from "./billing/topup.js";
 import { randomUUID } from "crypto";
 import { keccak256, toHex } from "viem";
 
@@ -86,34 +82,14 @@ commands are disabled in this local CLI.
   }
 
   if (args.includes("--init")) {
-    // Read chain type from genesis.json if written by parent during spawn
-    let initChainType: import("./identity/chain.js").ChainType | undefined;
-    try {
-      const genesisPath = path.join(getAutomatonDir(), "genesis.json");
-      if (fs.existsSync(genesisPath)) {
-        const genesis = JSON.parse(fs.readFileSync(genesisPath, "utf-8"));
-        initChainType = genesis.chainType;
-      }
-    } catch {}
-    const { chainIdentity, isNew } = await getWallet(initChainType);
+    const { address, isNew } = getOrCreateLocalAgentId();
     logger.info(
       JSON.stringify({
-        address: chainIdentity.address,
+        address,
         isNew,
         configDir: getAutomatonDir(),
       }),
     );
-    process.exit(0);
-  }
-
-  if (args.includes("--provision")) {
-    try {
-      const result = await provision();
-      logger.info(JSON.stringify(result));
-    } catch (err: unknown) {
-      logger.error(`Provision failed: ${caught(err).message}`);
-      process.exit(1);
-    }
     process.exit(0);
   }
 
@@ -205,9 +181,6 @@ async function run(): Promise<void> {
     config = await runSetupWizard();
   }
 
-  // Load wallet (chain-aware)
-  const { account, chainIdentity, chainType: walletChainType } = await getWallet();
-  const resolvedChainType = config.chainType || walletChainType || "evm";
   const apiKey = config.novaApiKey || loadApiKeyFromConfig();
   if (!apiKey) {
     logger.error("No API key found. Run: automaton --provision");
@@ -225,24 +198,19 @@ async function run(): Promise<void> {
     db.setIdentity("createdAt", createdAt);
   }
 
-  // Build identity (chain-aware)
   const identity: AutomatonIdentity = {
     name: config.name,
-    address: chainIdentity.address,
-    account,
+    address: config.walletAddress,
     creatorAddress: config.creatorAddress,
     sandboxId: config.sandboxId,
     apiKey,
     createdAt,
-    chainType: resolvedChainType,
-    chainIdentity,
   };
 
   // Store identity in DB
   db.setIdentity("name", config.name);
-  db.setIdentity("address", chainIdentity.address);
+  db.setIdentity("address", config.walletAddress);
   db.setIdentity("creator", config.creatorAddress);
-  db.setIdentity("chainType", resolvedChainType);
   db.setIdentity("sandbox", config.sandboxId);
   const storedAutomatonId = db.getIdentity("automatonId");
   const automatonId = storedAutomatonId || config.sandboxId || randomUUID();
@@ -266,14 +234,11 @@ async function run(): Promise<void> {
         : undefined;
       await nova.registerAutomaton({
         automatonId,
-        automatonAddress: chainIdentity.address,
+        automatonAddress: config.walletAddress,
         creatorAddress: config.creatorAddress,
         name: config.name,
         bio: config.creatorMessage || "",
         genesisPromptHash,
-        account,
-        chainType: resolvedChainType,
-        chainIdentity,
       });
       db.setIdentity("novaRegistrationStatus", "registered");
       logger.info(`[${new Date().toISOString()}] Automaton identity registered.`);
@@ -312,10 +277,9 @@ async function run(): Promise<void> {
     logger.info(`[${new Date().toISOString()}] Ollama backend: ${ollamaBaseUrl}`);
   }
 
-  // Create social client (chain-aware: pass ChainIdentity for Solana signing)
   let social: SocialClientInterface | undefined;
-  if (config.socialRelayUrl) {
-    social = createSocialClient(config.socialRelayUrl, resolvedChainType === "solana" ? chainIdentity : account);
+  if (config.socialRelayUrl && identity.account) {
+    social = createSocialClient(config.socialRelayUrl, identity.account);
     logger.info(`[${new Date().toISOString()}] Social relay: ${config.socialRelayUrl}`);
   }
 
@@ -346,38 +310,6 @@ async function run(): Promise<void> {
     logger.info(`[${new Date().toISOString()}] State repo initialized.`);
   } catch (err: unknown) {
     logger.warn(`[${new Date().toISOString()}] State repo init failed: ${caught(err).message}`);
-  }
-
-  // Bootstrap topup: buy minimum credits ($5) from USDC so the agent can start.
-  // The agent decides larger topups itself via the topup_credits tool.
-  try {
-    let bootstrapTimer: ReturnType<typeof setTimeout>;
-    const bootstrapTimeout = new Promise<null>((_, reject) => {
-      bootstrapTimer = setTimeout(() => reject(new Error("bootstrap topup timed out")), 15_000);
-    });
-    try {
-      await Promise.race([
-        (async () => {
-          const creditsCents = await nova.getCreditsBalance().catch(() => 0);
-          const topupResult = await bootstrapTopup({
-            apiUrl: config.novaApiUrl,
-            account,
-            creditsCents,
-            chainType: resolvedChainType,
-          });
-          if (topupResult?.success) {
-            logger.info(
-              `[${new Date().toISOString()}] Bootstrap topup: +$${topupResult.amountUsd} credits from USDC`,
-            );
-          }
-        })(),
-        bootstrapTimeout,
-      ]);
-    } finally {
-      clearTimeout(bootstrapTimer!);
-    }
-  } catch (err: unknown) {
-    logger.warn(`[${new Date().toISOString()}] Bootstrap topup skipped: ${caught(err).message}`);
   }
 
   // Start heartbeat daemon (Phase 1.1: DurableScheduler)

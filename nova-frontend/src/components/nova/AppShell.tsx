@@ -12,38 +12,42 @@ import { useMode, type Mode } from "@/lib/mode";
 import { NAV, findNav, type NavItem } from "@/lib/nav";
 import { Kbd } from "@/components/nova/primitives";
 import LanguageSelect from "@/components/LanguageSelect";
-import { RuntimeProvider, RuntimeSetup, RuntimeSwitch, LocalWelcome } from "@/components/nova/RuntimeControls";
+import { RuntimeProvider, RuntimeSetup, RuntimeSwitch, LocalWelcome, useRuntime } from "@/components/nova/RuntimeControls";
 
 const ACTIVITY = ["dashboard", "chat", "code", "automation", "monitor"] as const;
 
 function ModeSwitch() {
   const { t } = useTranslation();
   const { mode, setMode, loading, error } = useMode();
-  const opts: { value: Mode; label: string; mark: string }[] = [
-    { value: "simple", label: t("shell.simple"), mark: "S" },
-    { value: "pro", label: t("shell.pro"), mark: "P" },
+  const opts: { value: Mode; label: string }[] = [
+    { value: "simple", label: t("shell.simple") },
+    { value: "pro", label: t("shell.pro") },
   ];
   return (
-    <div className="grid grid-cols-2 border-t border-line" data-testid="mode-toggle" role="tablist" aria-label={t("shell.modeLabel")}>
-      {opts.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="tab"
-          aria-selected={mode === o.value}
-          aria-label={o.label}
-          data-testid={`mode-toggle-${o.value}`}
-          onClick={() => setMode(o.value)}
-          disabled={loading}
-          title={error ?? o.label}
-          className={cn(
-            "h-7 font-mono text-[10px] tracking-wide transition-colors",
-            mode === o.value ? "bg-amber text-page" : "text-ink-3 hover:bg-raised hover:text-ink",
-          )}
-        >
-          {o.mark}
-        </button>
-      ))}
+    <div className="border-t border-line px-2 py-2">
+      <p className="mb-1 text-[11px] font-medium text-ink-2">{t("shell.modeLabel")}</p>
+      <div className="grid grid-cols-2 overflow-hidden rounded-md border border-line" data-testid="mode-toggle" role="tablist" aria-label={t("shell.modeLabel")}>
+        {opts.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="tab"
+            aria-selected={mode === o.value}
+            aria-label={o.label}
+            data-testid={`mode-toggle-${o.value}`}
+            onClick={() => setMode(o.value)}
+            disabled={loading}
+            title={error ?? (o.value === "pro" ? t("shell.modePro") : t("shell.modeSimple"))}
+            className={cn(
+              "h-8 px-1 text-[12px] transition-colors",
+              mode === o.value ? "bg-amber text-page" : "text-ink-2 hover:bg-raised hover:text-ink",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-[12px] leading-4 text-ink-2">{mode === "pro" ? t("shell.modePro") : t("shell.modeSimple")}</p>
     </div>
   );
 }
@@ -54,28 +58,38 @@ function ActivityButton({ id }: { id: string }) {
   if (!item) return null;
   const Icon = item.icon;
   const label = t(`nav.${item.id}`);
+  const hint = t(`nav.${item.id}Hint`);
   return (
     <NavLink
       to={item.path}
       end={item.path === "/"}
       data-testid={`nav-${item.id}`}
       aria-label={label}
-      title={label}
+      title={hint}
       className={({ isActive }) =>
         cn(
-          "grid h-10 w-12 place-items-center border-l-2 transition-colors",
-          isActive ? "border-amber bg-amber-dim text-amber" : "border-transparent text-ink-3 hover:bg-raised hover:text-ink",
+          "flex h-10 items-center gap-2 border-l-2 px-2 transition-colors",
+          isActive ? "border-amber bg-amber-dim text-amber" : "border-transparent text-ink-2 hover:bg-raised hover:text-ink",
         )
       }
     >
-      <Icon className="size-[18px]" strokeWidth={1.6} />
+      <Icon className="size-[18px] shrink-0" strokeWidth={1.6} />
+      <span className="truncate text-[12px]">{label}</span>
     </NavLink>
   );
 }
 
 function HomeMark() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const label = t("shell.home");
+  const goHome = (event: { preventDefault(): void; metaKey: boolean; ctrlKey: boolean; altKey: boolean; button: number }) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    navigate("/");
+    const main = document.querySelector<HTMLElement>("[data-testid='main-content']");
+    if (main) main.scrollTop = 0;
+  };
   return (
     <NavLink
       to="/"
@@ -83,14 +97,16 @@ function HomeMark() {
       aria-label={label}
       title={label}
       data-testid="nav-home"
+      onClick={goHome}
       className={({ isActive }) =>
         cn(
-          "grid h-9 place-items-center border-b font-mono text-[11px] tracking-widest transition-colors",
-          isActive ? "border-amber bg-amber-dim text-amber" : "border-line text-ink-3 hover:bg-raised hover:text-ink",
+          "flex h-10 items-center gap-2 border-b px-2 text-[12px] transition-colors",
+          isActive ? "border-amber bg-amber-dim text-amber" : "border-line text-ink-2 hover:bg-raised hover:text-ink",
         )
       }
     >
-      N
+      <span className="grid size-[18px] shrink-0 place-items-center font-mono text-[11px] tracking-widest" aria-hidden="true">N</span>
+      <span className="truncate">{t("shell.nova")}</span>
     </NavLink>
   );
 }
@@ -98,7 +114,7 @@ function HomeMark() {
 function ActivityBar() {
   const { error } = useMode();
   return (
-    <aside id="tour-mode" className="flex h-screen w-12 flex-col border-r border-line bg-panel" data-testid="sidebar">
+    <aside id="tour-mode" className="flex h-screen w-[12.5rem] flex-col border-r border-line bg-panel" data-testid="sidebar">
       <HomeMark />
       <nav className="flex flex-1 flex-col" aria-label="NOVA">
         {ACTIVITY.map((id) => <ActivityButton key={id} id={id} />)}
@@ -196,6 +212,7 @@ function HeaderModeSwitch() {
           type="button"
           aria-pressed={mode === option.value}
           disabled={loading}
+          title={option.value === "pro" ? t("shell.modePro") : t("shell.modeSimple")}
           onClick={() => setMode(option.value)}
           className={cn(
             "px-2.5 font-mono text-[10px] tracking-wide",
@@ -212,10 +229,14 @@ function HeaderModeSwitch() {
 function TopBar({ onSearch }: { onSearch: () => void }) {
   const { t, i18n } = useTranslation();
   const { pathname } = useLocation();
+  const { isPro } = useMode();
+  const { snapshot } = useRuntime();
   const current = findNav(pathname);
   const shortcut = i18n.language.startsWith("en") ? "Ctrl+K" : "Strg+K";
+  const runtimeHint = snapshot?.mode === "local" ? t("runtime.localHint") : snapshot?.mode === "byok" ? t("runtime.byokHint") : t("runtime.chooseHint");
   return (
-    <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line bg-page px-3" data-testid="top-bar">
+    <header className="shrink-0 border-b border-line bg-page" data-testid="top-bar">
+      <div className="flex h-9 items-center justify-between gap-3 px-3">
       <span className="truncate text-[13px] text-ink" data-testid="breadcrumb-current">{current ? t(`nav.${current.id}`) : t("shell.notFoundCrumb")}</span>
       <div className="flex items-center gap-1.5">
         <HeaderModeSwitch />
@@ -231,6 +252,8 @@ function TopBar({ onSearch }: { onSearch: () => void }) {
         </button>
         <LanguageSelect />
       </div>
+      </div>
+      <p className="px-3 pb-2 text-[12px] leading-4 text-ink-2" data-testid="mode-explainer">{isPro ? t("shell.modePro") : t("shell.modeSimple")} · {runtimeHint}</p>
     </header>
   );
 }
@@ -255,7 +278,7 @@ export default function AppShell() {
   const fullBleed = pathname.startsWith("/automation") || pathname.startsWith("/code") || pathname.startsWith("/settings") || chatLayout;
   return (
     <RuntimeProvider>
-    <div className="grid h-screen grid-cols-[48px_minmax(0,1fr)] overflow-hidden bg-page text-ink">
+    <div className="grid h-screen grid-cols-[12.5rem_minmax(0,1fr)] overflow-hidden bg-page text-ink">
       <ActivityBar />
       <div className="flex min-w-0 flex-col overflow-hidden">
         <TopBar onSearch={() => setPaletteOpen(true)} />

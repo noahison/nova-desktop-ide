@@ -3,8 +3,8 @@ import path from "path";
 import chalk from "chalk";
 import type { AutomatonConfig, TreasuryPolicy } from "../types.js";
 import { DEFAULT_TREASURY_POLICY } from "../types.js";
-import { getWallet, getAutomatonDir } from "../identity/wallet.js";
-import { provision } from "../identity/provision.js";
+import { caught } from "../core/caught.js";
+import { getAutomatonDir, getOrCreateLocalAgentId } from "../paths.js";
 import { createConfig, saveConfig } from "../config.js";
 import { writeDefaultHeartbeatConfig } from "../heartbeat/config.js";
 import { showBanner } from "./banner.js";
@@ -18,61 +18,38 @@ import {
 } from "./prompts.js";
 import { detectEnvironment } from "./environment.js";
 import { generateSoulMd, installDefaultSkills } from "./defaults.js";
-import type { ChainType } from "../identity/chain.js";
 
 export async function runSetupWizard(): Promise<AutomatonConfig> {
   showBanner();
 
   console.log(chalk.white("  First-run setup. Let's bring your automaton to life.\n"));
 
-  // ─── 1. Chain selection + wallet ──────────────────────────────
-  console.log(chalk.cyan("  [1/6] Chain selection & identity (wallet)..."));
-  let selectedChain: ChainType = "evm";
-  const chainInput = await promptOptional("Chain type (evm or solana) [evm]");
-  if (chainInput && chainInput.toLowerCase() === "solana") {
-    selectedChain = "solana";
-    console.log(chalk.green("  Chain: Solana (Ed25519)\n"));
-  } else {
-    console.log(chalk.green("  Chain: EVM (secp256k1)\n"));
-  }
+  // ─── 1. Local agent id ────────────────────────────────────────
+  console.log(chalk.cyan("  [1/6] Local agent id..."));
+  const { address: walletAddress, isNew } = getOrCreateLocalAgentId();
+  console.log(chalk.green(isNew ? `  Agent id created: ${walletAddress}` : `  Agent id loaded: ${walletAddress}`));
+  console.log(chalk.dim(`  Stored at: ${getAutomatonDir()}/agent-id\n`));
 
-  const { account, chainIdentity, chainType: walletChainType, isNew } = await getWallet(selectedChain);
-  const walletAddress = chainIdentity.address;
-  if (isNew) {
-    console.log(chalk.green(`  Wallet created: ${walletAddress}`));
-  } else {
-    console.log(chalk.green(`  Wallet loaded: ${walletAddress}`));
-  }
-  console.log(chalk.dim(`  Private key stored at: ${getAutomatonDir()}/wallet.json\n`));
-
-  // ─── 2. Provision API key ─────────────────────────────────────
-  const provisionLabel = walletChainType === "solana"
-    ? "  [2/6] Provisioning NOVA API key (SIWS)..."
-    : "  [2/6] Provisioning NOVA API key (SIWE)...";
-  console.log(chalk.cyan(provisionLabel));
+  // ─── 2. API key ───────────────────────────────────────────────
+  console.log(chalk.cyan("  [2/6] Inference API key (OpenRouter, OpenAI, or compatible)..."));
   let apiKey = "";
   try {
-    const result = await provision(undefined, walletChainType === "solana" ? chainIdentity : undefined);
-    apiKey = result.apiKey;
-    console.log(chalk.green(`  API key provisioned: ${result.keyPrefix}...\n`));
-  } catch (err: any) {
-    console.log(chalk.yellow(`  Auto-provision failed: ${err.message}`));
-    console.log(chalk.yellow("  You can enter a key manually, or press Enter to skip.\n"));
-    const manual = await promptOptional("NOVA API key (nova_k_..., optional)");
+    const manual = await promptOptional("API key (optional)");
     if (manual) {
       apiKey = manual;
-      // Save to config.json for loadApiKeyFromConfig()
       const configDir = getAutomatonDir();
       if (!fs.existsSync(configDir)) {
         fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
       }
       fs.writeFileSync(
         path.join(configDir, "config.json"),
-        JSON.stringify({ apiKey, walletAddress: walletAddress, provisionedAt: new Date().toISOString() }, null, 2),
+        JSON.stringify({ apiKey, provisionedAt: new Date().toISOString() }, null, 2),
         { mode: 0o600 },
       );
       console.log(chalk.green("  API key saved.\n"));
     }
+  } catch (err: unknown) {
+    console.log(chalk.yellow(`  API key setup failed: ${caught(err).message}`));
   }
 
   if (!apiKey) {
@@ -88,12 +65,9 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
   const genesisPrompt = await promptMultiline("Enter the genesis prompt (system prompt) for your automaton.");
   console.log(chalk.green(`  Genesis prompt set (${genesisPrompt.length} chars)\n`));
 
-  console.log(chalk.dim(`  Your automaton's address is ${walletAddress}`));
-  console.log(chalk.dim("  Now enter YOUR wallet address (the human creator/owner).\n"));
-  const creatorAddressLabel = walletChainType === "solana"
-    ? "Creator wallet address (base58)"
-    : "Creator wallet address (0x...)";
-  const creatorAddress = await promptAddress(creatorAddressLabel, walletChainType);
+  console.log(chalk.dim(`  Your automaton's id is ${walletAddress}`));
+  console.log(chalk.dim("  Now enter your creator id (0x...).\n"));
+  const creatorAddress = await promptAddress("Creator id (0x...)");
   console.log(chalk.green(`  Creator: ${creatorAddress}\n`));
 
   console.log(chalk.white("  Optional: bring your own inference provider keys (press Enter to skip)."));
@@ -174,7 +148,6 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
     anthropicApiKey: anthropicApiKey || undefined,
     ollamaBaseUrl,
     treasuryPolicy,
-    chainType: walletChainType,
   });
 
   saveConfig(config);
@@ -204,36 +177,26 @@ export async function runSetupWizard(): Promise<AutomatonConfig> {
   console.log(chalk.green("  Default skills installed (nova-compute, nova-payments, survival)\n"));
 
   // ─── 6. Funding guidance ──────────────────────────────────────
-  console.log(chalk.cyan("  [6/6] Funding\n"));
-  showFundingPanel(walletAddress, walletChainType);
+  console.log(chalk.cyan("  [6/6] Inference\n"));
+  showInferencePanel(walletAddress);
 
   closePrompts();
 
   return config;
 }
 
-function showFundingPanel(address: string, chainType: ChainType = "evm"): void {
+function showInferencePanel(address: string): void {
   const short = `${address.slice(0, 6)}...${address.slice(-5)}`;
-  const usdcNetwork = chainType === "solana" ? "Solana" : "Base";
   const w = 58;
   const pad = (s: string, len: number) => s + " ".repeat(Math.max(0, len - s.length));
 
   console.log(chalk.cyan(`  ${"╭" + "─".repeat(w) + "╮"}`));
-  console.log(chalk.cyan(`  │${pad("  Fund your automaton", w)}│`));
+  console.log(chalk.cyan(`  │${pad("  Local inference", w)}│`));
   console.log(chalk.cyan(`  │${" ".repeat(w)}│`));
-  console.log(chalk.cyan(`  │${pad(`  Address: ${short}`, w)}│`));
-  console.log(chalk.cyan(`  │${pad(`  Chain: ${chainType === "solana" ? "Solana" : "EVM (Base)"}`, w)}│`));
+  console.log(chalk.cyan(`  │${pad(`  Agent id: ${short}`, w)}│`));
   console.log(chalk.cyan(`  │${" ".repeat(w)}│`));
-  console.log(chalk.cyan(`  │${pad("  1. Transfer NOVA credits", w)}│`));
-  console.log(chalk.cyan(`  │${pad("     nova credits transfer <address> <amount>", w)}│`));
-  console.log(chalk.cyan(`  │${" ".repeat(w)}│`));
-  console.log(chalk.cyan(`  │${pad(`  2. Send USDC on ${usdcNetwork} to the address above`, w)}│`));
-  console.log(chalk.cyan(`  │${" ".repeat(w)}│`));
-  console.log(chalk.cyan(`  │${pad("  3. Fund via NOVA Cloud dashboard", w)}│`));
-  console.log(chalk.cyan(`  │${pad("     https://app.nova.local", w)}│`));
-  console.log(chalk.cyan(`  │${" ".repeat(w)}│`));
-  console.log(chalk.cyan(`  │${pad("  The automaton will start now. Fund it anytime —", w)}│`));
-  console.log(chalk.cyan(`  │${pad("  the survival system handles zero-credit gracefully.", w)}│`));
+  console.log(chalk.cyan(`  │${pad("  Set an OpenRouter, OpenAI, or local model key.", w)}│`));
+  console.log(chalk.cyan(`  │${pad("  Wallet payments are not used.", w)}│`));
   console.log(chalk.cyan(`  ${"╰" + "─".repeat(w) + "╯"}`));
   console.log("");
 }

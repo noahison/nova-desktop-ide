@@ -3,6 +3,7 @@ import { CodingAgentError, runCodingAgent } from "../../coding/agent-loop.js";
 import { CodingGitError, commitGitWorkspace, draftCommitMessage, readGitWorkspace } from "../../coding/git-workspace.js";
 import { CodingCommandError, inspectWorkspaceCommand, runWorkspaceCommand, type CommandRisk } from "../../coding/terminal.js";
 import { collectProjectContext } from "../../coding/project-context.js";
+import type { WorkspaceIndexStatus } from "../../memory/workspace-indexer.js";
 import { CodingWorkspaceError, createProjectFile, deleteProjectFile, openWorkspace, readCodeFile, renameProjectFile, scanProjectTree, scanWorkspace, writeCodeFile } from "../../coding/workspace.js";
 import { badRequest } from "../../infrastructure/http/http-error.js";
 import { describeProviderError, problemBody } from "../../infrastructure/llm/provider-errors.js";
@@ -31,6 +32,27 @@ async function contextPreview(s: DesktopServices, root: string) {
   const paths = s.data.projectContext();
   const preview = await collectProjectContext(root, paths, s.data.dir);
   return { paths, tokens: preview.tokens, budget: preview.budget, files: preview.files, omitted: preview.omitted };
+}
+
+function scheduleIndex(s: DesktopServices, root: string): void {
+  void s.workspaceIndex().indexWorkspace(root).catch(() => undefined);
+}
+
+async function indexStatus(s: DesktopServices): Promise<WorkspaceIndexStatus> {
+  const indexer = s.workspaceIndex();
+  const stored = s.data.codeWorkspace();
+  if (!stored) return indexer.status();
+  try {
+    const root = await openWorkspace(stored, s.data.dir);
+    const status = indexer.status();
+    if (status.root !== root || status.state === "idle") {
+      scheduleIndex(s, root);
+      return { ...status, state: "indexing", root, files: status.root === root ? status.files : 0, chunks: status.root === root ? status.chunks : 0, message: undefined };
+    }
+    return status;
+  } catch (error) {
+    return { state: "error", root: null, files: 0, chunks: 0, message: workspaceMessage(error, "Arbeitsordner ungültig.") };
+  }
 }
 
 export function codeRoutes(s: DesktopServices): Route[] {
@@ -74,7 +96,9 @@ export function codeRoutes(s: DesktopServices): Route[] {
         try {
           const root = await openWorkspace(body.root, s.data.dir);
           s.data.log("Code-Agent: Arbeitsordner festgelegt.");
-          return s.data.setCodeWorkspace(root);
+          const saved = s.data.setCodeWorkspace(root);
+          void s.workspaceIndex().indexWorkspace(root).catch(() => undefined);
+          return saved;
         } catch (error) { throw badRequest(workspaceMessage(error, "Arbeitsordner abgelehnt.")); }
       },
     },
@@ -106,18 +130,27 @@ export function codeRoutes(s: DesktopServices): Route[] {
           const root = await codingRoot();
           if (action === "create") {
             if (typeof body.content !== "string") throw badRequest("Dateiinhalt fehlt.");
-            return createProjectFile(root, filePath, body.content, s.data.dir);
+            const created = await createProjectFile(root, filePath, body.content, s.data.dir);
+            scheduleIndex(s, root);
+            return created;
           }
           if (action === "write") {
             if (typeof body.content !== "string") throw badRequest("Dateiinhalt fehlt.");
             const written = await writeCodeFile(root, filePath, body.content, s.data.dir);
+            scheduleIndex(s, root);
             return { path: filePath, bytes: written.bytes };
           }
           if (action === "rename") {
             if (typeof body.to !== "string") throw badRequest("Neuer Name fehlt.");
-            return renameProjectFile(root, filePath, body.to, s.data.dir);
+            const renamed = await renameProjectFile(root, filePath, body.to, s.data.dir);
+            scheduleIndex(s, root);
+            return renamed;
           }
-          if (action === "delete") return deleteProjectFile(root, filePath, s.data.dir);
+          if (action === "delete") {
+            const deleted = await deleteProjectFile(root, filePath, s.data.dir);
+            scheduleIndex(s, root);
+            return deleted;
+          }
           throw badRequest("Unbekannte Dateiaktion.");
         } catch (error) {
           if (error instanceof CodingWorkspaceError) throw badRequest(error.message);
@@ -142,6 +175,24 @@ export function codeRoutes(s: DesktopServices): Route[] {
           s.data.setProjectContext(body.paths);
           return contextPreview(s, await codingRoot());
         } catch (error) { throw badRequest(workspaceMessage(error, "Kontextauswahl abgelehnt.")); }
+      },
+    },
+    {
+      method: "GET",
+      path: "/code/index",
+      handle: async () => indexStatus(s),
+    },
+    {
+      method: "GET",
+      path: "/code/rag",
+      handle: () => ({ enabled: s.data.workspaceRag() }),
+    },
+    {
+      method: "POST",
+      path: "/code/rag",
+      handle: ({ body }) => {
+        if (!hasOnlyKeys(body, ["enabled"]) || typeof body.enabled !== "boolean") throw badRequest("Ungültige Smart-RAG-Einstellung.");
+        return { enabled: s.data.setWorkspaceRag(body.enabled) };
       },
     },
     {

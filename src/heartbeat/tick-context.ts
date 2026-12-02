@@ -14,7 +14,6 @@ import type {
   TickContext,
 } from "../types.js";
 import { getSurvivalTier } from "../survival/credits.js";
-import { getUsdcBalance } from "../billing/x402.js";
 import { createLogger } from "../observability/logger.js";
 
 type DatabaseType = BetterSqlite3.Database;
@@ -33,7 +32,6 @@ function generateTickId(): string {
  *
  * - Generates a unique tickId
  * - Fetches credit balance ONCE via nova.getCreditsBalance()
- * - Fetches USDC balance ONCE via getUsdcBalance()
  * - Derives survivalTier from credit balance
  * - Reads lowComputeMultiplier from config
  */
@@ -41,8 +39,6 @@ export async function buildTickContext(
   db: DatabaseType,
   nova: NovaClient,
   config: HeartbeatConfig,
-  walletAddress?: string,
-  chainType?: string,
 ): Promise<TickContext> {
   const tickId = generateTickId();
   const startedAt = new Date();
@@ -55,15 +51,7 @@ export async function buildTickContext(
     logger.error("Failed to fetch credit balance", err instanceof Error ? err : undefined);
   }
 
-  let usdcBalance = 0;
-  if (walletAddress) {
-    try {
-      const network = chainType === "solana" ? "solana:mainnet" : "eip155:8453";
-      usdcBalance = await getUsdcBalance(walletAddress, network, chainType as any);
-    } catch (err: unknown) {
-      logger.error("Failed to fetch USDC balance", err instanceof Error ? err : undefined);
-    }
-  }
+  const usdcBalance = 0;
 
   const survivalTier = getSurvivalTier(creditBalance);
   const lowComputeMultiplier = config.lowComputeMultiplier ?? 4;

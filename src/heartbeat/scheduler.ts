@@ -95,8 +95,6 @@ export class DurableScheduler {
         this.db,
         this.legacyContext.nova,
         this.config,
-        this.legacyContext.identity.address,
-        this.legacyContext.identity.chainType,
       );
 
       // Get tasks that are due

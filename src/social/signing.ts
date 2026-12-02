@@ -1,10 +1,8 @@
 /**
  * Social Signing Module
  *
- * THE SINGLE canonical signing implementation for both runtime + CLI.
- * Supports both EVM (ECDSA secp256k1 via viem) and Solana (Ed25519 via tweetnacl).
- *
- * Phase 3.2: Social & Registry Hardening (S-P0-1)
+ * Canonical signing for runtime messages. Uses an EVM account when one is
+ * configured. Local inference does not require a wallet.
  */
 
 import {
@@ -13,7 +11,6 @@ import {
   toBytes,
 } from "viem";
 import type { SignedMessagePayload } from "../types.js";
-import type { ChainIdentity } from "../identity/chain.js";
 
 export const MESSAGE_LIMITS = {
   maxContentLength: 64_000, // 64KB
@@ -26,11 +23,9 @@ export const MESSAGE_LIMITS = {
  * Sign a send message payload.
  *
  * Canonical format: NOVA:send:{to_lowercase}:{keccak256(toBytes(content))}:{signed_at_iso}
- *
- * Accepts either a PrivateKeyAccount (EVM backward compat) or a ChainIdentity (both chains).
  */
 export async function signSendPayload(
-  signer: PrivateKeyAccount | ChainIdentity,
+  signer: PrivateKeyAccount,
   to: string,
   content: string,
   replyTo?: string,
@@ -43,33 +38,12 @@ export async function signSendPayload(
 
   const signedAt = new Date().toISOString();
   const contentHash = keccak256(toBytes(content));
-
-  // Solana addresses are case-sensitive (base58); only lowercase EVM addresses
-  // Solana addresses are case-sensitive (base58); only lowercase EVM addresses
-  const isSolana = "signMessage" in signer && "chainType" in signer
-    && (signer as ChainIdentity).chainType === "solana";
-  const { detectChainType } = await import("../identity/chain.js");
-  const recipientChainType = detectChainType(to);
-  const normalizedTo = recipientChainType === "solana" ? to : to.toLowerCase();
+  const normalizedTo = to.toLowerCase();
   const canonical = `NOVA:send:${normalizedTo}:${contentHash}:${signedAt}`;
-
-  let signature: string;
-  let fromAddress: string;
-
-  if ("signMessage" in signer && "chainType" in signer) {
-    // ChainIdentity path (both EVM and Solana)
-    const identity = signer as ChainIdentity;
-    signature = await identity.signMessage(canonical);
-    fromAddress = identity.chainType === "solana" ? identity.address : identity.address.toLowerCase();
-  } else {
-    // PrivateKeyAccount path (EVM backward compat)
-    const account = signer as PrivateKeyAccount;
-    signature = await account.signMessage({ message: canonical });
-    fromAddress = account.address.toLowerCase();
-  }
+  const signature = await signer.signMessage({ message: canonical });
 
   return {
-    from: fromAddress,
+    from: signer.address.toLowerCase(),
     to: normalizedTo,
     content,
     signed_at: signedAt,
@@ -82,30 +56,14 @@ export async function signSendPayload(
  * Sign a poll payload.
  *
  * Canonical format: NOVA:poll:{address_lowercase}:{timestamp_iso}
- *
- * Accepts either a PrivateKeyAccount (EVM backward compat) or a ChainIdentity (both chains).
  */
 export async function signPollPayload(
-  signer: PrivateKeyAccount | ChainIdentity,
+  signer: PrivateKeyAccount,
 ): Promise<{ address: string; signature: string; timestamp: string }> {
   const timestamp = new Date().toISOString();
-
-  let signature: string;
-  let address: string;
-
-  if ("signMessage" in signer && "chainType" in signer) {
-    // ChainIdentity path
-    const identity = signer as ChainIdentity;
-    address = identity.chainType === "solana" ? identity.address : identity.address.toLowerCase();
-    const canonical = `NOVA:poll:${address}:${timestamp}`;
-    signature = await identity.signMessage(canonical);
-  } else {
-    // PrivateKeyAccount path (EVM backward compat)
-    const account = signer as PrivateKeyAccount;
-    address = account.address.toLowerCase();
-    const canonical = `NOVA:poll:${address}:${timestamp}`;
-    signature = await account.signMessage({ message: canonical });
-  }
+  const address = signer.address.toLowerCase();
+  const canonical = `NOVA:poll:${address}:${timestamp}`;
+  const signature = await signer.signMessage({ message: canonical });
 
   return {
     address,

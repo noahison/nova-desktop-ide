@@ -6,7 +6,6 @@
  */
 
 import type {
-  AutomatonConfig,
   AutomatonDatabase,
   NovaClient,
   AutomatonIdentity,
@@ -14,7 +13,6 @@ import type {
   SurvivalTier,
 } from "../types.js";
 import { getSurvivalTier, formatCredits } from "../survival/credits.js";
-import { getUsdcBalance } from "../billing/x402.js";
 
 export interface ResourceStatus {
   financial: FinancialState;
@@ -28,7 +26,7 @@ export interface ResourceStatus {
  * Check all resources and return current status.
  */
 export async function checkResources(
-  identity: AutomatonIdentity,
+  _identity: AutomatonIdentity,
   nova: NovaClient,
   db: AutomatonDatabase,
 ): Promise<ResourceStatus> {
@@ -38,11 +36,7 @@ export async function checkResources(
     creditsCents = await nova.getCreditsBalance();
   } catch {}
 
-  // Check USDC
-  let usdcBalance = 0;
-  try {
-    usdcBalance = await getUsdcBalance(identity.address);
-  } catch {}
+  const usdcBalance = 0;
 
   // Check sandbox health
   let sandboxHealthy = true;

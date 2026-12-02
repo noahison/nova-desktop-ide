@@ -97,6 +97,20 @@ describe("Nova-Übersicht", () => {
     expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("alpha text");
   });
 
+  it("kehrt über Nova aus den Einstellungen zur Übersicht zurück", async () => {
+    installChatMock();
+    render(<HashRouter><App /></HashRouter>);
+    fireEvent.click(screen.getByTestId("nav-settings"));
+    await waitFor(() => expect(screen.getByTestId("nav-settings").getAttribute("aria-current")).toBe("page"));
+    const home = screen.getByTestId("nav-home");
+    expect(home.textContent).toContain("N");
+    expect(home.textContent).toContain("Nova");
+    fireEvent.click(home);
+    await screen.findByTestId("dashboard-view");
+    expect(home.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByTestId("nav-settings").getAttribute("aria-current")).toBeNull();
+  });
+
   it("legt bei Enter einen Chat an, sendet sofort und übernimmt den generierten Titel", async () => {
     const { fetcher } = installChatMock();
     render(<HashRouter><App /></HashRouter>);
@@ -149,6 +163,28 @@ describe("Nova-Übersicht", () => {
     expect(screen.getByTestId("dashboard-view")).toBeTruthy();
     expect((screen.getByLabelText("Schnellfrage") as HTMLTextAreaElement).value).toBe("Nicht verlieren");
     expect(posts(fetcher, "/chat")).toHaveLength(0);
+  });
+
+  it("bereitet einen Entwurf in einem neuen Chat vor und lässt den offenen Chat unberührt", async () => {
+    const { fetcher } = installChatMock();
+    setChatDraft("a", "alpha text");
+    render(<HashRouter><App /></HashRouter>);
+    expect(screen.getByTestId("composer-target").textContent).toContain("Neuer Chat");
+    fireEvent.click(screen.getByTestId("nav-chat"));
+    await screen.findByRole("heading", { name: "Alpha" });
+    fireEvent.click(screen.getByTestId("nav-home"));
+    await screen.findByTestId("dashboard-view");
+    fireEvent.change(screen.getByLabelText("Schnellfrage"), { target: { value: "Entwurf für später" } });
+    fireEvent.click(screen.getByRole("button", { name: "Chat vorbereiten" }));
+    await screen.findByRole("heading", { name: "Neuer Chat" });
+    const chats = screen.getByRole("navigation", { name: "Chats" });
+    await within(chats).findByRole("button", { name: "Alpha" });
+    expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("Entwurf für später");
+    expect(posts(fetcher, "/chats")).toHaveLength(1);
+    expect(posts(fetcher, "/chat")).toHaveLength(0);
+    expect(getChatDraft("a")).toBe("alpha text");
+    fireEvent.click(within(chats).getByRole("button", { name: "Alpha" }));
+    expect((screen.getByLabelText("Nachricht") as HTMLTextAreaElement).value).toBe("alpha text");
   });
 
   it("behält den Text im Chat, wenn das Senden fehlschlägt", async () => {

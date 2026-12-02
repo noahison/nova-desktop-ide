@@ -25,6 +25,7 @@ export default function Chat() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const launchAtStart = useRef(peekChatLaunch());
+  const draftLaunch = launchAtStart.current?.send === false;
   const sidebar=useSidebarPreference("chat");
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="b"){e.preventDefault();void sidebar.toggle();}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[sidebar.collapsed,sidebar.loading]);
   const [agents,setAgents] = useState<Agent[]>([]), [chats,setChats] = useState<ChatItem[]>([]);
@@ -38,11 +39,13 @@ export default function Chat() {
   const [browserTask,setBrowserTask] = useState("");
   const [browserResult,setBrowserResult] = useState("");
   const [hydrated,setHydrated] = useState(false);
+  const [rag, setRag] = useState(false);
+  const ragTouched = useRef(false);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const query = params.toString();
   const userChoseChat = useRef(Boolean(launchAtStart.current));
-  const ownedSend = useRef(launchAtStart.current?.chatId ?? "");
+  const ownedSend = useRef(launchAtStart.current && !draftLaunch ? launchAtStart.current.chatId : "");
   const sendLaunchRef = useRef<(job: ChatLaunch) => Promise<void>>(async () => {});
   const titleWatch = useRef(0);
   const titleTimers = useRef<number[]>([]);
@@ -51,6 +54,15 @@ export default function Chat() {
     for (const timer of titleTimers.current) window.clearTimeout(timer);
   }, []);
   useEffect(() => { if (hydrated) rememberActiveChat(active); }, [active, hydrated]);
+  useEffect(() => {
+    let live = true;
+    apiGet<unknown>("/code/rag").then((body) => {
+      if (!live || ragTouched.current || !body || typeof body !== "object" || Array.isArray(body)) return;
+      const enabled = (body as { enabled?: unknown }).enabled;
+      if (typeof enabled === "boolean") setRag(enabled);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     if (!hydrated) return;
     const job = claimChatLaunch();
@@ -62,6 +74,13 @@ export default function Chat() {
       if (!alive) return;
       started = true;
       completeChatLaunch(job.chatId);
+      if (job.send === false) {
+        const chatName = job.name || DEFAULT_CHAT_NAME;
+        setChats((list) => list.some((item) => item.id === job.chatId) ? list : [{ id: job.chatId, name: chatName }, ...list]);
+        selectChat(job.chatId);
+        setChatDraft(job.chatId, job.text);
+        return;
+      }
       await sendLaunchRef.current(job);
     })();
     return () => {
@@ -165,7 +184,7 @@ export default function Chat() {
         setChatDraft(chatId, text);
       }
       setMessages((m) => [...m, { role: "user", text }]);
-      await apiPost<{ answer: string; agent: { id: string; name: string } | null }>("/chat", { text, chatId: id, ...(agent === "automatic" ? { automatic: true } : agent ? { agentId: agent } : {}) });
+      await apiPost<{ answer: string; agent: { id: string; name: string } | null }>("/chat", { text, chatId: id, ...(rag ? { rag: true } : {}), ...(agent === "automatic" ? { automatic: true } : agent ? { agentId: agent } : {}) });
       clearChatDraft(id);
       setMessages(await apiGet<Message[]>(`/chats/messages?id=${encodeURIComponent(id)}`));
       if (!previousName || previousName === DEFAULT_CHAT_NAME) watchTitle(id, previousName || DEFAULT_CHAT_NAME);
@@ -310,6 +329,15 @@ export default function Chat() {
                 <input className="sr-only" type="file" multiple accept=".txt,.md,.csv,.json,.js,.ts,.tsx,.jsx,.py,.html,.css,.sql,.java,.go,.rs,.pdf,.docx,.png,.jpg,.jpeg,.webp" onChange={e => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} disabled={busy} />
               </label>
               <span className="text-[12px] text-ink-3">{t("chat.drop")}</span>
+              <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3" title={t("chat.ragHint")}>
+                <input type="checkbox" data-testid="chat-rag-toggle" checked={rag} disabled={busy} onChange={(event) => {
+                  const enabled = event.target.checked;
+                  ragTouched.current = true;
+                  setRag(enabled);
+                  void apiPost("/code/rag", { enabled }).catch((error: unknown) => setError(errorText(error) || t("chat.ragFailed")));
+                }} />
+                {t("chat.rag")}
+              </label>
               <div className="ml-auto flex items-center gap-1">
                 <DictationButton compact fieldRef={messageRef} getValue={() => input} setValue={setInput} maxLength={4000} disabled={busy} />
                 <button type="submit" className="grid size-8 place-items-center rounded-full bg-ink text-page transition-opacity disabled:opacity-30" disabled={busy || !input.trim()} aria-label={t("chat.send")}>

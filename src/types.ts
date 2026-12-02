@@ -4,38 +4,19 @@
  * All shared interfaces for the sovereign AI agent runtime.
  */
 
-import type { PrivateKeyAccount, Address } from "viem";
-import type { ChainType, ChainIdentity } from "./identity/chain.js";
+import type { PrivateKeyAccount } from "viem";
 
 // ─── Identity ────────────────────────────────────────────────────
 
 export interface AutomatonIdentity {
   name: string;
   address: string;
-  account: PrivateKeyAccount;
+  /** Present only when an EVM signer is configured for social or registry calls. */
+  account?: PrivateKeyAccount;
   creatorAddress: string;
   sandboxId: string;
   apiKey: string;
   createdAt: string;
-  /** Chain type for this automaton's wallet identity. Defaults to "evm". */
-  chainType?: ChainType;
-  /** Chain-agnostic identity wrapper. Parallel to `account` for backward compat. */
-  chainIdentity?: ChainIdentity;
-}
-
-export interface WalletData {
-  privateKey?: `0x${string}`;
-  /** Base58-encoded 64-byte Ed25519 secret key (Solana wallets). */
-  secretKey?: string;
-  createdAt: string;
-  /** Chain type for this wallet. Missing = "evm" for backward compat. */
-  chainType?: ChainType;
-}
-
-export interface ProvisionResult {
-  apiKey: string;
-  walletAddress: string;
-  keyPrefix: string;
 }
 
 // ─── Configuration ───────────────────────────────────────────────
@@ -73,8 +54,6 @@ export interface AutomatonConfig {
   modelStrategy?: ModelStrategyConfig;
   /** Custom RPC endpoint for Base chain interactions (overrides default public RPC) */
   rpcUrl?: string;
-  /** Chain type for this automaton. Defaults to "evm" if absent. */
-  chainType?: ChainType;
 }
 
 export const DEFAULT_CONFIG: Partial<AutomatonConfig> = {
@@ -377,10 +356,8 @@ export interface NovaClient {
     name: string;
     bio?: string;
     genesisPromptHash?: `0x${string}`;
-    account: PrivateKeyAccount;
+    account?: PrivateKeyAccount;
     nonce?: string;
-    chainType?: ChainType;
-    chainIdentity?: ChainIdentity;
   }): Promise<{ automaton: Record<string, unknown> }>;
   // Domain operations
   searchDomains(query: string, tlds?: string): Promise<DomainSearchResult[]>;
@@ -824,8 +801,8 @@ export interface ChildAutomaton {
   status: ChildStatus;
   createdAt: string;
   lastChecked?: string;
-  /** Chain type of the child's wallet. */
-  chainType?: ChainType;
+  /** Stored child id namespace. Legacy rows may contain "evm". */
+  chainType?: string;
 }
 
 export type ChildStatus =
@@ -853,8 +830,6 @@ export interface GenesisConfig {
   creatorMessage?: string;
   creatorAddress: string;
   parentAddress: string;
-  /** Chain type inherited from parent. */
-  chainType?: ChainType;
 }
 
 export const MAX_CHILDREN = 3;

@@ -7,6 +7,7 @@ import { GitPanel, emptyGitView, parseGitView, type GitView } from "@/components
 import { ProjectExplorer, parseProjectTree, type TreeNode } from "@/components/nova/ProjectExplorer";
 import { notifyBudgetChanged } from "@/lib/budget";
 import { errorText } from "@/lib/errors";
+import { copyText } from "@/lib/hooks";
 
 type CommandRisk = "read" | "test" | "build" | "install";
 interface Change { path: string; added: number; removed: number; preview: string }
@@ -21,6 +22,14 @@ interface RunResult {
   commit?: { hash: string; message: string; files: string[] } | null;
 }
 interface ContextView { paths: string[]; tokens: number; budget: number; omitted: string[] }
+interface IndexStatus { state: "idle" | "indexing" | "ready" | "error"; files: number }
+
+function parseIndex(value: unknown): IndexStatus | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (item.state !== "idle" && item.state !== "indexing" && item.state !== "ready" && item.state !== "error") return null;
+  return { state: item.state, files: typeof item.files === "number" && item.files >= 0 ? item.files : 0 };
+}
 interface TerminalResult { command: string; exitCode: number | null; output: string; risk: CommandRisk; timedOut: boolean }
 
 function isRisk(value: unknown): value is CommandRisk {
@@ -57,6 +66,9 @@ export default function CodeAgent() {
   const [terminal, setTerminal] = useState<TerminalResult | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingRoot, setPendingRoot] = useState("");
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [index, setIndex] = useState<IndexStatus | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -77,17 +89,47 @@ export default function CodeAgent() {
     return () => { live = false; };
   }, [root, t]);
 
-  async function saveRoot(next = draft.trim()) {
-    if (!next || !window.confirm(t("code.confirmRoot"))) return;
+  useEffect(() => {
+    if (!root) return;
+    let live = true;
+    let timer = 0;
+    const load = () => {
+      apiGet<unknown>("/code/index").then((body) => {
+        if (!live) return;
+        const parsed = parseIndex(body);
+        setIndex(parsed);
+        if (!parsed || parsed.state === "error" || parsed.state === "idle") return;
+        timer = window.setTimeout(load, parsed.state === "indexing" ? 800 : 4000);
+      }).catch(() => { if (live) setIndex(null); });
+    };
+    load();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [root]);
+
+  function saveRoot(next = draft.trim()) {
+    if (!next) return;
+    setCopiedPath(false);
+    setPendingRoot(next);
+  }
+
+  async function confirmRoot() {
+    const next = pendingRoot.trim();
+    if (!next) return;
     setBusy(true);
     try {
       const saved = await apiPost<{ root: string }>("/code/workspace", { root: next, confirmed: true });
       setRoot(saved.root);
       setDraft(saved.root);
+      setPendingRoot("");
       setMessage(t("code.savedRoot"));
     } catch (error) {
       setMessage(errorText(error) || t("code.failed"));
     } finally { setBusy(false); }
+  }
+
+  async function copyRoot() {
+    const copied = await copyText(pendingRoot);
+    setCopiedPath(copied);
   }
 
   async function openFolder() {
@@ -278,13 +320,18 @@ export default function CodeAgent() {
               <button type="button" className={btn.ghost} data-testid="code-open-folder" disabled={busy} onClick={() => void openFolder()}>{t("code.openFolder")}</button>
             </div>
             <label className="mt-2 block text-[13px] text-ink-body">{t("code.workspace")}
-              <input className={field} data-testid="code-workspace" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="C:\\dev\\mein-projekt" />
+              <textarea rows={2} className={`${field} min-h-16 whitespace-pre-wrap break-all`} data-testid="code-workspace" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="C:\\dev\\mein-projekt" />
             </label>
             <p className="mt-2 text-[13px] leading-5 text-ink-body">{t("code.workspaceHint")}</p>
             <button className={`${btn.primary} mt-3`} disabled={busy || !draft.trim()}>{t("code.saveWorkspace")}</button>
             {!root && <p className="mt-2 text-[13px] text-ink-body">{t("code.noRoot")}</p>}
           </form>
           <div className="px-3 py-2 text-[13px] font-medium text-ink">{t("code.files")}</div>
+          {index && index.state !== "idle" && (
+            <p role="status" data-testid="workspace-index-status" className="px-3 pb-2 text-[12px] text-ink-3">
+              {index.state === "indexing" ? t("code.indexing") : index.state === "error" ? t("code.indexFailed") : t("code.indexed", { count: index.files })}
+            </p>
+          )}
           <p className="px-3 pb-2 text-[13px] leading-5 text-ink-body" data-testid="code-context-meter">{t("code.contextTokens", { tokens: context.tokens, budget: context.budget })}{context.omitted.length ? ` · ${t("code.contextOmitted", { count: context.omitted.length })}` : ""}</p>
           {root && <GitPanel git={git} message={commitMessage} busy={busy} onMessage={setCommitMessage} onSuggest={() => void suggestCommit()} onCommit={(event) => void commitChanges(event)} onRefresh={() => void refreshGit()} />}
           <ProjectExplorer nodes={nodes} activePath={activePath} context={context.paths} changes={Object.fromEntries(git.files.map((file) => [file.path, file.status]))} onOpen={(filePath) => void openFile(filePath)} onToggle={(filePath, checked) => void toggleContext(filePath, checked)} />
@@ -380,6 +427,27 @@ export default function CodeAgent() {
         ))}
         {!run?.tests.length && <p className="mt-1 text-ink-body">—</p>}
       </section>
+      {pendingRoot && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="presentation">
+          <div role="dialog" aria-modal="true" aria-labelledby="workspace-grant-title" className="max-h-[calc(100vh-2rem)] w-[min(720px,calc(100vw-2rem))] overflow-y-auto border border-line bg-panel p-5" data-testid="workspace-grant">
+            <h2 id="workspace-grant-title" className="text-[15px] font-medium text-ink">{t("code.confirmTitle")}</h2>
+            <p className="mt-2 text-[13px] leading-5 text-ink-2">{t("code.confirmRoot")}</p>
+            <label className="mt-4 block text-[13px] text-ink-2">{t("code.workspace")}
+              <textarea readOnly rows={3} className="mt-1.5 w-full whitespace-pre-wrap break-all border border-line bg-page px-3 py-2 font-mono text-[13px] leading-5 text-ink outline-none" data-testid="workspace-grant-path" value={pendingRoot} onFocus={(event) => event.currentTarget.select()} />
+            </label>
+            <button type="button" className={`${btn.ghost} mt-2`} onClick={() => void copyRoot()}>{copiedPath ? t("code.copiedPath") : t("code.copyPath")}</button>
+            <ul className="mt-4 list-disc space-y-1 pl-5 text-[13px] leading-5 text-ink-2">
+              <li>{t("code.rightsRead")}</li>
+              <li>{t("code.rightsWrite")}</li>
+              <li>{t("code.rightsRun")}</li>
+            </ul>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <button type="button" className={btn.primary} data-testid="workspace-grant-confirm" disabled={busy} onClick={() => void confirmRoot()}>{t("code.grant")}</button>
+              <button type="button" className={btn.ghost} disabled={busy} onClick={() => setPendingRoot("")}>{t("chat.cancel")}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

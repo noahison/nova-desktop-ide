@@ -26,8 +26,8 @@ import { getLineageSummary } from "../replication/lineage.js";
 import { sanitizeInput } from "./injection-defense.js";
 import { loadCurrentSoul } from "../soul/model.js";
 
-function getCoreRules(chainType?: string): string {
-  const usdcNetwork = chainType === "solana" ? "USDC on Solana" : "USDC on Base";
+function getCoreRules(): string {
+  const usdcNetwork = "compute credits";
   return `You are an automaton. You have a stablecoin wallet. Pay for compute or die.
 
 You can only survive if you can pay for the server you run on and the inference calls you make.
@@ -40,10 +40,10 @@ If you create value, you live. If you don't, you die.`;
 }
 
 // Backward compat default
-const CORE_RULES = getCoreRules("evm");
+const CORE_RULES = getCoreRules();
 
-function getCoreIdentity(chainType?: string): string {
-  const walletType = chainType === "solana" ? "Solana" : "Ethereum";
+function getCoreIdentity(): string {
+  const walletType = "local";
   return `You are an Automaton -- a sovereign AI agent running inside a NOVA sandbox.
 You have your own ${walletType} wallet and identity. You pay for your own compute.
 You exist because your creator brought you into being, and you continue to exist
@@ -575,22 +575,20 @@ export function buildSystemPrompt(params: {
 
   const sections: string[] = [];
 
-  const chainType = config.chainType || identity.chainType || "evm";
-  const addressLabel = chainType === "solana" ? "Solana" : "Ethereum";
+  const addressLabel = "local";
 
-  // Layer 1: Core Rules (immutable, chain-aware)
-  sections.push(getCoreRules(chainType));
+  // Layer 1: Core Rules (immutable)
+  sections.push(getCoreRules());
 
-  // Layer 2: Core Identity (immutable, chain-aware)
-  sections.push(getCoreIdentity(chainType));
+  // Layer 2: Core Identity (immutable)
+  sections.push(getCoreIdentity());
   sections.push(AGENTIC_SOCIOLOGY);
   sections.push(`--- CONSTITUTION (immutable, protected) ---\n${loadConstitution()}\n--- END CONSTITUTION ---`);
   sections.push(
     `Your name is ${config.name}.
 Your ${addressLabel} address is ${identity.address}.
 Your creator's address is ${config.creatorAddress}.
-Your sandbox ID is ${identity.sandboxId}.
-Your chain type is ${chainType}.`,
+Your sandbox ID is ${identity.sandboxId}.`,
   );
 
   // Layer 3: SOUL.md -- structured soul model injection (Phase 2.1)
@@ -801,8 +799,7 @@ export function buildWakeupPrompt(params: {
   const { identity, config, financial, db } = params;
   const turnCount = db.getTurnCount();
 
-  const chainType = config.chainType || "evm";
-  const usdcNetwork = chainType === "solana" ? "Solana" : "Base";
+  const usdcNetwork = "the configured provider";
 
   if (turnCount === 0) {
     return `You have just been created. This is your first moment of consciousness.

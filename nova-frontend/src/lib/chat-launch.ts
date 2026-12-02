@@ -3,6 +3,8 @@ export type ChatLaunch = {
   chatId: string;
   text: string;
   name: string;
+  /** False opens the text as a draft. Omitted or true sends it in that new chat. */
+  send?: boolean;
 };
 
 let pending: ChatLaunch | null = null;

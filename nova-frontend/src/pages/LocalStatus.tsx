@@ -91,11 +91,15 @@ export default function LocalStatus() {
 
 function accelerationText(status: Monitor, t: TFunction): string {
   const backend = status.gpu?.backend ?? status.hardware?.gpuBackend ?? "none";
-  const name = status.hardware?.gpuName;
-  const label = acceleratorName(backend, t);
-  const head = name ? `${name} · ${label}` : label;
-  if (!status.gpu || status.gpu.preference === "off" || status.gpu.layers <= 0) return `${head} · ${t("runtime.accelOff")}`;
-  return `${head} · ${t(status.gpu.preference === "gpu" ? "runtime.accelGpu" : "runtime.accelAuto")}`;
+  const detected = acceleratorName(backend, t);
+  const device = status.hardware?.gpuName;
+  const running = Boolean(status.gpu && backend !== "none" && status.gpu.preference !== "off" && status.gpu.layers > 0);
+  if (!running) {
+    const hardware = backend === "none" ? "" : ` · ${t("runtime.hardwareSeen", { name: device || detected })}`;
+    return `${t("runtime.accelOff")}${hardware}`;
+  }
+  const mode = t(status.gpu?.preference === "gpu" ? "runtime.accelGpu" : "runtime.accelAuto");
+  return `${device ? `${device} · ` : ""}${detected} · ${mode}`;
 }
 
 function share(used: number | null, total: number | null): number | null {

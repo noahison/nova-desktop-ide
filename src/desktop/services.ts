@@ -19,6 +19,7 @@ import type { ProviderConfig } from "../infrastructure/persistence/desktop-confi
 import { createLocalOpenRouterProvider, LocalProviderError, type LocalProvider } from "../local-provider.js";
 import { installGithubSkill } from "../skills/github-quarantine.js";
 import type { CommandResult, CommandRisk } from "../coding/terminal.js";
+import { WorkspaceIndexer } from "../memory/workspace-indexer.js";
 
 export type DesktopServerOptions = {
   dataDir?: string;
@@ -169,6 +170,7 @@ export class DesktopServices {
   readonly providerFactory: typeof createLocalOpenRouterProvider;
   readonly runtime: InferenceCoordinator;
   readonly browser: BrowserController;
+  private workspace: WorkspaceIndexer | undefined;
   private alive = true;
 
   constructor(readonly options: DesktopServerOptions) {
@@ -187,10 +189,16 @@ export class DesktopServices {
     return this.alive;
   }
 
+  /** Local project index. Created on first use so idle servers do not watch a folder. */
+  workspaceIndex(): WorkspaceIndexer {
+    return this.workspace ??= new WorkspaceIndexer(this.data.indexDatabase(), this.data.dir);
+  }
+
   /** Stops background chat work before the database connection is dropped. */
   close(): void {
     if (!this.alive) return;
     this.alive = false;
+    this.workspace?.close();
     this.data.close();
   }
 

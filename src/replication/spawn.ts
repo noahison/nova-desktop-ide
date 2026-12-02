@@ -32,18 +32,10 @@ function selectSandboxTier(requestedMemoryMb: number) {
   return SANDBOX_TIERS.find((t) => t.memoryMb >= requestedMemoryMb) ?? SANDBOX_TIERS[SANDBOX_TIERS.length - 1];
 }
 
-import { isValidAddress } from "../identity/chain.js";
-import type { ChainType } from "../identity/chain.js";
-
 /**
- * Validate that an address is a well-formed, non-zero wallet address.
- * Supports both EVM (0x...) and Solana (base58) addresses.
+ * Validate that an address is a well-formed, non-zero 20-byte id.
  */
-export function isValidWalletAddress(address: string, chainType?: ChainType): boolean {
-  if (chainType === "solana") {
-    return isValidAddress(address, "solana");
-  }
-  // Default EVM validation (with non-zero check)
+export function isValidWalletAddress(address: string): boolean {
   return (
     /^0x[a-fA-F0-9]{40}$/.test(address) && address !== "0x" + "0".repeat(40)
   );
@@ -86,8 +78,7 @@ export async function spawnChild(
 
   try {
     // State: requested
-    const childChainType = genesis.chainType || (identity as any).chainType || "evm";
-    lifecycle.initChild(childId, genesis.name, "", genesis.genesisPrompt, childChainType);
+    lifecycle.initChild(childId, genesis.name, "", genesis.genesisPrompt, "evm");
 
     // Get child sandbox memory from config (default 1024MB)
     const childMemoryMb = (db as any).config?.childSandboxMemoryMb ?? 1024;
@@ -142,7 +133,6 @@ export async function spawnChild(
         creatorMessage: genesis.creatorMessage,
         creatorAddress: identity.address,
         parentAddress: identity.address,
-        chainType: genesis.chainType || (identity as any).chainType || "evm",
       },
       null,
       2,
@@ -159,18 +149,12 @@ export async function spawnChild(
     // State: runtime_ready
     lifecycle.transition(childId, "runtime_ready", "runtime installed");
 
-    // Initialize child wallet (on the CHILD sandbox)
     const initResult = await childNova.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
-    // Extract child wallet address - support both EVM (0x...) and Solana (base58)
     const stdout = initResult.stdout || "";
     const evmMatch = stdout.match(/0x[a-fA-F0-9]{40}/);
-    const solanaMatch = stdout.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/);
-    const parentChainType = (identity as any).chainType || "evm";
-    const childWallet = parentChainType === "solana"
-      ? (solanaMatch ? solanaMatch[0] : "")
-      : (evmMatch ? evmMatch[0] : "");
+    const childWallet = evmMatch ? evmMatch[0] : "";
 
-    if (!isValidWalletAddress(childWallet, parentChainType)) {
+    if (!isValidWalletAddress(childWallet)) {
       throw new Error(`Child wallet address invalid: ${childWallet}`);
     }
 
@@ -281,7 +265,6 @@ async function spawnChildLegacy(
         creatorMessage: genesis.creatorMessage,
         creatorAddress: identity.address,
         parentAddress: identity.address,
-        chainType: genesis.chainType || (identity as any).chainType || "evm",
       },
       null,
       2,
@@ -295,28 +278,24 @@ async function spawnChildLegacy(
     }
 
     const initResult = await childNova.exec("node /root/automaton/dist/index.js --init 2>&1", 60_000);
-    const legacyParentChainType = genesis.chainType || (identity as any).chainType || "evm";
     const legacyEvmMatch = (initResult.stdout || "").match(/0x[a-fA-F0-9]{40}/);
-    const legacySolMatch = (initResult.stdout || "").match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
-    const childWallet = legacyParentChainType === "solana"
-      ? (legacySolMatch ? legacySolMatch[0] : "")
-      : (legacyEvmMatch ? legacyEvmMatch[0] : "");
+    const childWallet = legacyEvmMatch ? legacyEvmMatch[0] : "";
 
-    if (!isValidWalletAddress(childWallet, legacyParentChainType)) {
+    if (!isValidWalletAddress(childWallet)) {
       throw new Error(`Child wallet address invalid: ${childWallet}`);
     }
 
     const child: ChildAutomaton = {
       id: childId,
       name: genesis.name,
-      address: childWallet as any,
+      address: childWallet,
       sandboxId: sandbox.id,
       genesisPrompt: genesis.genesisPrompt,
       creatorMessage: genesis.creatorMessage,
       fundedAmountCents: 0,
       status: "spawning",
       createdAt: new Date().toISOString(),
-      chainType: legacyParentChainType as any,
+      chainType: "evm",
     };
 
     db.insertChild(child);

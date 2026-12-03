@@ -8,6 +8,16 @@ import { ProjectExplorer, parseProjectTree, type TreeNode } from "@/components/n
 import { notifyBudgetChanged } from "@/lib/budget";
 import { errorText } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
+import { useWorkbench } from "@/lib/workbench";
+import DiffReviewBar from "@/components/nova/workbench/DiffReviewBar";
+
+function outlineLines(content: string): string[] {
+  return content.split(/\r?\n/).flatMap((line) => {
+    const trimmed = line.trim();
+    if (/^(?:#{1,6}\s+\S|(?:export\s+)?(?:async\s+)?function\s+\w+|class\s+\w+|export\s+(?:const|class|function|type|interface)\s+\w+)/.test(trimmed)) return [trimmed.slice(0, 160)];
+    return [];
+  }).slice(0, 40);
+}
 
 type CommandRisk = "read" | "test" | "build" | "install";
 interface Change { path: string; added: number; removed: number; preview: string }
@@ -49,6 +59,7 @@ function parseContext(value: unknown): ContextView {
 
 export default function CodeAgent() {
   const { t } = useTranslation();
+  const bench = useWorkbench();
   const [draft, setDraft] = useState("");
   const [root, setRoot] = useState("");
   const [nodes, setNodes] = useState<TreeNode[]>([]);
@@ -217,6 +228,29 @@ export default function CodeAgent() {
     } finally { setBusy(false); }
   }
 
+  function revertEditor() {
+    if (!activePath) return;
+    if (!window.confirm(t("workbench.diff.revertConfirm"))) return;
+    void openFile(activePath);
+    setMessage(t("workbench.diff.reverted"));
+  }
+
+  const fileNonce = bench.fileRequest?.nonce ?? 0;
+  const requestedFile = bench.fileRequest?.path ?? "";
+  const taskNonce = bench.taskRequest?.nonce ?? 0;
+  const requestedTask = bench.taskRequest?.text ?? "";
+  useEffect(() => {
+    if (!root || !fileNonce || !requestedFile) return;
+    void openFile(requestedFile);
+  }, [root, fileNonce, requestedFile]);
+  useEffect(() => {
+    if (!taskNonce || !requestedTask) return;
+    setTask(requestedTask);
+  }, [taskNonce, requestedTask]);
+  useEffect(() => {
+    bench.setOutline(activePath, outlineLines(editor));
+  }, [activePath, editor, bench.setOutline]);
+
   async function toggleContext(filePath: string, checked: boolean) {
     const paths = checked ? [...context.paths, filePath] : context.paths.filter((item) => item !== filePath);
     try {
@@ -368,6 +402,13 @@ export default function CodeAgent() {
             </form>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
+            <DiffReviewBar
+              files={[...new Set([...git.files.map((file) => file.path), ...(run?.changes.map((change) => change.path) ?? [])])]}
+              activePath={activePath}
+              onOpen={(filePath) => void openFile(filePath)}
+              onReload={revertEditor}
+              onKeep={() => setMessage(t("workbench.diff.kept"))}
+            />
             {activePath ? (
               <>
                 <div className="mb-2 flex items-center justify-between gap-2">

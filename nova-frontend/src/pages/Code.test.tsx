@@ -25,7 +25,7 @@ describe("code agent page", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<HashRouter><App /></HashRouter>);
     fireEvent.click(screen.getByTestId("nav-code"));
-    expect(await screen.findByText("Widget.tsx")).toBeTruthy();
+    expect((await screen.findAllByText("Widget.tsx")).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByTestId("code-task"), { target: { value: "Füge einen Lade-Spinner ein" } });
     fireEvent.click(screen.getByTestId("code-run"));
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/code/run"))).toBe(false);

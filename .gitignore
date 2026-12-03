@@ -1,7 +1,10 @@
 node_modules
 dist
 desktop-dist
+nova-frontend/dist
 release
+release-*/
+release-old-*/
 .env
 .env.*
 **/.env

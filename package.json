@@ -87,7 +87,7 @@
     "appId": "com.local.commandcenter",
     "productName": "Local Agent Command Center",
     "directories": {
-      "output": "release"
+      "output": "release-final"
     },
     "extraMetadata": {
       "main": "desktop-dist/main.js"

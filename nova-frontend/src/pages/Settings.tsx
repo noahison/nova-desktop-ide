@@ -12,6 +12,8 @@ import { errorText } from "@/lib/errors";
 import { useApiResource } from "@/lib/use-api-resource";
 import { queryClient } from "@/lib/queryClient";
 import { desktopKeys, useDesktopConfig, type DesktopConfig } from "@/lib/queries";
+import { useOptionalWorkbench, type Harness, type PolicyLevel } from "@/lib/workbench";
+import { parseMonitorReadout } from "@/lib/workbench-format";
 
 const MONTHLY_LIMIT_USD = 5;
 const MAX_PRICE = 100_000;
@@ -202,6 +204,19 @@ function SettingsView() {
   const [daily, setDaily] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const shared = useOptionalWorkbench();
+  const [harness, setHarness] = useState<Harness>("orchestrator");
+  const [continueAgents, setContinueAgents] = useState(true);
+  const [policyLevel, setPolicyLevel] = useState<PolicyLevel>("ask");
+  const [contextLimit, setContextLimit] = useState(100);
+  const bench = shared ?? { harness, setHarness, continueAgents, setContinueAgents, policyLevel, setPolicyLevel, contextLimit, setContextLimit };
+  const [settingsQuery, setSettingsQuery] = useState("");
+  const [category, setCategory] = useState("general");
+  function jump(id: string) {
+    setSettingsQuery("");
+    setCategory(id);
+    window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+  }
   useEffect(() => {
     const remote = configQuery.data;
     if (!remote || hydrated.current) return;
@@ -250,16 +265,52 @@ function SettingsView() {
   const provider = config?.baseURL.includes("api.anthropic.com") ? "Anthropic" : config?.baseURL.startsWith("https://openrouter.ai/") ? "OpenRouter" : config?.baseURL.startsWith("https://api.openai.com/") ? "OpenAI" : t("settings.configured");
   const presetName = preset === "openrouter" ? "OpenRouter" : preset === "anthropic" ? "Anthropic" : preset === "custom" ? t("settings.custom") : preset === "openai" ? "OpenAI" : provider;
   return (
-    <div className="mx-auto h-full w-full max-w-[1680px] overflow-y-auto px-2 sm:px-4">
+    <div className="flex h-full min-h-0 w-full" data-testid="settings-hub">
+      <SettingsNav query={settingsQuery} category={category} onQuery={setSettingsQuery} onJump={jump} />
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <header className="border-b border-line px-4 py-4">
         <h1 className="text-[15px] font-medium text-ink">{t("nav.settings")}</h1>
         <p className="mt-1 text-[13px] leading-5 text-ink-body">{isPro ? t("settings.proDescription") : t("settings.simpleDescription")}</p>
         <button type="button" className={`${btn.ghost} mt-3`} onClick={() => void apiPost("/inference/setup-choice", { choice: "prompt" })}>{t("settings.localSetup")}</button>
         <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.localSetupHint")}</p>
       </header>
-      <WorkspaceRagSetting />
+      <Gate id="settings-appearance" query={settingsQuery} keywords={`${t("workbench.settings.appearance")} ${t("workbench.settings.appearanceTitle")} ${t("workbench.settings.appearanceBody")}`}>
+        <SettingCard title={t("workbench.settings.appearanceTitle")} body={t("workbench.settings.appearanceBody")} />
+      </Gate>
+      <Gate id="settings-agents" query={settingsQuery} keywords={`${t("workbench.settings.agents")} ${t("workbench.settings.agentsTitle")} ${t("workbench.settings.continueToggle")} ${t("workbench.settings.customize")}`}>
+        <SettingCard title={t("workbench.settings.agentsTitle")} body={t("workbench.settings.agentsBody")}>
+          <label className="mt-3 block text-[13px] text-ink-2">{t("workbench.agents.harness")}
+            <select className="mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="settings-harness" value={bench.harness} onChange={(event) => bench.setHarness(event.target.value as Harness)}>
+              {(["orchestrator", "coding", "general", "plan"] as const).map((item) => <option key={item} value={item}>{t(`workbench.harness.${item}`)}</option>)}
+            </select>
+          </label>
+        </SettingCard>
+        <SettingCard title={t("workbench.settings.continueTitle")} body={t("workbench.settings.continueBody")}>
+          <label className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
+            <input type="checkbox" data-testid="settings-continue-agents" checked={bench.continueAgents} onChange={(event) => bench.setContinueAgents(event.target.checked)} />
+            {t("workbench.settings.continueToggle")}
+          </label>
+        </SettingCard>
+        <SettingCard title={t("workbench.settings.customize")} body={t("workbench.settings.customizeHint")}>
+          <a href="#/prompts" className={`${btn.primary} mt-3 inline-flex`} data-testid="open-customize">{t("workbench.settings.customize")}</a>
+        </SettingCard>
+      </Gate>
+      <Gate id="settings-rag" query={settingsQuery} keywords={`${t("settings.ragTitle")} ${t("settings.ragBody")} ${t("workbench.settings.rag")}`}>
+        <WorkspaceRagSetting />
+      </Gate>
       <div className="grid min-[1100px]:grid-cols-2 min-[1100px]:items-start">
-      <LocalGpuSettings />
+      <Gate id="settings-models" query={settingsQuery} keywords={`${t("workbench.settings.models")} ${t("settings.modelTitle")} ${t("settings.gpuTitle")} ${t("workbench.settings.modelsIntro")} ${t("workbench.settings.limitTitle")}`}>
+        <p className="px-4 pt-4 text-[13px] leading-5 text-ink-body">{t("workbench.settings.modelsIntro")}</p>
+        <LocalGpuSettings />
+        <SettingCard title={t("workbench.settings.limitTitle")} body={t("workbench.settings.limitBody")}>
+          <label className="mt-3 block text-[13px] text-ink-2">{t("workbench.settings.contextLimit")}
+            <input className="mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="settings-context-limit" type="number" min={10} max={100} value={bench.contextLimit} onChange={(event) => bench.setContextLimit(Number(event.target.value))} />
+          </label>
+          <p className="mt-2 text-[13px] leading-5 text-ink-body">{t("workbench.settings.vramBody")}</p>
+          <VramNote />
+        </SettingCard>
+      </Gate>
+      <Gate id="settings-general" query={settingsQuery} keywords={`${t("workbench.settings.general")} ${t("settings.connection")} ${t("settings.provider")} ${t("settings.background")}`}>
       <div>
       {!isPro ? (
         <>
@@ -347,9 +398,84 @@ function SettingsView() {
         </>
       )}
       </div>
+      </Gate>
+      </div>
+      <Gate id="settings-voice" query={settingsQuery} keywords={`${t("workbench.settings.voice")} ${t("workbench.settings.voiceTitle")}`}>
+        <SettingCard title={t("workbench.settings.voiceTitle")} body={t("workbench.settings.voiceBody")} />
+      </Gate>
+      <Gate id="settings-git" query={settingsQuery} keywords={`${t("workbench.settings.git")} ${t("workbench.settings.gitTitle")}`}>
+        <SettingCard title={t("workbench.settings.gitTitle")} body={t("workbench.settings.gitBody")} />
+      </Gate>
+      <Gate id="settings-browser" query={settingsQuery} keywords={`${t("workbench.settings.browser")} ${t("workbench.settings.browserTitle")}`}>
+        <SettingCard title={t("workbench.settings.browserTitle")} body={t("workbench.settings.browserBody")} />
+      </Gate>
+      <Gate id="settings-security" query={settingsQuery} keywords={`${t("workbench.settings.security")} ${t("workbench.settings.securityTitle")} ${t("workbench.settings.policyAsk")}`}>
+        <SettingCard title={t("workbench.settings.securityTitle")} body={t("workbench.settings.securityBody")}>
+          <label className="mt-3 block text-[13px] text-ink-2">{t("workbench.settings.security")}
+            <select className="mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="settings-policy-level" value={bench.policyLevel} onChange={(event) => bench.setPolicyLevel(event.target.value as PolicyLevel)}>
+              <option value="ask">{t("workbench.settings.policyAsk")}</option>
+              <option value="read">{t("workbench.settings.policyRead")}</option>
+            </select>
+          </label>
+        </SettingCard>
+      </Gate>
       </div>
     </div>
   );
+}
+
+const SETTINGS_CATEGORIES = ["general", "appearance", "agents", "models", "voice", "git", "browser", "rag", "security"] as const;
+
+function SettingsNav({ query, category, onQuery, onJump }: { query: string; category: string; onQuery: (value: string) => void; onJump: (id: string) => void }) {
+  const { t } = useTranslation();
+  const { isPro } = useMode();
+  const runtime = useOptionalRuntime();
+  return (
+    <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel" aria-label={t("nav.settings")}>
+      <a href="#/" className="flex h-9 items-center px-3 text-[13px] text-ink-2 hover:bg-raised hover:text-ink" data-testid="settings-back">{t("workbench.settings.back")}</a>
+      <label className="block px-3 pb-2 text-[12px] text-ink-3">{t("workbench.settings.search")}
+        <input className="mt-1 w-full border border-line bg-page px-2 py-1.5 text-[13px] text-ink outline-none" data-testid="settings-search" value={query} placeholder={t("workbench.settings.searchPlaceholder")} onChange={(event) => onQuery(event.target.value)} />
+      </label>
+      <nav className="min-h-0 flex-1 overflow-auto px-1">
+        {SETTINGS_CATEGORIES.map((id) => (
+          <button key={id} type="button" aria-current={category === id ? "true" : undefined} data-testid={`settings-category-${id}`} onClick={() => onJump(`settings-${id}`)} className={`block w-full truncate px-2 py-1.5 text-left text-[13px] ${category === id ? "bg-amber-dim text-amber" : "text-ink-2 hover:bg-raised hover:text-ink"}`}>{t(`workbench.settings.${id}`)}</button>
+        ))}
+      </nav>
+      <p className="border-t border-line px-3 py-2 font-mono text-[10px] leading-4 text-ink-3">{t("workbench.settings.footer", { mode: isPro ? t("shell.pro") : t("shell.simple"), runtime: runtime?.snapshot?.mode ?? t("workbench.settings.runtimeUnknown") })}</p>
+    </aside>
+  );
+}
+
+function Gate({ id, query, keywords, children }: { id: string; query: string; keywords: string; children: ReactNode }) {
+  const needle = query.trim().toLowerCase();
+  const visible = !needle || keywords.toLowerCase().includes(needle);
+  return <section id={id} hidden={!visible}>{children}</section>;
+}
+
+function SettingCard({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
+  return (
+    <div className="border-b border-line px-4 py-4">
+      <h2 className="text-[13px] font-medium text-ink">{title}</h2>
+      <p className="mt-1 text-[13px] leading-5 text-ink-body">{body}</p>
+      {children}
+    </div>
+  );
+}
+
+function VramNote() {
+  const { t } = useTranslation();
+  const [value, setValue] = useState(t("workbench.settings.vramUnknown"));
+  useEffect(() => {
+    let live = true;
+    apiGet<unknown>("/inference/monitor").then((body) => {
+      if (!live) return;
+      const readout = parseMonitorReadout(body);
+      if (readout?.vram === null || readout?.vram === undefined) return;
+      setValue(t("workbench.settings.vramValue", { value: `${Math.round(readout.vram)}%` }));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [t]);
+  return <p className="mt-2 font-mono text-[12px] text-ink-2" data-testid="settings-vram">{value}</p>;
 }
 
 export default function Settings() {

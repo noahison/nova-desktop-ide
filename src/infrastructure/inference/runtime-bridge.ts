@@ -14,7 +14,8 @@ export function parseRuntimeStatus(value: unknown): LocalRuntimeStatus | null {
   const baseUrl = record.baseUrl === null ? null : typeof record.baseUrl === "string" && isLoopbackBaseUrl(record.baseUrl) ? record.baseUrl.replace(/\/+$/, "") : undefined;
   if (baseUrl === undefined) return null;
   if (phase === "ready" && (port === null || baseUrl === null)) return null;
-  return { phase, port, baseUrl };
+  const detail = typeof record.detail === "string" && record.detail.trim() ? record.detail.trim().slice(0, 1200) : record.detail === null ? null : undefined;
+  return detail === undefined ? { phase, port, baseUrl } : { phase, port, baseUrl, detail };
 }
 
 function ask(operation: "start" | "stop" | "status" | "inspect", timeoutMs: number, modelPath?: string, contextTokens?: number, gpuLayers?: number): Promise<LocalRuntimeStatus> {

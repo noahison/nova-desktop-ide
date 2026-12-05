@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessLlamaBackend, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, modelRoots, readExtraModelRoots, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+import { assessLlamaBackend, engineBinaryIssue, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, modelRoots, readExtraModelRoots, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -12,6 +12,15 @@ function tempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-llama-"));
   dirs.push(dir);
   return dir;
+}
+
+/** Thin PE stub large enough to pass MIN_WINDOWS_ENGINE_BYTES. */
+function writeFakePe(file: string, size = 8192): void {
+  const buf = Buffer.alloc(size, 0);
+  buf[0] = 0x4d;
+  buf[1] = 0x5a;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, buf);
 }
 
 function resourcePatternMatches(pattern: string, relativePath: string): boolean {
@@ -156,40 +165,66 @@ describe("llama sidecar", () => {
     const nova = path.join(root, ".nova", "models");
     fs.mkdirSync(path.join(resources, "win32-x64"), { recursive: true });
     const bundled = path.join(resources, "win32-x64", "llama-server.exe");
-    fs.writeFileSync(bundled, "MZ");
+    writeFakePe(bundled);
     fs.chmodSync(bundled, 0o644);
     expect(resolveLlamaBinary({ resourceRoots: [resources], modelDirs: [path.join(root, "userData"), nova], platform: "win32", arch: "x64" })).toBe(bundled);
 
     fs.rmSync(bundled);
     fs.mkdirSync(userLlama, { recursive: true });
     const placed = path.join(userLlama, "llama-server.exe");
-    fs.writeFileSync(placed, "MZ");
+    writeFakePe(placed);
     expect(resolveLlamaBinary({ resourceRoots: [resources], modelDirs: [path.join(root, "userData"), path.join(root, "userData", "llama"), nova], platform: "win32", arch: "arm64" })).toBe(placed);
 
     fs.rmSync(placed);
     fs.mkdirSync(nova, { recursive: true });
     const homeCopy = path.join(nova, "llama-server.exe");
-    fs.writeFileSync(homeCopy, "MZ");
+    writeFakePe(homeCopy);
     expect(resolveLlamaBinary({ resourceRoots: [path.join(root, "missing-resources")], modelDirs: [nova], platform: "win32", arch: "x64" })).toBe(homeCopy);
 
-    fs.writeFileSync(path.join(tempDir(), "llama-server.exe"), "MZ");
+    writeFakePe(path.join(tempDir(), "llama-server.exe"));
     expect(resolveLlamaBinary({ resourceRoots: [path.join(root, "missing-resources")], modelDirs: [path.join(root, "missing-models")], platform: "win32", arch: "x64" })).toBeNull();
   });
 
-  it("keeps the Windows CUDA engine and its runtime DLLs in the installer resources", () => {
-    const dir = path.resolve("resources/llama/win32-x64");
-    for (const name of ["llama-server.exe", "llama-server-impl.dll", "ggml.dll", "ggml-base.dll", "llama.dll", "llama-common.dll", "libomp.dll", "mtmd.dll", ...WINDOWS_CUDA_RUNTIME_DLLS]) {
-      expect(fs.statSync(path.join(dir, name)).size, name).toBeGreaterThan(0);
-    }
-    expect(fs.statSync(path.join(dir, "ggml-cuda.dll")).size).toBeGreaterThan(50_000_000);
-    expect(fs.statSync(path.join(dir, "cublas64_12.dll")).size).toBeGreaterThan(1_000_000);
-    expect(fs.statSync(path.join(dir, "cublasLt64_12.dll")).size).toBeGreaterThan(1_000_000);
+  it("rejects Git-LFS pointer stubs as Windows engine binaries", () => {
+    const dir = tempDir();
+    const pointer = path.join(dir, "llama-server.exe");
+    fs.writeFileSync(pointer, "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 10240\n");
+    expect(isExecutableFile(pointer, "win32")).toBe(false);
+    expect(engineBinaryIssue(pointer, "win32")).toMatch(/Git-LFS-Pointer/);
+    const tiny = path.join(dir, "tiny.exe");
+    fs.writeFileSync(tiny, "MZ");
+    expect(isExecutableFile(tiny, "win32")).toBe(false);
+    const pe = path.join(dir, "real.exe");
+    writeFakePe(pe);
+    expect(isExecutableFile(pe, "win32")).toBe(true);
   });
 
-  it("ships the Metal-linked Apple Silicon llama-server", () => {
+  it("treats checked-in Windows llama stubs as non-executable until fetch-llama-win runs", () => {
+    const dir = path.resolve("resources/llama/win32-x64");
+    const server = path.join(dir, "llama-server.exe");
+    const head = fs.readFileSync(server).subarray(0, 64).toString("utf8");
+    if (head.startsWith("version https://git-lfs.github.com")) {
+      expect(isExecutableFile(server, "win32")).toBe(false);
+      expect(engineBinaryIssue(server, "win32")).toMatch(/Git-LFS-Pointer/);
+      return;
+    }
+    expect(isExecutableFile(server, "win32")).toBe(true);
+    expect(fs.statSync(path.join(dir, "llama-server-impl.dll")).size).toBeGreaterThan(1_000_000);
+  });
+
+  it("ships the Metal-linked Apple Silicon llama-server when LFS objects are present", () => {
     const dir = path.resolve("resources/llama/darwin-arm64");
-    const server = fs.readFileSync(path.join(dir, "llama-server"));
-    const metal = fs.readFileSync(path.join(dir, "libggml-metal.1.dylib"));
+    const serverPath = path.join(dir, "llama-server");
+    const metalPath = path.join(dir, "libggml-metal.1.dylib");
+    const metalHead = fs.readFileSync(metalPath).subarray(0, 64).toString("utf8");
+    if (metalHead.startsWith("version https://git-lfs.github.com")) {
+      // Checkout used lfs:false; Mach-O server may still be present as a small binary in-repo.
+      const server = fs.readFileSync(serverPath);
+      expect(server.includes(Buffer.from("@rpath/libggml-metal.1.dylib"))).toBe(true);
+      return;
+    }
+    const server = fs.readFileSync(serverPath);
+    const metal = fs.readFileSync(metalPath);
     expect(server.includes(Buffer.from("@rpath/libggml-metal.1.dylib"))).toBe(true);
     expect(metal.includes(Buffer.from("/System/Library/Frameworks/Metal.framework/Versions/A/Metal"))).toBe(true);
     expect(fs.statSync(path.join(dir, "libggml-metal.dylib")).size).toBeGreaterThan(1_000_000);
@@ -198,8 +233,7 @@ describe("llama sidecar", () => {
   it("resolves a packaged Windows install to resources/llama/win32-x64/llama-server.exe", () => {
     const resourcesPath = path.join(tempDir(), "resources");
     const binary = path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe");
-    fs.mkdirSync(path.dirname(binary), { recursive: true });
-    fs.writeFileSync(binary, "MZ");
+    writeFakePe(binary);
     fs.writeFileSync(path.join(path.dirname(binary), "llama-server-impl.dll"), "dll");
     const expected = path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe");
     expect(llamaBinaryPath({ isPackaged: true, resourcesPath, appRoot: path.join(resourcesPath, "app.asar"), platform: "win32", arch: "x64" })).toBe(expected);
@@ -216,7 +250,7 @@ describe("llama sidecar", () => {
     fs.writeFileSync(empty, "");
     expect(isExecutableFile(empty, "win32")).toBe(false);
     const file = path.join(dir, "real.exe");
-    fs.writeFileSync(file, "MZ");
+    writeFakePe(file);
     expect(isExecutableFile(file, "win32")).toBe(true);
     fs.chmodSync(file, 0o644);
     if ((fs.statSync(file).mode & 0o111) === 0) expect(isExecutableFile(file, "linux")).toBe(false);
@@ -253,6 +287,15 @@ describe("llama sidecar", () => {
     expect(missingRuntime.message).toContain("missing ggml-cuda.dll, cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll");
     expect(missingRuntime.message).toContain("inference stays on the CPU with -ngl 0");
     expect(missingRuntime.message).not.toMatch(/-ngl [1-9]/);
+    const vulkanPath = path.join("engines", WINDOWS_VULKAN_RUNTIME_DLL);
+    const vulkan = assessLlamaBackend({
+      binaryPath: binary,
+      platform: "win32",
+      requestedLayers: 40,
+      exists: (file) => file === vulkanPath,
+    });
+    expect(vulkan).toMatchObject({ mode: "vulkan", layers: 40, missing: [] });
+    expect(vulkan.message).toContain("mode=vulkan -ngl 40");
     expect(assessLlamaBackend({ binaryPath: binary, platform: "win32", requestedLayers: 0, exists: () => true })).toMatchObject({ mode: "cpu", layers: 0 });
     const metal = assessLlamaBackend({ binaryPath: path.join("engines", "llama-server"), platform: "darwin", requestedLayers: 48, list: () => ["libggml-metal.1.dylib", "libggml-cpu.dylib"] });
     expect(metal).toMatchObject({ mode: "metal", layers: 48, missing: [] });
@@ -276,10 +319,11 @@ describe("llama sidecar", () => {
     const model = path.join(dir, "model.gguf");
     fs.writeFileSync(model, "weights");
     const binary = path.join(dir, "llama-server.exe");
-    fs.writeFileSync(binary, "MZ");
-    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+    writeFakePe(binary);
+    const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number; stderr?: null };
     child.kill = () => { queueMicrotask(() => child.emit("exit")); return true; };
     child.pid = 7;
+    child.stderr = null;
     const seen: string[][] = [];
     const logs: string[] = [];
     const sidecar = new LlamaSidecar({

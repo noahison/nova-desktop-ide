@@ -15,6 +15,7 @@ import {
   normalizeGpuPreference,
   recommendGpuLayers,
   resolveLocalSelection,
+  withInferenceDetail,
   type ByokProviderId,
   type GpuBackend,
   type GpuPreference,
@@ -47,6 +48,8 @@ export interface LocalRuntimeStatus {
   phase: "ready" | "stopped" | "missing_binary" | "unhealthy" | "starting" | "unavailable";
   port: number | null;
   baseUrl: string | null;
+  /** Optional technical cause (binary path, exit code, stderr) from the Electron sidecar. */
+  detail?: string | null;
 }
 
 export interface RuntimeMetrics {
@@ -103,7 +106,7 @@ export interface InferenceSnapshot {
     error: string | null;
     speed: DownloadRate;
   } | null;
-  runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null };
+  runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null; detail?: string | null };
   engine: { missing: boolean; message: string | null };
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
 }
@@ -404,7 +407,10 @@ export class InferenceCoordinator {
     this.silenced = true;
     this.host.log(next === "local" ? "Betriebsmodus: lokale Inferenz. Kein Cloud-Anbieter wird verwendet." : "Betriebsmodus: eigener Schlüssel. Die lokale Engine wird nicht als Ersatz verwendet.");
     if (next === "byok") void this.controller?.stop().then((status) => { this.runtime = { phase: status.phase, baseUrl: null }; }).catch(() => undefined);
-    if (next === "local") await this.startDownload();
+    if (next === "local") {
+      await this.startDownload();
+      await this.warmLocalRuntime();
+    }
     return next;
   }
 
@@ -413,13 +419,16 @@ export class InferenceCoordinator {
     if (!isGpuPreference(preference)) throw new InferenceRuntimeError("runtime_unavailable");
     if (this.gate.active) throw new InferenceRuntimeError("session_locked");
     this.modes.write({ gpu: preference });
-    if (!this.controller || (this.runtime.phase !== "ready" && this.runtime.phase !== "starting")) return;
-    try {
-      const status = await this.controller.stop();
-      this.runtime = { phase: status.phase, baseUrl: null };
-    } catch {
-      this.runtime = { phase: "stopped", baseUrl: null };
+    if (!this.controller) return;
+    if (this.runtime.phase === "ready" || this.runtime.phase === "starting") {
+      try {
+        const status = await this.controller.stop();
+        this.runtime = { phase: status.phase, baseUrl: null };
+      } catch {
+        this.runtime = { phase: "stopped", baseUrl: null };
+      }
     }
+    await this.warmLocalRuntime();
   }
 
   /** Remembers which local model to install. A running task keeps the model it started with. */
@@ -457,6 +466,8 @@ export class InferenceCoordinator {
       if (!readVerified(paths.finalPath, paths.markerPath, resolved.model)) {
         if (resolved.model.absolutePath) throw new InferenceRuntimeError("model_not_ready");
         await this.startDownload();
+      } else {
+        await this.warmLocalRuntime();
       }
     }
   }
@@ -483,6 +494,7 @@ export class InferenceCoordinator {
     if (this.mode() !== "local") return;
     await this.startDownload();
     await (this.task ?? Promise.resolve());
+    await this.warmLocalRuntime();
   }
 
   async activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<void> {
@@ -496,8 +508,8 @@ export class InferenceCoordinator {
       try {
         const inspected = await this.controller.inspect();
         if (inspected.phase === "missing_binary") {
-          this.runtime = { phase: "missing_binary", baseUrl: null };
-          throw new InferenceRuntimeError("missing_binary");
+          this.runtime = { phase: "missing_binary", baseUrl: null, detail: inspected.detail ?? null };
+          throw withInferenceDetail("missing_binary", inspected.detail);
         }
       } catch (error) {
         if (error instanceof InferenceRuntimeError) throw error;
@@ -517,10 +529,43 @@ export class InferenceCoordinator {
       if (error instanceof InferenceRuntimeError) throw error;
       throw new InferenceRuntimeError("runtime_unavailable");
     }
-    if (status.phase === "missing_binary") throw new InferenceRuntimeError("missing_binary");
-    if (status.phase !== "ready" || !status.baseUrl || !isLoopbackBaseUrl(status.baseUrl)) throw new InferenceRuntimeError("runtime_unhealthy");
+    if (status.phase === "missing_binary") throw withInferenceDetail("missing_binary", status.detail);
+    if (status.phase !== "ready" || !status.baseUrl || !isLoopbackBaseUrl(status.baseUrl)) {
+      throw withInferenceDetail("runtime_unhealthy", status.detail);
+    }
     this.runtime = { phase: "ready", baseUrl: status.baseUrl };
     return { baseUrl: status.baseUrl, modelId: selection.model.id };
+  }
+
+  /**
+   * Starts llama-server when a verified GGUF is already on disk.
+   * Used after mode/GPU/model changes so chat is not the first process to discover a broken engine.
+   * Soft-fails for missing models; hard engine failures are logged for the UI snapshot.
+   */
+  private async warmLocalRuntime(): Promise<void> {
+    if (this.mode() !== "local" || !this.controller) return;
+    const selection = this.selection ?? (await this.ensureSelection());
+    if (!selection.model) return;
+    const paths = installedPaths(this.modelsDir, selection.model);
+    if (!readVerified(paths.finalPath, paths.markerPath, selection.model)) return;
+    try {
+      const status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes));
+      if (status.phase === "ready" && status.baseUrl && isLoopbackBaseUrl(status.baseUrl)) {
+        this.runtime = { phase: "ready", baseUrl: status.baseUrl };
+        return;
+      }
+      this.runtime = { phase: status.phase, baseUrl: null };
+      if (status.phase === "missing_binary" || status.phase === "unhealthy") {
+        const error = withInferenceDetail(status.phase === "missing_binary" ? "missing_binary" : "runtime_unhealthy", status.detail);
+        this.error = error.message;
+        this.host.log(error.message);
+      }
+    } catch (error) {
+      if (error instanceof InferenceRuntimeError) {
+        this.error = error.message;
+        this.host.log(error.message);
+      }
+    }
   }
 
   noteLocalUsage(input: { promptTokens: number; completionTokens: number; durationMs: number }): void {
@@ -577,7 +622,11 @@ export class InferenceCoordinator {
       runtime,
       engine: {
         missing: runtime.phase === "missing_binary",
-        message: runtime.phase === "missing_binary" ? new InferenceRuntimeError("missing_binary").message : null,
+        message: runtime.phase === "missing_binary"
+          ? withInferenceDetail("missing_binary", runtime.detail).message
+          : runtime.phase === "unhealthy"
+            ? withInferenceDetail("runtime_unhealthy", runtime.detail).message
+            : null,
       },
       byok,
     };
@@ -655,17 +704,17 @@ export class InferenceCoordinator {
       if (this.mode() === "local" && this.controller.inspect && this.runtime.phase !== "ready") {
         const inspected = await this.controller.inspect();
         if (inspected.phase === "missing_binary") {
-          this.runtime = { phase: "missing_binary", baseUrl: null };
+          this.runtime = { phase: "missing_binary", baseUrl: null, detail: inspected.detail ?? null };
           return this.runtime;
         }
-        if (!this.task && this.transferPhase === "failed" && this.error === new InferenceRuntimeError("missing_binary").message) {
+        if (!this.task && this.transferPhase === "failed" && this.error?.startsWith(new InferenceRuntimeError("missing_binary").message)) {
           this.error = null;
           this.transferPhase = "idle";
         }
       }
       const status = await this.controller.status();
       const baseUrl = status.baseUrl && isLoopbackBaseUrl(status.baseUrl) ? status.baseUrl : null;
-      this.runtime = { phase: status.phase, baseUrl };
+      this.runtime = { phase: status.phase, baseUrl, detail: status.detail ?? null };
       return this.runtime;
     } catch {
       return { phase: "unavailable", baseUrl: null };
@@ -678,9 +727,9 @@ export class InferenceCoordinator {
     try {
       const status = await this.controller.inspect();
       if (status.phase !== "missing_binary") return false;
-      this.runtime = { phase: "missing_binary", baseUrl: null };
+      this.runtime = { phase: "missing_binary", baseUrl: null, detail: status.detail ?? null };
       this.transferPhase = "failed";
-      this.error = new InferenceRuntimeError("missing_binary").message;
+      this.error = withInferenceDetail("missing_binary", status.detail).message;
       this.host.log(this.error);
       return true;
     } catch {
@@ -730,6 +779,7 @@ export class InferenceCoordinator {
       this.error = null;
       this.transferPhase = "idle";
       this.host.log("Lokales Modell geprüft und bereit. Es wurde kein Cloud-Anbieter kontaktiert.");
+      await this.warmLocalRuntime();
     } catch (error) {
       if (this.cancelled) {
         this.transferPhase = "paused";

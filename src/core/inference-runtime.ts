@@ -45,6 +45,13 @@ export class InferenceRuntimeError extends Error {
   }
 }
 
+/** Appends a technical sidecar detail to the user-facing German failure text. */
+export function withInferenceDetail(code: InferenceFailureCode, detail?: string | null): InferenceRuntimeError {
+  const base = FAILURE_MESSAGES[code];
+  const extra = typeof detail === "string" ? detail.trim() : "";
+  return new InferenceRuntimeError(code, extra ? `${base} ${extra}` : base);
+}
+
 export function isInferenceMode(value: unknown): value is InferenceMode {
   return value === "local" || value === "byok";
 }

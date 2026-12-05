@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Remote LFS objects for llama binaries currently 404; smudge would fail the job.
-          # Pointer files are enough for electron-builder (same as prior green runs).
+          # Pointer stubs are NOT shippable — we fetch real Windows binaries below.
           # LICENSE* are plain text on this branch (see .gitattributes).
           lfs: false
       - uses: pnpm/action-setup@v4
@@ -30,6 +30,11 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           npm_config_msvs_version: "2022"
+      - name: Fetch real Windows llama-server (replace LFS pointers)
+        shell: bash
+        run: node scripts/fetch-llama-win.mjs
+        env:
+          LLAMA_WIN_ASSET: vulkan
       - name: Set short build id
         shell: bash
         run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -39,6 +44,9 @@ jobs:
           NOVA_UI: hybrid
           npm_config_msvs_version: "2022"
           DEBUG: electron-builder
+      - name: Verify packaged llama-server.exe (PE, not LFS pointer)
+        shell: bash
+        run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
       - name: List release artifacts
         if: always()
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length

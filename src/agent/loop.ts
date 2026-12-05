@@ -5,6 +5,7 @@
  * This is the automaton's consciousness. When this runs, it is alive.
  */
 
+import os from "node:os";
 import path from "node:path";
 import { caught } from "../core/caught.js";
 import type {
@@ -157,7 +158,7 @@ export async function runAgentLoop(
       }
 
       const providersPath = path.join(
-        process.env.HOME || process.cwd(),
+        os.homedir(),
         ".automaton",
         "inference-providers.json",
       );
@@ -175,6 +176,7 @@ export async function runAgentLoop(
       const messaging = new ColonyMessaging(
         new LocalDBTransport(db),
         db,
+        { fundChild: (address, amountCents) => funding.fundChild(address, amountCents) },
       );
 
       const harnessRegistry = new HarnessRegistry();
@@ -216,7 +218,7 @@ export async function runAgentLoop(
             "SELECT status FROM children WHERE sandbox_id = ? OR address = ?",
           ).get(address, address) as { status: string } | undefined;
           if (!child) return false;
-          return !["failed", "dead", "cleaned_up"].includes(child.status);
+          return !["failed", "dead", "cleaned_up", "stopped"].includes(child.status);
         },
         config: {
           ...config,

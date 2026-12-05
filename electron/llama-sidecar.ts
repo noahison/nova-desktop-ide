@@ -209,11 +209,29 @@ function uniqueDirs(dirs: readonly string[]): string[] {
   return unique;
 }
 
+/** Directories the user picked while importing a GGUF. Each entry is an absolute folder, never a drive root. */
+export function readExtraModelRoots(dir: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(dir, "extra-roots.json"), "utf8"));
+    if (!Array.isArray(parsed)) return [];
+    const roots: string[] = [];
+    for (const entry of parsed) {
+      if (typeof entry !== "string" || !path.isAbsolute(entry) || entry.includes("\0") || entry.length > 1024) continue;
+      const resolved = path.resolve(entry);
+      if (resolved === path.parse(resolved).root) continue;
+      roots.push(resolved);
+    }
+    return roots;
+  } catch {
+    return [];
+  }
+}
+
 export function modelRoots(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string[] {
   const roots = [path.join(home, ".nova", "models")];
   const extra = env.NOVA_MODELS_DIR;
   if (typeof extra === "string" && path.isAbsolute(extra)) roots.push(path.resolve(extra));
-  return roots;
+  return uniqueDirs([...roots, ...roots.flatMap((root) => readExtraModelRoots(root))]);
 }
 
 export function isAllowedModelFile(modelPath: string, roots: readonly string[]): boolean {

@@ -27,7 +27,21 @@ import {
 } from "../../core/inference-runtime.js";
 import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
 import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
-import { downloadModel, modelPaths, readVerified } from "./model-download.js";
+import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
+import {
+  MODEL_SUGGESTIONS,
+  buildImportedSpec,
+  ggufNameFromUrl,
+  installedPaths,
+  mergeModelCatalog,
+  readModelLibrary,
+  scanModelFolder,
+  sealLocalFile,
+  searchHuggingFaceModels,
+  writeModelLibrary,
+  type ModelSuggestion,
+  type ScannedModel,
+} from "./model-library.js";
 
 export interface LocalRuntimeStatus {
   phase: "ready" | "stopped" | "missing_binary" | "unhealthy" | "starting" | "unavailable";
@@ -216,6 +230,9 @@ export class InferenceCoordinator {
   private forcePrompt = false;
   private metricsCache: { at: number; value: RuntimeMetrics } | null = null;
   private sessionStats: LocalMonitor["session"] = { promptTokens: 0, completionTokens: 0, totalTokens: 0, tokensPerSecond: 0, contextTokens: 0, contextPercent: 0 };
+  private library: LocalModelSpec[] = [];
+  private pending: LocalModelSpec | null = null;
+  private importing = false;
 
   constructor(
     private readonly host: InferenceHost,
@@ -230,6 +247,115 @@ export class InferenceCoordinator {
     this.probe = probe ?? defaultHardwareProbe();
     this.fetchImpl = fetchImpl ?? fetch;
     this.detect = detect ?? (() => detectOllama(this.fetchImpl));
+    this.library = readModelLibrary(path.join(this.modelsDir, "library.json"));
+  }
+
+  private knownModels(): readonly LocalModelSpec[] {
+    return mergeModelCatalog(this.catalog, this.library);
+  }
+
+  private remember(spec: LocalModelSpec): void {
+    this.library = [...this.library.filter((item) => item.id !== spec.id), spec];
+    writeModelLibrary(path.join(this.modelsDir, "library.json"), this.library);
+    this.selection = null;
+  }
+
+  suggestions(): readonly ModelSuggestion[] {
+    return MODEL_SUGGESTIONS;
+  }
+
+  async searchModels(query: string): Promise<ModelSuggestion[]> {
+    try { return await searchHuggingFaceModels(query, this.fetchImpl); }
+    catch { return []; }
+  }
+
+  scanModels(directory: string): ScannedModel[] {
+    return scanModelFolder(directory);
+  }
+
+  async importModelFile(filePath: string): Promise<void> {
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    this.importing = true;
+    this.transferPhase = "verifying";
+    this.error = null;
+    try {
+      const spec = await sealLocalFile(this.modelsDir, filePath, new Set(this.knownModels().map((model) => model.id)));
+      this.remember(spec);
+      this.transferPhase = "idle";
+    } catch (error) {
+      this.transferPhase = "failed";
+      this.error = error instanceof InferenceRuntimeError ? error.message : new InferenceRuntimeError("download_failed").message;
+      throw error instanceof InferenceRuntimeError ? error : new InferenceRuntimeError("download_failed");
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  async importModelUrl(url: string, label?: string): Promise<void> {
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    const fileName = ggufNameFromUrl(url);
+    if (!fileName) throw new InferenceRuntimeError("download_failed");
+    const storedName = this.catalog.some((model) => model.fileName === fileName) && fileName.length + 7 <= 160 ? `custom-${fileName}` : fileName;
+    const suggestion = MODEL_SUGGESTIONS.find((item) => item.url === url);
+    const taken = new Set(this.knownModels().map((model) => model.id));
+    const preferred = suggestion && !taken.has(suggestion.id) ? suggestion.id : undefined;
+    const cleanLabel = label?.replace(/[\u0000-\u001F]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    const placeholder = buildImportedSpec({
+      id: preferred,
+      label: cleanLabel || suggestion?.label,
+      fileName: storedName,
+      url,
+      bytes: 1,
+      sha256: "0".repeat(64),
+      taken,
+    });
+    if (!placeholder) throw new InferenceRuntimeError("download_failed");
+    this.importing = true;
+    this.pending = placeholder;
+    this.selection = { model: placeholder, reason: "selected" };
+    this.transferPhase = "downloading";
+    this.received = 0;
+    this.error = null;
+    this.samples = [];
+    try {
+      const saved = await downloadOpenModel(this.modelsDir, storedName, url, {
+        fetch: this.fetchImpl,
+        onProgress: (progress) => {
+          this.received = progress.received;
+          this.transferPhase = progress.phase === "verifying" ? "verifying" : "downloading";
+          if (progress.total > 0 && this.pending?.id === placeholder.id) {
+            this.pending = { ...this.pending, bytes: progress.total };
+            this.selection = { model: this.pending, reason: "selected" };
+          }
+          this.samples.push({ at: Date.now(), bytes: progress.received });
+          const cutoff = Date.now() - 10_000;
+          if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
+        },
+      });
+      const spec = buildImportedSpec({
+        id: placeholder.id,
+        label: placeholder.label,
+        fileName: storedName,
+        url,
+        bytes: saved.bytes,
+        sha256: saved.sha256,
+        taken: new Set([...taken].filter((item) => item !== placeholder.id)),
+      });
+      if (!spec) throw new InferenceRuntimeError("download_failed");
+      this.pending = null;
+      this.remember(spec);
+      this.transferPhase = "idle";
+      this.received = saved.bytes;
+    } catch (error) {
+      this.pending = null;
+      this.selection = null;
+      this.transferPhase = "failed";
+      this.error = error instanceof InferenceRuntimeError ? error.message : new InferenceRuntimeError("download_failed").message;
+      throw error instanceof InferenceRuntimeError ? error : new InferenceRuntimeError("download_failed");
+    } finally {
+      this.importing = false;
+      this.pending = null;
+    }
   }
 
   mode(): InferenceMode { return this.modes.read(); }
@@ -299,10 +425,10 @@ export class InferenceCoordinator {
   /** Remembers which local model to install. A running task keeps the model it started with. */
   async setLocalModel(id: string): Promise<void> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) throw new InferenceRuntimeError("no_tool_model");
-    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
     await this.ensureSelection();
     if (!this.hardware) throw new InferenceRuntimeError("insufficient_hardware");
-    const resolved = resolveLocalSelection(this.hardware, this.catalog, id);
+    const resolved = resolveLocalSelection(this.hardware, this.knownModels(), id);
     if (!resolved.model || resolved.model.id !== id) {
       const reason = resolved.reason === "missing_avx2" ? "missing_avx2" : resolved.reason === "no_tool_model" ? "no_tool_model" : "insufficient_hardware";
       throw new InferenceRuntimeError(reason);
@@ -327,8 +453,11 @@ export class InferenceCoordinator {
       }
     }
     if (this.mode() === "local" && this.modes.readSetup() === "accepted" && !this.task) {
-      const paths = modelPaths(this.modelsDir, resolved.model.fileName);
-      if (!readVerified(paths.finalPath, paths.markerPath, resolved.model)) await this.startDownload();
+      const paths = installedPaths(this.modelsDir, resolved.model);
+      if (!readVerified(paths.finalPath, paths.markerPath, resolved.model)) {
+        if (resolved.model.absolutePath) throw new InferenceRuntimeError("model_not_ready");
+        await this.startDownload();
+      }
     }
   }
 
@@ -337,6 +466,7 @@ export class InferenceCoordinator {
    * A missing engine resolves this promise without opening a connection.
    */
   async startDownload(): Promise<void> {
+    if (this.importing) return;
     if (this.task) return;
     if (this.starting) return this.starting;
     this.starting = this.beginDownload().finally(() => { this.starting = null; });
@@ -377,7 +507,7 @@ export class InferenceCoordinator {
     const selection = await this.ensureSelection();
     if (!selection.model) throw new InferenceRuntimeError(selection.reason === "missing_avx2" ? "missing_avx2" : selection.reason === "no_tool_model" ? "no_tool_model" : "insufficient_hardware");
     assertToolCapable(selection.model);
-    const paths = modelPaths(this.modelsDir, selection.model.fileName);
+    const paths = installedPaths(this.modelsDir, selection.model);
     if (!readVerified(paths.finalPath, paths.markerPath, selection.model)) throw new InferenceRuntimeError("model_not_ready");
     if (!this.controller) throw new InferenceRuntimeError("runtime_unavailable");
     let status: LocalRuntimeStatus;
@@ -441,7 +571,7 @@ export class InferenceCoordinator {
       selectionReason: this.selection?.reason ?? null,
       hardware: this.hardware,
       gpu: this.gpuView(),
-      models: this.hardware ? localModelOptions(this.hardware, this.catalog) : [],
+      models: this.hardware ? localModelOptions(this.hardware, this.knownModels()) : [],
       setup: { choice: this.modes.readSetup(), prompt: this.promptVisible() },
       model: this.modelView(),
       runtime,
@@ -487,10 +617,14 @@ export class InferenceCoordinator {
       this.hardwareTask = probeHardware(this.modelsDir, this.probe).then((profile) => { this.hardware = profile; }).catch(() => { this.hardware = null; });
     }
     await this.hardwareTask;
+    if (this.pending) {
+      this.selection = { model: this.pending, reason: "selected" };
+      return this.selection;
+    }
     if (this.hardware) {
       const chosen = this.modes.readModel();
       if (!this.selection || (chosen !== null && this.selection.model?.id !== chosen)) {
-        this.selection = resolveLocalSelection(this.hardware, this.catalog, chosen);
+        this.selection = resolveLocalSelection(this.hardware, this.knownModels(), chosen);
       }
     }
     return this.selection ?? { model: null, reason: "insufficient_ram" };
@@ -499,7 +633,7 @@ export class InferenceCoordinator {
   private modelView(): InferenceSnapshot["model"] {
     const model = this.selection?.model;
     if (!model) return null;
-    const paths = modelPaths(this.modelsDir, model.fileName);
+    const paths = installedPaths(this.modelsDir, model);
     let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
     let received = this.received;
     if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {

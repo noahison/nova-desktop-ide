@@ -1,5 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { Tone } from "@/components/nova/primitives";
 
@@ -33,7 +34,7 @@ export function Bento({
   hover?: boolean;
   glow?: boolean;
   testId?: string;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
   as?: "div" | "button" | "section";
 }) {
   const Tag = as;
@@ -226,6 +227,7 @@ export function StatCard({
   hue = "amber",
   children,
   testId,
+  to,
 }: {
   label: string;
   value: string;
@@ -235,9 +237,10 @@ export function StatCard({
   hue?: Hue;
   children?: ReactNode;
   testId?: string;
+  to?: string;
 }) {
-  return (
-    <Bento className="flex flex-col gap-4 p-5" testId={testId}>
+  const card = (
+    <Bento className={cn("flex flex-col gap-4 p-5", to && "h-full")} hover={Boolean(to)} testId={to ? undefined : testId}>
       <div className="flex items-center justify-between">
         <span className="text-[13px] text-ink-2">{label}</span>
         {icon && <IconBadge icon={icon} hue={hue} size="sm" />}
@@ -246,5 +249,11 @@ export function StatCard({
       {children}
       {sub && <div className="text-[13px]" style={{ color: tone ? HUES[toneHue[tone]] : "#606069" }}>{sub}</div>}
     </Bento>
+  );
+  if (!to) return card;
+  return (
+    <Link to={to} data-testid={testId} className="block h-full rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber">
+      {card}
+    </Link>
   );
 }

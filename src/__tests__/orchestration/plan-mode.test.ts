@@ -7,6 +7,7 @@ import {
   PlanModeController,
   loadPlan,
   persistPlan,
+  createInferencePlanCritic,
   reviewPlan,
   shouldReplan,
   type ExecutionState,
@@ -389,6 +390,36 @@ describe("orchestration/plan-mode", () => {
       const result = await reviewPlan(makePlan(), consensus);
       expect(result.approved).toBe(true);
       expect(result.feedback).toContain("critic role 'critic'");
+      expect(result.feedback).toContain("approved");
+    });
+
+    it("consensus mode rejects a plan with no tasks", async () => {
+      const consensus: PlanApprovalConfig = { ...autoConfig, mode: "consensus", consensusCriticRole: "critic" };
+      const result = await reviewPlan(makePlan({ tasks: [] }), consensus);
+      expect(result.approved).toBe(false);
+      expect(result.feedback).toContain("no tasks");
+      expect(result.feedback).toContain("critic role 'critic'");
+    });
+
+    it("consensus mode rejects a critic verdict and a timeout", async () => {
+      const consensus: PlanApprovalConfig = {
+        ...autoConfig,
+        mode: "consensus",
+        consensusCriticRole: "critic",
+        reviewTimeoutMs: 20,
+      };
+      const rejecting = createInferencePlanCritic({
+        chat: async () => ({ content: JSON.stringify({ approved: false, feedback: "missing tests" }) }),
+      });
+      const rejected = await reviewPlan(makePlan(), consensus, rejecting);
+      expect(rejected.approved).toBe(false);
+      expect(rejected.feedback).toContain("missing tests");
+
+      const timedOut = await reviewPlan(makePlan(), consensus, {
+        review: () => new Promise(() => undefined),
+      });
+      expect(timedOut.approved).toBe(false);
+      expect(timedOut.feedback).toContain("timed out");
     });
 
     it("normalizes invalid config values", async () => {

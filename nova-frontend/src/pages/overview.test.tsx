@@ -103,8 +103,7 @@ describe("Nova-Übersicht", () => {
     fireEvent.click(screen.getByTestId("nav-settings"));
     await waitFor(() => expect(screen.getByTestId("nav-settings").getAttribute("aria-current")).toBe("page"));
     const home = screen.getByTestId("nav-home");
-    expect(home.textContent).toContain("N");
-    expect(home.textContent).toContain("Nova");
+    expect(home.textContent).toContain("Nova Übersicht");
     fireEvent.click(home);
     await screen.findByTestId("dashboard-view");
     expect(home.getAttribute("aria-current")).toBe("page");

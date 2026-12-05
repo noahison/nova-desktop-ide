@@ -9,6 +9,7 @@ import OnboardingTour from "@/components/OnboardingTour";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/nova/primitives";
 import { LocalWelcome, RuntimeProvider, RuntimeSetup } from "@/components/nova/RuntimeControls";
+import SystemDictation from "@/components/nova/SystemDictation";
 import AgentPanel from "@/components/nova/workbench/AgentPanel";
 import DockPanel from "@/components/nova/workbench/DockPanel";
 import EditorSurface from "@/components/nova/workbench/EditorSurface";
@@ -18,6 +19,8 @@ import StatusBar from "@/components/nova/workbench/StatusBar";
 import { useMode } from "@/lib/mode";
 import { NAV, type NavItem } from "@/lib/nav";
 import { useWorkbench, WorkbenchProvider } from "@/lib/workbench";
+import { useMagneticHover } from "@/lib/magnetic-hover";
+import { CHORDS, formatShortcut } from "@/lib/workbench-format";
 
 export default function AppShell() {
   return (
@@ -30,6 +33,7 @@ export default function AppShell() {
 }
 
 function Shell() {
+  useMagneticHover();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const { error } = useMode();
   const bench = useWorkbench();
@@ -62,7 +66,7 @@ function Shell() {
               <ExplorerSidebar />
             </Panel>
           ) : null}
-          {showSidebar ? <Separator className="bg-line" /> : null}
+          {showSidebar ? <Separator id="sidebar-gap" className="w-3 bg-page" style={{ width: 12 }} /> : null}
           <Panel id="wb-center" minSize="24%" style={{ overflow: "hidden" }}>
             <Group orientation="vertical" className="h-full" id="wb-rows" style={{ height: "100%", overflow: "hidden" }}>
               <Panel id="wb-editor" minSize="30%" style={{ overflow: "hidden" }}>
@@ -87,6 +91,7 @@ function Shell() {
       <StatusBar />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <OnboardingTour hidden />
+      <SystemDictation />
       <Toaster position="bottom-right" />
       <CelebrationLayer />
     </div>
@@ -127,8 +132,8 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("shell.palettePlaceholder")}
-            className="h-10 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+            placeholder={`${t("shell.palettePlaceholder")} · ${formatShortcut(i18n.language, CHORDS.palette)}`}
+            className="search-field h-10 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
             data-testid="command-palette-input"
             onKeyDown={(event) => { if (event.key === "Enter" && items[0]) go(items[0]); }}
           />

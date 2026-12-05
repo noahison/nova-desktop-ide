@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   InferenceRuntimeError,
+  MAX_MODEL_BYTES,
   isDownloadUrl,
   isModelFileName,
   resumeOffset,
@@ -46,8 +47,12 @@ export function readVerified(finalPath: string, markerPath: string, expected: Lo
   }
 }
 
+export function writeVerifiedMarker(markerPath: string, sha256: string, bytes: number): void {
+  fs.writeFileSync(markerPath, `${sha256} ${bytes}\n`, { encoding: "utf8", mode: 0o600 });
+}
+
 function writeMarker(markerPath: string, spec: LocalModelSpec): void {
-  fs.writeFileSync(markerPath, `${spec.sha256} ${spec.bytes}\n`, { encoding: "utf8", mode: 0o600 });
+  writeVerifiedMarker(markerPath, spec.sha256, spec.bytes);
 }
 
 export function sha256File(file: string): Promise<string> {
@@ -163,4 +168,41 @@ export async function downloadModel(root: string, spec: LocalModelSpec, deps: Do
   promote(paths.partialPath, paths.finalPath);
   await verify(paths.finalPath, paths.markerPath, spec, deps.onProgress);
   return paths.finalPath;
+}
+
+/**
+ * Downloads one user-chosen GGUF whose size and checksum are not known yet.
+ * The hash is computed after the bytes are on disk and stored beside the file.
+ */
+export async function downloadOpenModel(root: string, fileName: string, url: string, deps: DownloadDeps): Promise<{ finalPath: string; bytes: number; sha256: string }> {
+  if (!isDownloadUrl(url) || !isModelFileName(fileName)) throw new InferenceRuntimeError("download_failed");
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const paths = modelPaths(root, fileName);
+  let response: Response;
+  try {
+    response = await deps.fetch(url, { headers: { "User-Agent": "NOVA-Desktop" }, signal: deps.signal, redirect: "follow" });
+  } catch {
+    throw new InferenceRuntimeError("download_failed");
+  }
+  if (response.status !== 200) throw new InferenceRuntimeError("download_failed");
+  const declared = Number(response.headers.get("content-length"));
+  const total = Number.isFinite(declared) && declared > 0 ? declared : 0;
+  if (total > MAX_MODEL_BYTES) throw new InferenceRuntimeError("download_failed");
+  let written = 0;
+  try {
+    written = await pump(response, paths.partialPath, true, 0, total, deps.onProgress, deps.signal);
+  } catch (error) {
+    fs.rmSync(paths.partialPath, { force: true });
+    if (error instanceof InferenceRuntimeError) throw error;
+    throw new InferenceRuntimeError("download_failed");
+  }
+  if (written <= 0 || written > MAX_MODEL_BYTES || (total > 0 && written !== total)) {
+    fs.rmSync(paths.partialPath, { force: true });
+    throw new InferenceRuntimeError("download_failed");
+  }
+  promote(paths.partialPath, paths.finalPath);
+  deps.onProgress?.({ received: written, total: written, phase: "verifying" });
+  const sha256 = await sha256File(paths.finalPath);
+  writeVerifiedMarker(paths.markerPath, sha256, written);
+  return { finalPath: paths.finalPath, bytes: written, sha256 };
 }

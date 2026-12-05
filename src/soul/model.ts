@@ -6,6 +6,7 @@
  */
 
 import fs from "fs";
+import os from "node:os";
 import path from "path";
 import crypto from "crypto";
 import type BetterSqlite3 from "better-sqlite3";
@@ -337,8 +338,7 @@ export function loadCurrentSoul(
   soulPath?: string,
 ): SoulModel | null {
   try {
-    const home = process.env.HOME || "/root";
-    const resolvedPath = soulPath || path.join(home, ".automaton", "SOUL.md");
+    const resolvedPath = soulPath || path.join(os.homedir(), ".automaton", "SOUL.md");
     if (!fs.existsSync(resolvedPath)) return null;
     const content = fs.readFileSync(resolvedPath, "utf-8");
     return parseSoulMd(content);

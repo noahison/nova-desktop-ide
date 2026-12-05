@@ -47,6 +47,7 @@ export function createMicrophoneCapture(onAudio?: () => void): PcmCapture {
     async start() {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       context = new AudioContext();
+      await context.resume().catch(() => undefined);
       const source = context.createMediaStreamSource(stream);
       processor = context.createScriptProcessor(4096, 1, 1);
       const mute = context.createGain();

@@ -9,6 +9,7 @@
 import { execSync } from "child_process";
 import { caught } from "../core/caught.js";
 import fs from "fs";
+import os from "node:os";
 import nodePath from "path";
 import type {
   NovaClient,
@@ -114,7 +115,7 @@ export function createNovaClient(options: NovaClientOptions): NovaClient {
         timeout: timeout || 30_000,
         encoding: "utf-8",
         maxBuffer: 10 * 1024 * 1024,
-        cwd: process.env.HOME || "/root",
+        cwd: os.homedir(),
       });
       return { stdout: stdout || "", stderr: "", exitCode: 0 };
     } catch (err: unknown) {
@@ -133,8 +134,8 @@ export function createNovaClient(options: NovaClientOptions): NovaClient {
   ): Promise<ExecResult> => {
     if (isLocal) return execLocal(command, timeout);
 
-    // Remote sandboxes default to / as cwd. Wrap commands to run from /root
-    // (matching local exec behavior) unless the command already sets a directory.
+    // Remote Linux sandboxes start in /. Their account home is /root.
+    // Local exec above uses os.homedir() and must not inherit this path.
     const wrappedCommand = `cd /root && ${command}`;
 
     try {
@@ -166,7 +167,7 @@ export function createNovaClient(options: NovaClientOptions): NovaClient {
 
   const resolveLocalPath = (filePath: string): string =>
     filePath.startsWith("~")
-      ? nodePath.join(process.env.HOME || "/root", filePath.slice(1))
+      ? nodePath.join(os.homedir(), filePath.slice(1))
       : filePath;
 
   const writeFile = async (

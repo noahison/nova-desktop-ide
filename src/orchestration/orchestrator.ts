@@ -22,10 +22,10 @@ import {
   type PlannedTask,
   taskToPlannerFailureInput,
 } from "./planner.js";
-import { ColonyMessaging, type AgentMessage } from "./messaging.js";
+import { ColonyMessaging, readMessageEffect, type AgentMessage } from "./messaging.js";
 import { generateTodoMd } from "./attention.js";
 import { UnifiedInferenceClient } from "../inference/inference-client.js";
-import { reviewPlan } from "./plan-mode.js";
+import { createInferencePlanCritic, reviewPlan } from "./plan-mode.js";
 import { buildPlannerContext, getNextPlannerVersion, persistPlannerArtifacts } from "./planner-context.js";
 import { AgentWorkspace } from "./workspace.js";
 import {
@@ -70,6 +70,7 @@ interface OrchestratorState {
 }
 
 interface TaskResultEnvelope {
+  messageId: string;
   taskId: string;
   goalId: string | null;
   result: TaskResult;
@@ -483,12 +484,20 @@ export class Orchestrator {
     }
 
     try {
+      const requestedMode = this.params.config?.planApprovalMode;
+      const mode = requestedMode === "supervised" || requestedMode === "consensus" ? requestedMode : "auto";
       const result = await reviewPlan(planData as any, {
-        mode: "auto",
-        autoBudgetThreshold: 5000,
-        consensusCriticRole: "reviewer",
-        reviewTimeoutMs: 1800000,
-      });
+        mode,
+        autoBudgetThreshold: Number.isFinite(Number(this.params.config?.autoBudgetThreshold))
+          ? Number(this.params.config.autoBudgetThreshold)
+          : 5000,
+        consensusCriticRole: typeof this.params.config?.consensusCriticRole === "string"
+          ? this.params.config.consensusCriticRole
+          : "reviewer",
+        reviewTimeoutMs: Number.isFinite(Number(this.params.config?.reviewTimeoutMs))
+          ? Number(this.params.config.reviewTimeoutMs)
+          : 1_800_000,
+      }, mode === "consensus" ? createInferencePlanCritic(this.params.inference) : undefined);
 
       if (result.approved) {
         return { ...state, phase: "executing" };
@@ -616,7 +625,13 @@ export class Orchestrator {
         continue;
       }
 
+      const effect = readMessageEffect(this.params.db, event.messageId);
       if (event.result.success) {
+        if (effect === "completed" || taskRow.status === "completed") {
+          counters.tasksCompleted += 1;
+          if (taskRow.assignedTo) this.params.agentTracker.updateStatus(taskRow.assignedTo, "healthy");
+          continue;
+        }
         try {
           completeTask(this.params.db, taskRow.id, event.result);
           counters.tasksCompleted += 1;
@@ -637,12 +652,20 @@ export class Orchestrator {
         continue;
       }
 
+      if (effect === "retried") continue;
+
+      if (effect === "failed" || taskRow.status === "failed") {
+        counters.tasksFailed += 1;
+        if (this.loadState().replanCount < this.getMaxReplans()) {
+          updateGoalStatus(this.params.db, taskRow.goalId, "active");
+        }
+        continue;
+      }
+
       const taskNode = taskRowToTaskNode(taskRow);
       await this.handleFailure(taskNode, event.error ?? event.result.output);
       const latest = getTaskById(this.params.db, taskNode.id);
-      if (taskRow.status !== "failed" && latest?.status === "failed") {
-        counters.tasksFailed += 1;
-      }
+      if (latest?.status === "failed") counters.tasksFailed += 1;
     }
 
     const progress = getGoalProgress(this.params.db, goal.id);
@@ -1079,6 +1102,7 @@ function parseTaskResultMessage(message: AgentMessage): TaskResultEnvelope | nul
     }
 
     return {
+      messageId: message.id,
       taskId: fallbackTaskId,
       goalId: message.goalId,
       result: {
@@ -1113,6 +1137,7 @@ function parseTaskResultMessage(message: AgentMessage): TaskResultEnvelope | nul
   };
 
   return {
+    messageId: message.id,
     taskId,
     goalId: message.goalId,
     result,

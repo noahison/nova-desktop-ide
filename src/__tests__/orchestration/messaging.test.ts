@@ -480,4 +480,94 @@ describe("orchestration/messaging", () => {
       expect(msg.expiresAt).toBe("2026-12-31T00:00:00.000Z");
     });
   });
+
+  describe("handler effects", () => {
+    it("starts an assigned task, stores a reported balance, and answers a peer query", async () => {
+      const ctx = createTestDb({ address: "0xself" });
+      raw = ctx.raw;
+      raw.prepare(
+        "INSERT INTO goals (id, title, description, status, created_at) VALUES ('g1', 'Goal', 'Work', 'active', '2026-01-01T00:00:00.000Z')",
+      ).run();
+      raw.prepare(
+        "INSERT INTO task_graph (id, goal_id, title, description, status, created_at) VALUES ('t1', 'g1', 'Build', 'Do the work', 'pending', '2026-01-01T00:00:00.000Z')",
+      ).run();
+      raw.prepare(
+        "INSERT INTO children (id, name, address, sandbox_id, genesis_prompt, funded_amount_cents, status, created_at) VALUES ('c1', 'child', '0xchild', 'sb', 'prompt', 100, 'running', '2026-01-01T00:00:00.000Z')",
+      ).run();
+
+      const delivered: string[] = [];
+      const messaging = new ColonyMessaging({
+        deliver: vi.fn(async (_to: string, envelope: string) => { delivered.push(envelope); }),
+        getRecipients: () => [],
+      }, ctx.db);
+
+      insertInbox(raw, {
+        id: "assign",
+        from: "0xself",
+        to: "0xchild",
+        content: JSON.stringify(makeMessage({ id: "assign-msg", type: "task_assignment", to: "0xchild", taskId: "t1", content: JSON.stringify({ taskId: "t1", title: "Build" }) })),
+      });
+      insertInbox(raw, {
+        id: "status",
+        from: "0xchild",
+        content: JSON.stringify(makeMessage({ id: "status-msg", type: "status_report", from: "0xchild", content: JSON.stringify({ status: "healthy", credit_balance: 40 }) })),
+      });
+      insertInbox(raw, {
+        id: "query",
+        from: "0xchild",
+        content: JSON.stringify(makeMessage({ id: "query-msg", type: "peer_query", from: "0xchild", to: "0xself", taskId: "t1", requiresResponse: true, content: "status?" })),
+      });
+
+      const processed = await messaging.processInbox();
+      expect(processed.every((entry) => entry.success)).toBe(true);
+      const task = raw.prepare("SELECT status, assigned_to FROM task_graph WHERE id = 't1'").get() as { status: string; assigned_to: string };
+      expect(task).toEqual({ status: "running", assigned_to: "0xchild" });
+      const child = raw.prepare("SELECT status FROM children WHERE address = '0xchild'").get() as { status: string };
+      expect(child.status).toBe("healthy");
+      const balance = raw.prepare("SELECT value FROM kv WHERE key = 'child.credit_balance.0xchild'").get() as { value: string };
+      expect(JSON.parse(balance.value).cents).toBe(40);
+      expect(delivered).toHaveLength(1);
+      expect(JSON.parse(delivered[0]).message.type).toBe("peer_response");
+      expect(JSON.parse(delivered[0]).message.content).toContain("running");
+    });
+
+    it("completes a successful task result and stops a child on shutdown", async () => {
+      const ctx = createTestDb();
+      raw = ctx.raw;
+      raw.prepare(
+        "INSERT INTO goals (id, title, description, status, created_at) VALUES ('g1', 'Goal', 'Work', 'active', '2026-01-01T00:00:00.000Z')",
+      ).run();
+      raw.prepare(
+        "INSERT INTO task_graph (id, goal_id, title, description, status, assigned_to, created_at) VALUES ('t1', 'g1', 'Build', 'Do the work', 'running', '0xchild', '2026-01-01T00:00:00.000Z')",
+      ).run();
+      raw.prepare(
+        "INSERT INTO children (id, name, address, sandbox_id, genesis_prompt, funded_amount_cents, status, created_at) VALUES ('c1', 'child', '0xchild', 'sb', 'prompt', 100, 'running', '2026-01-01T00:00:00.000Z')",
+      ).run();
+      const messaging = new ColonyMessaging({ deliver: vi.fn(), getRecipients: () => [] }, ctx.db);
+      insertInbox(raw, {
+        id: "result",
+        from: "0xchild",
+        content: JSON.stringify(makeMessage({
+          id: "result-msg",
+          type: "task_result",
+          from: "0xchild",
+          taskId: "t1",
+          content: JSON.stringify({ taskId: "t1", success: true, output: "done", costCents: 3, duration: 10 }),
+        })),
+      });
+      insertInbox(raw, {
+        id: "stop",
+        from: "0xself",
+        to: "0xchild",
+        content: JSON.stringify(makeMessage({ id: "stop-msg", type: "shutdown_request", to: "0xchild", content: "stop" })),
+      });
+
+      const processed = await messaging.processInbox();
+      expect(processed.map((entry) => entry.success)).toEqual([true, true]);
+      const task = raw.prepare("SELECT status FROM task_graph WHERE id = 't1'").get() as { status: string };
+      expect(task.status).toBe("completed");
+      const child = raw.prepare("SELECT status FROM children WHERE address = '0xchild'").get() as { status: string };
+      expect(child.status).toBe("stopped");
+    });
+  });
 });

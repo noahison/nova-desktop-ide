@@ -105,9 +105,11 @@ describe("local dictation interface", () => {
     expect(wav.readUInt32LE(24)).toBe(16000);
     const calls: Buffer[] = [];
     const engine = new WhisperCppTranscriber({ bin, model }, async (request) => { calls.push(request.wav); return "Notiz"; });
-    await expect(engine.transcribe({ audioBase64: Buffer.alloc(4, 1).toString("base64"), sampleRate: 8000 })).rejects.toMatchObject({ code: "invalid_audio" });
+    expect(await engine.transcribe({ audioBase64: Buffer.alloc(4, 1).toString("base64"), sampleRate: 8000 })).toBe("Notiz");
+    expect(calls[0]?.readUInt32LE(24)).toBe(16000);
+    expect(calls[0]?.readUInt32LE(40)).toBe(8);
     expect(await engine.transcribe({ audioBase64: Buffer.alloc(4, 1).toString("base64"), sampleRate: 16000 })).toBe("Notiz");
-    expect(calls[0]?.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(calls[1]?.subarray(0, 4).toString("ascii")).toBe("RIFF");
     expect(engine.describe()).toMatchObject({ engine: "whisper.cpp", ready: true });
   });
 

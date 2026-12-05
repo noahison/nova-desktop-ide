@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessLlamaBackend, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+import { assessLlamaBackend, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, modelRoots, readExtraModelRoots, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -60,6 +60,18 @@ describe("llama sidecar", () => {
     expect(env.PATH).toBe("keep");
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(isAllowedModelFile(path.join(tempDir(), "other.gguf"), [dir])).toBe(false);
+  });
+
+  it("trusts a GGUF folder the user imported and ignores a drive root", () => {
+    const home = tempDir();
+    const models = path.join(home, ".nova", "models");
+    const extra = tempDir();
+    fs.mkdirSync(models, { recursive: true });
+    const model = path.join(extra, "imported.gguf");
+    fs.writeFileSync(model, "weights");
+    fs.writeFileSync(path.join(models, "extra-roots.json"), JSON.stringify([extra, path.parse(extra).root]));
+    expect(readExtraModelRoots(models)).toEqual([path.resolve(extra)]);
+    expect(isAllowedModelFile(model, modelRoots({}, home))).toBe(true);
   });
 
   it("passes GPU layers to llama-server and restarts when the count changes", async () => {

@@ -13,7 +13,7 @@
 //   PCM signed 16-bit little-endian, mono, base64, sampleRate 16000.
 //   The adapter writes a WAV and runs, with no shell and no network:
 //   whisper-cli -m <model> -f <wav> -l de -nt -np -ng
-// Other sample rates stay invalid until a local resampler exists.
+// Sample rates other than 16 kHz are resampled locally before the WAV is written.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -176,6 +176,27 @@ export function whisperCppArguments(modelPath: string, wavPath: string): string[
   return ["-m", modelPath, "-f", wavPath, "-l", "de", "-nt", "-np", "-ng"];
 }
 
+/** Linear window resample of mono PCM16LE. Output is always little-endian signed 16-bit. */
+export function resamplePcm16le(pcm: Buffer, fromRate: number, toRate: number): Buffer {
+  if (fromRate === toRate) return pcm;
+  if (pcm.length % 2 !== 0 || fromRate <= 0 || toRate <= 0) {
+    throw new LocalDictationError("invalid_audio", "Audiodaten können nicht neu abgetastet werden.");
+  }
+  const inputSamples = pcm.length / 2;
+  const outputSamples = Math.max(0, Math.floor((inputSamples * toRate) / fromRate));
+  const out = Buffer.alloc(outputSamples * 2);
+  const ratio = fromRate / toRate;
+  for (let index = 0; index < outputSamples; index += 1) {
+    const start = Math.min(inputSamples - 1, Math.floor(index * ratio));
+    const end = Math.min(inputSamples, Math.max(start + 1, Math.floor((index + 1) * ratio)));
+    let sum = 0;
+    for (let cursor = start; cursor < end; cursor += 1) sum += pcm.readInt16LE(cursor * 2);
+    const average = Math.round(sum / Math.max(1, end - start));
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, average)), index * 2);
+  }
+  return out;
+}
+
 export function pcm16leToWav(pcm: Buffer, sampleRate: number): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
@@ -212,10 +233,11 @@ export class WhisperCppTranscriber implements LocalTranscriber {
     return { engine: "whisper.cpp", ready: true, reason: "Lokales Whisper-Modell ist eingebunden. Die Erkennung bleibt auf diesem Rechner." };
   }
   async transcribe(request: LocalTranscriptRequest): Promise<string> {
-    if (request.sampleRate !== 16000) throw new LocalDictationError("invalid_audio", "Das lokale Modell erwartet 16 kHz Mono-PCM.");
+    if (!SAMPLE_RATES.has(request.sampleRate)) throw new LocalDictationError("invalid_audio", "Das lokale Modell erwartet 16 kHz Mono-PCM.");
     if (!this.available()) throw new LocalDictationError("not_configured", ISSUE_REASONS.removed);
     const pcm = Buffer.from(request.audioBase64, "base64");
-    const text = (await this.run({ bin: this.paths.bin, model: this.paths.model, wav: pcm16leToWav(pcm, 16000) })).replace(/\s+/g, " ").trim();
+    const at16k = resamplePcm16le(pcm, request.sampleRate, 16000);
+    const text = (await this.run({ bin: this.paths.bin, model: this.paths.model, wav: pcm16leToWav(at16k, 16000) })).replace(/\s+/g, " ").trim();
     if (!text) throw new LocalDictationError("failed", "Keine Sprache erkannt.");
     return text;
   }

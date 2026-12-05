@@ -5,6 +5,7 @@ import type {
   ChildStatus,
   NovaClient,
 } from "../types.js";
+import { readReportedCreditBalance } from "./credit-report.js";
 import type { AgentTracker, FundingProtocol } from "./types.js";
 
 const IDLE_STATUSES = new Set<ChildStatus>(["running", "healthy"]);
@@ -140,14 +141,15 @@ export class SimpleFundingProtocol implements FundingProtocol {
     }
   }
 
-  // TODO: The NOVA API only exposes getCreditsBalance() for the calling agent's own
-  // balance. There is no API to query a child agent's balance remotely. This method
-  // returns the locally tracked funded_amount_cents as an upper-bound estimate.
-  // This is an approximation — the child may have spent credits on inference since
-  // funding. When the NOVA API adds per-agent balance queries, replace this with
-  // a direct API call. Alternatively, child agents could report their balance via
-  // messaging (status_report with credit_balance field).
+  /**
+   * Child balances are not on the NOVA client. `getCreditsBalance` only returns
+   * the caller. A child reports `credit_balance` on a status_report; that value
+   * wins. Otherwise the locally funded amount is the upper bound.
+   */
   async getBalance(childAddress: string): Promise<number> {
+    const reported = readReportedCreditBalance(this.db.raw, childAddress);
+    if (reported !== null) return reported;
+
     const row = this.db.raw
       .prepare("SELECT funded_amount_cents FROM children WHERE address = ?")
       .get(childAddress) as { funded_amount_cents: number } | undefined;

@@ -17,13 +17,31 @@ describe("workbench shell", () => {
   it("shows labeled menus and switches to the agents window", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ mode: "simple" })));
     render(<HashRouter><App /></HashRouter>);
+    const menuOrder = ["nav-home", "menu-file", "menu-view", "menu-edit", "menu-terminal", "menu-help"].map((id) => screen.getByTestId(id));
+    expect(menuOrder[0].textContent).toContain("Nova Übersicht");
+    for (let index = 1; index < menuOrder.length; index += 1) {
+      expect(menuOrder[index - 1].compareDocumentPosition(menuOrder[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByTestId("explorer-tree")).toBeTruthy();
+    expect(screen.queryByTestId("global-search")).toBeNull();
+    fireEvent.click(screen.getByTestId("sidebar-tab-search"));
+    expect(screen.getByTestId("global-search")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-search-shortcut").textContent).toContain("Strg+K");
+    expect(screen.queryByTestId("explorer-tree")).toBeNull();
+    fireEvent.click(screen.getByTestId("sidebar-tab-explorer"));
+    expect(screen.getByTestId("explorer-tree")).toBeTruthy();
     expect(screen.getByTestId("menu-file").textContent).toContain("Datei");
     expect(screen.getByTestId("menu-file").textContent).toContain("Alt+F");
     expect(screen.getByTestId("perspective-toggle").textContent).toContain("Agents Window");
     expect(screen.getByTestId("sidebar")).toBeTruthy();
     expect(screen.getByTestId("status-bar")).toBeTruthy();
     fireEvent.click(screen.getByTestId("menu-view"));
+    const overlay = screen.getByTestId("menu-item-sidebar").closest("[data-menu-overlay]");
+    expect(overlay?.parentElement).toBe(document.body);
+    expect((overlay as HTMLElement).style.position).toBe("fixed");
     expect(screen.getByTestId("menu-item-sidebar").textContent).toContain("Strg+B");
+    expect(screen.getByTestId("options-search-hint").textContent).toContain("Suche:");
+    expect(screen.getByTestId("options-search-hint").textContent).toContain("Strg + K");
     fireEvent.click(screen.getByTestId("perspective-toggle"));
     expect(screen.getByTestId("agents-window")).toBeTruthy();
     expect(screen.getByTestId("perspective-toggle").textContent).toContain("Workbench");
@@ -31,7 +49,29 @@ describe("workbench shell", () => {
     expect(screen.getByTestId("main-content")).toBeTruthy();
     fireEvent.click(screen.getByTestId("nav-settings"));
     expect(await screen.findByTestId("settings-search")).toBeTruthy();
+    expect(screen.getByTestId("settings-search-shortcut").textContent).toContain("Strg+K");
     expect(screen.getByTestId("settings-category-agents").textContent).toContain("Agents");
     expect(screen.getByTestId("open-customize")).toBeTruthy();
+  });
+
+  it("closes the model menu on an outside click or Escape and opens more models", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply({ mode: "simple" })));
+    render(<HashRouter><App /></HashRouter>);
+    fireEvent.click(screen.getByTestId("top-model"));
+    expect(screen.getByTestId("top-model-menu").textContent).toContain("Mehr Modelle...");
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId("top-model-menu")).toBeNull();
+    fireEvent.click(screen.getByTestId("top-model"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("top-model-menu")).toBeNull();
+    fireEvent.click(screen.getByTestId("top-model"));
+    fireEvent.click(screen.getByTestId("top-model-more"));
+    const library = screen.getByTestId("model-library-panel");
+    expect(library.textContent).toContain("Llama 3.3");
+    expect(library.textContent).toContain("Gemma 4");
+    expect(library.textContent).toContain("Hugging Face GGUF-Katalog");
+    expect(screen.queryByTestId("top-model-menu")).toBeNull();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId("model-library-panel")).toBeNull();
   });
 });

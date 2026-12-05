@@ -1,4 +1,5 @@
 import { BYOK_PRESETS, InferenceRuntimeError, isByokProvider, isGpuPreference, isInferenceMode } from "../../core/inference-runtime.js";
+import { isSafeModelDirectory } from "../../infrastructure/inference/model-library.js";
 import { hasOnlyKeys, hasSingleKey } from "../../core/validation.js";
 import { DesktopConfigError } from "../../desktop-data.js";
 import { badRequest, conflict } from "../../infrastructure/http/http-error.js";
@@ -60,6 +61,42 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
         } catch (error) {
           if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
           throw badRequest("Ungültige GPU-Einstellung.");
+        }
+      },
+    },
+    { method: "GET", path: "/inference/models/suggestions", handle: () => ({ models: s.runtime.suggestions() }) },
+    {
+      method: "GET",
+      path: "/inference/models/search",
+      handle: async ({ query }) => {
+        const text = query("q") ?? "";
+        if (text.length > 80) throw badRequest("Die Modellsuche ist zu lang.");
+        return { models: await s.runtime.searchModels(text) };
+      },
+    },
+    {
+      method: "POST",
+      path: "/inference/models/scan",
+      handle: ({ body }) => {
+        if (!hasSingleKey(body, "directory") || typeof body.directory !== "string" || !isSafeModelDirectory(body.directory)) throw badRequest("Ungültiger Modellordner.");
+        return { files: s.runtime.scanModels(body.directory) };
+      },
+    },
+    {
+      method: "POST",
+      path: "/inference/models/import",
+      handle: async ({ body }) => {
+        const urlImport = hasOnlyKeys(body, ["url", "label"]) && typeof body.url === "string";
+        const fileImport = hasSingleKey(body, "path") && typeof body.path === "string";
+        if (!urlImport && !fileImport) throw badRequest("Modell-URL oder lokalen Pfad angeben.");
+        if (urlImport && typeof body.label === "string" && (body.label.length > 120 || body.label.includes("\0"))) throw badRequest("Ungültiger Modellname.");
+        try {
+          if (urlImport && typeof body.url === "string") await s.runtime.importModelUrl(body.url, typeof body.label === "string" ? body.label : undefined);
+          else if (typeof body.path === "string") await s.runtime.importModelFile(body.path);
+          return s.runtime.snapshot();
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw badRequest(error instanceof InferenceRuntimeError ? error.message : "Das Modell konnte nicht übernommen werden.");
         }
       },
     },

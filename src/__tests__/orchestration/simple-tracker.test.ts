@@ -286,6 +286,16 @@ describe("orchestration/SimpleFundingProtocol", () => {
     expect(balance).toBe(350);
   });
 
+  it("getBalance prefers a reported credit_balance over the funded estimate", async () => {
+    fundingDb.prepare("UPDATE children SET funded_amount_cents = 350 WHERE address = ?").run("0xchild");
+    fundingDb.prepare(
+      "INSERT INTO kv (key, value, updated_at) VALUES (?, ?, datetime('now'))",
+    ).run("child.credit_balance.0xchild", JSON.stringify({ cents: 40, reportedAt: "2026-01-01T00:00:00.000Z" }));
+
+    const funding = new SimpleFundingProtocol({} as any, { address: "0xparent" } as any, makeMockDb(fundingDb));
+    expect(await funding.getBalance("0xchild")).toBe(40);
+  });
+
   it("getBalance returns 0 for unknown address", async () => {
     const mockNOVA = {} as any;
     const identity = { address: "0xparent" } as any;

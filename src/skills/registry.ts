@@ -1,5 +1,6 @@
 /** Skills Registry: GitHub imports are isolated for review; arbitrary URLs are disabled. */
 import fs from "fs";
+import os from "node:os";
 import path from "path";
 import * as yaml from "yaml";
 import type {
@@ -166,7 +167,7 @@ export function listSkills(db: AutomatonDatabase): Skill[] {
 
 function resolveHome(p: string): string {
   if (p.startsWith("~")) {
-    return path.join(process.env.HOME || "/root", p.slice(1));
+    return path.join(os.homedir(), p.slice(1));
   }
   return p;
 }

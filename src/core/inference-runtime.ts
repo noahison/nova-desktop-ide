@@ -1,3 +1,5 @@
+import path from "node:path";
+
 /**
  * Pure rules for the two desktop inference modes.
  * Local and BYOK never fail over into each other; a running task keeps the
@@ -126,6 +128,16 @@ export function isSha256(value: string): boolean {
   return /^[a-f0-9]{64}$/.test(value);
 }
 
+/** A single GGUF stays under this size. Larger files are refused before they fill the disk. */
+export const MAX_MODEL_BYTES = 48 * 1024 * 1024 * 1024;
+
+/** Absolute path of one `.gguf` file. The caller still has to check that the file is inside an allowed folder. */
+export function isAbsoluteModelPath(value: string | undefined): value is string {
+  if (!value || value.length > 1024 || value.includes("\0")) return false;
+  if (!value.toLowerCase().endsWith(".gguf")) return false;
+  return path.isAbsolute(value);
+}
+
 export function sameSha256(actual: string, expected: string): boolean {
   return isSha256(actual) && actual === expected.toLowerCase();
 }
@@ -175,6 +187,10 @@ export interface LocalModelSpec {
   /** Used when a discrete GPU is present. `null` means CPU memory decides. */
   minVramBytes: number | null;
   minCpuCores: number;
+  /** `false` keeps the model available without making it the automatic choice. */
+  autoSelect?: boolean;
+  /** Set when the weights already live outside the download folder. */
+  absolutePath?: string;
 }
 
 export type SelectionReason = "selected" | "insufficient_ram" | "insufficient_disk" | "missing_avx2" | "no_tool_model";
@@ -257,7 +273,7 @@ function fits(profile: HardwareProfile, model: LocalModelSpec): boolean {
  * the smallest one that still fits. Nothing is selected when no entry fits.
  */
 export function selectLocalModel(profile: HardwareProfile, catalog: readonly LocalModelSpec[]): ModelSelection {
-  const usable = catalog.filter((model) => model.supportsTools && isModelFileName(model.fileName) && isSha256(model.sha256) && isDownloadUrl(model.url));
+  const usable = usableModels(catalog).filter((model) => model.autoSelect !== false);
   if (usable.length === 0) return { model: null, reason: "no_tool_model" };
   const ordered = [...usable].sort((a, b) => a.bytes - b.bytes);
   const eligible = ordered.filter((model) => fits(profile, model));
@@ -273,8 +289,13 @@ export function assertToolCapable(model: LocalModelSpec): void {
   if (!model.supportsTools) throw new InferenceRuntimeError("no_tool_model");
 }
 
+function modelSourceOk(model: LocalModelSpec): boolean {
+  if (model.absolutePath && isAbsoluteModelPath(model.absolutePath)) return true;
+  return isDownloadUrl(model.url);
+}
+
 function usableModels(catalog: readonly LocalModelSpec[]): LocalModelSpec[] {
-  return catalog.filter((model) => model.supportsTools && isModelFileName(model.fileName) && isSha256(model.sha256) && isDownloadUrl(model.url));
+  return catalog.filter((model) => model.supportsTools && isModelFileName(model.fileName) && isSha256(model.sha256) && modelSourceOk(model));
 }
 
 /** Every installable local model, with whether this machine can run it. */

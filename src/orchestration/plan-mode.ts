@@ -238,9 +238,70 @@ export async function loadPlan(planFilePath: string): Promise<PlannerOutput> {
   return validatePlannerOutput(parsed);
 }
 
+export interface ConsensusCriticRequest {
+  role: string;
+  plan: PlannerOutput;
+  timeoutMs: number;
+  signal: AbortSignal;
+}
+
+export interface ConsensusCritic {
+  review(request: ConsensusCriticRequest): Promise<{ approved: boolean; feedback: string }>;
+}
+
+export function createInferencePlanCritic(inference: {
+  chat(params: {
+    tier: "cheap";
+    maxTokens: number;
+    responseFormat: { type: "json_object" };
+    messages: Array<{ role: "system" | "user"; content: string }>;
+  }): Promise<{ content: string }>;
+}): ConsensusCritic {
+  return {
+    async review(request) {
+      if (request.signal.aborted) {
+        return { approved: false, feedback: "Critic was cancelled." };
+      }
+      const result = await inference.chat({
+        tier: "cheap",
+        maxTokens: 400,
+        responseFormat: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: [
+              `You are the ${request.role} reviewing an execution plan before any task starts.`,
+              "Approve only when the plan is executable, internally consistent, and bounded in cost and time.",
+              "Reject empty work, impossible dependencies, missing strategy, or unbounded cost.",
+              'Return strict JSON: {"approved": boolean, "feedback": string}.',
+              "No markdown.",
+            ].join(" "),
+          },
+          {
+            role: "user",
+            content: JSON.stringify({
+              analysis: request.plan.analysis,
+              strategy: request.plan.strategy,
+              tasks: request.plan.tasks,
+              risks: request.plan.risks,
+              estimatedTotalCostCents: request.plan.estimatedTotalCostCents,
+              estimatedTimeMinutes: request.plan.estimatedTimeMinutes,
+            }),
+          },
+        ],
+      });
+      if (request.signal.aborted) {
+        return { approved: false, feedback: "Critic was cancelled." };
+      }
+      return parseCriticVerdict(result.content);
+    },
+  };
+}
+
 export async function reviewPlan(
   plan: PlannerOutput,
   config: PlanApprovalConfig,
+  critic?: ConsensusCritic,
 ): Promise<{ approved: boolean; feedback?: string }> {
   const normalized = normalizeApprovalConfig(config);
 
@@ -260,16 +321,143 @@ export async function reviewPlan(
     }
 
     case "consensus": {
-      return {
-        approved: true,
-        feedback: `Consensus review stub (critic role '${normalized.consensusCriticRole}', timeout ${normalized.reviewTimeoutMs}ms).`,
-      };
+      return reviewByConsensus(plan, normalized, critic);
     }
 
     default: {
       return { approved: false, feedback: "Unsupported review mode." };
     }
   }
+}
+
+async function reviewByConsensus(
+  plan: PlannerOutput,
+  config: PlanApprovalConfig,
+  critic: ConsensusCritic | undefined,
+): Promise<{ approved: boolean; feedback: string }> {
+  const structure = structuralCritique(plan);
+  if (!structure.approved) {
+    return {
+      approved: false,
+      feedback: consensusFeedback(config, false, structure.findings.join(" ")),
+    };
+  }
+
+  if (!critic) {
+    return {
+      approved: true,
+      feedback: consensusFeedback(config, true, "No blocking findings."),
+    };
+  }
+
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ approved: false; feedback: string; timedOut: true }>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({
+        approved: false,
+        timedOut: true,
+        feedback: `The ${config.consensusCriticRole} critic timed out after ${config.reviewTimeoutMs}ms.`,
+      });
+    }, config.reviewTimeoutMs);
+  });
+
+  try {
+    const verdict = await Promise.race([
+      critic.review({
+        role: config.consensusCriticRole,
+        plan,
+        timeoutMs: config.reviewTimeoutMs,
+        signal: controller.signal,
+      }).then((value) => ({ ...value, timedOut: false as const })),
+      timeout,
+    ]);
+    if (verdict.timedOut) {
+      return { approved: false, feedback: consensusFeedback(config, false, verdict.feedback) };
+    }
+    const detail = verdict.feedback.trim() || (verdict.approved ? "Critic approved the plan." : "Critic rejected the plan.");
+    return {
+      approved: verdict.approved,
+      feedback: consensusFeedback(config, verdict.approved, detail),
+    };
+  } catch (error) {
+    return {
+      approved: false,
+      feedback: consensusFeedback(config, false, `Critic failed: ${toErrorMessage(error)}`),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function consensusFeedback(config: PlanApprovalConfig, approved: boolean, detail: string): string {
+  return `Consensus review by critic role '${config.consensusCriticRole}' (timeout ${config.reviewTimeoutMs}ms): ${approved ? "approved" : "rejected"}. ${detail}`;
+}
+
+function structuralCritique(plan: PlannerOutput): { approved: boolean; findings: string[] } {
+  const findings: string[] = [];
+  const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
+  if (tasks.length === 0) findings.push("The plan has no tasks.");
+  if (!plan.strategy?.trim()) findings.push("The plan has no strategy.");
+  if (!Number.isFinite(plan.estimatedTotalCostCents) || plan.estimatedTotalCostCents < 0) {
+    findings.push("Estimated cost is missing or negative.");
+  }
+  if (!Number.isFinite(plan.estimatedTimeMinutes) || plan.estimatedTimeMinutes < 0) {
+    findings.push("Estimated time is missing or negative.");
+  }
+
+  const titles = new Set<string>();
+  let costSum = 0;
+  for (let index = 0; index < tasks.length; index += 1) {
+    const task = tasks[index];
+    const title = task?.title?.trim() ?? "";
+    if (!title) findings.push(`Task ${index + 1} has no title.`);
+    else if (titles.has(title)) findings.push(`Task title '${title}' is duplicated.`);
+    else titles.add(title);
+    if (!task?.description?.trim()) findings.push(`Task ${index + 1} has no description.`);
+    if (!task?.agentRole?.trim()) findings.push(`Task ${index + 1} has no agent role.`);
+    if (!Number.isFinite(task?.estimatedCostCents) || task.estimatedCostCents < 0) {
+      findings.push(`Task ${index + 1} has an invalid cost.`);
+    } else {
+      costSum += task.estimatedCostCents;
+    }
+    if (!Number.isFinite(task?.timeoutMs) || task.timeoutMs <= 0) {
+      findings.push(`Task ${index + 1} has no positive timeout.`);
+    }
+    const dependencies = Array.isArray(task?.dependencies) ? task.dependencies : [];
+    for (const dependency of dependencies) {
+      if (!Number.isInteger(dependency) || dependency < 0 || dependency >= tasks.length || dependency === index) {
+        findings.push(`Task ${index + 1} depends on an invalid task index.`);
+      }
+    }
+  }
+
+  if (tasks.length > 0 && Number.isFinite(plan.estimatedTotalCostCents) && costSum > plan.estimatedTotalCostCents) {
+    findings.push(`Task costs (${costSum}) exceed the plan total (${plan.estimatedTotalCostCents}).`);
+  }
+
+  return { approved: findings.length === 0, findings };
+}
+
+function parseCriticVerdict(content: string): { approved: boolean; feedback: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return { approved: false, feedback: "Critic response was not valid JSON." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { approved: false, feedback: "Critic response was not an object." };
+  }
+  const record = parsed as { approved?: unknown; feedback?: unknown };
+  if (typeof record.approved !== "boolean") {
+    return { approved: false, feedback: "Critic response omitted a boolean approval." };
+  }
+  const feedback = typeof record.feedback === "string" && record.feedback.trim()
+    ? record.feedback.trim()
+    : record.approved ? "Critic approved the plan." : "Critic rejected the plan.";
+  return { approved: record.approved, feedback };
 }
 
 export function shouldReplan(state: ExecutionState, trigger: ReplanTrigger): boolean {

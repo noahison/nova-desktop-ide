@@ -714,7 +714,9 @@ async function createHealthMonitor(taskCtx: HeartbeatLegacyContext): Promise<Col
   const tracker = new SimpleAgentTracker(taskCtx.db);
   const funding = new SimpleFundingProtocol(taskCtx.nova, taskCtx.identity, taskCtx.db);
   const transport = new LocalDBTransport(taskCtx.db);
-  const messaging = new ColonyMessaging(transport, taskCtx.db);
+  const messaging = new ColonyMessaging(transport, taskCtx.db, {
+    fundChild: (address, amountCents) => funding.fundChild(address, amountCents),
+  });
 
   return new HealthMonitor(taskCtx.db, tracker, funding, messaging);
 }

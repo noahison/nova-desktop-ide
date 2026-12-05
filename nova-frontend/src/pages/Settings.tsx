@@ -13,7 +13,7 @@ import { useApiResource } from "@/lib/use-api-resource";
 import { queryClient } from "@/lib/queryClient";
 import { desktopKeys, useDesktopConfig, type DesktopConfig } from "@/lib/queries";
 import { useOptionalWorkbench, type Harness, type PolicyLevel } from "@/lib/workbench";
-import { parseMonitorReadout } from "@/lib/workbench-format";
+import { CHORDS, formatShortcut, parseMonitorReadout } from "@/lib/workbench-format";
 
 const MONTHLY_LIMIT_USD = 5;
 const MAX_PRICE = 100_000;
@@ -427,14 +427,15 @@ function SettingsView() {
 const SETTINGS_CATEGORIES = ["general", "appearance", "agents", "models", "voice", "git", "browser", "rag", "security"] as const;
 
 function SettingsNav({ query, category, onQuery, onJump }: { query: string; category: string; onQuery: (value: string) => void; onJump: (id: string) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { isPro } = useMode();
   const runtime = useOptionalRuntime();
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel" aria-label={t("nav.settings")}>
       <a href="#/" className="flex h-9 items-center px-3 text-[13px] text-ink-2 hover:bg-raised hover:text-ink" data-testid="settings-back">{t("workbench.settings.back")}</a>
       <label className="block px-3 pb-2 text-[12px] text-ink-3">{t("workbench.settings.search")}
-        <input className="mt-1 w-full border border-line bg-page px-2 py-1.5 text-[13px] text-ink outline-none" data-testid="settings-search" value={query} placeholder={t("workbench.settings.searchPlaceholder")} onChange={(event) => onQuery(event.target.value)} />
+        <input className="search-field mt-1 w-full border border-line bg-page px-2 py-1.5 text-[13px] text-ink outline-none" data-testid="settings-search" value={query} placeholder={t("workbench.settings.searchPlaceholder")} onChange={(event) => onQuery(event.target.value)} />
+        <span className="mt-1 block font-mono text-[10px] text-ink-3" data-testid="settings-search-shortcut">{t("shell.paletteHint", { shortcut: formatShortcut(i18n.language, CHORDS.palette) })}</span>
       </label>
       <nav className="min-h-0 flex-1 overflow-auto px-1">
         {SETTINGS_CATEGORIES.map((id) => (

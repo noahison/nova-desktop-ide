@@ -1,10 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Notification, safeStorage, screen, shell, Tray } from "electron";
 import { chooseProjectDirectory } from "./directory-dialog.js";
 import { isDevToolsToggle } from "./devtools.js";
 import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
 import { sendToBackend, startBackend } from "./backend-process.js";
 import { stopActiveBrowser } from "./browser-session.js";
 import { configureLlamaPaths, stopActiveSidecar } from "./llama-sidecar.js";
+import { startWindowsKeyWatch } from "./dictation-keys.js";
+import { DICTATION_ACCELERATOR, dictationCopy, DictationHotkey } from "./dictation-hotkey.js";
+import { dictationOverlayDocument } from "./dictation-overlay.js";
+import { pasteIntoForeground } from "./dictation-paste.js";
 import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -30,6 +34,9 @@ process.on("uncaughtException", (error: NodeJS.ErrnoException) => {
 let backend: ChildProcess | undefined;
 let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
+let dictation: DictationHotkey | undefined;
+let dictationOverlay: BrowserWindow | undefined;
+let dictationHide: ReturnType<typeof setTimeout> | undefined;
 let monitorActive = true;
 let stopping = false;
 let uiLocale: MenuLocale = "de";
@@ -54,6 +61,17 @@ ipcMain.handle("nova-pick-directory", async (event) => {
   if (!window || event.sender !== window.webContents) return null;
   return chooseProjectDirectory(dialog);
 });
+ipcMain.handle("nova-pick-model", async (event) => {
+  if (!window || event.sender !== window.webContents) return null;
+  const result = await dialog.showOpenDialog(window, {
+    title: "GGUF-Modell",
+    properties: ["openFile"],
+    filters: [{ name: "GGUF", extensions: ["gguf"] }],
+  });
+  const file = result.filePaths[0];
+  if (result.canceled || !file || file.length > 1024 || file.includes("\0") || !file.toLowerCase().endsWith(".gguf")) return null;
+  return file;
+});
 ipcMain.on("nova-locale", (event, value) => {
   if (!window || event.sender !== window.webContents) return;
   const next = menuLocale(value);
@@ -61,6 +79,89 @@ ipcMain.on("nova-locale", (event, value) => {
   uiLocale = next;
   updateTray();
   setAppMenu();
+});
+function clearDictationHide(): void {
+  if (!dictationHide) return;
+  clearTimeout(dictationHide);
+  dictationHide = undefined;
+}
+function showDictationOverlay(message: string): void {
+  if (!message) {
+    if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.hide();
+    return;
+  }
+  if (!dictationOverlay || dictationOverlay.isDestroyed()) {
+    dictationOverlay = new BrowserWindow({
+      width: 300,
+      height: 52,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      closable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      hasShadow: false,
+      backgroundColor: "#00000000",
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    });
+    dictationOverlay.setIgnoreMouseEvents(true);
+    dictationOverlay.setAlwaysOnTop(true, "screen-saver");
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  dictationOverlay.setBounds({
+    x: Math.round(area.x + (area.width - 300) / 2),
+    y: Math.round(area.y + area.height - 52 - 64),
+    width: 300,
+    height: 52,
+  });
+  void dictationOverlay.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(dictationOverlayDocument(message))}`);
+  if (!dictationOverlay.isVisible()) dictationOverlay.showInactive();
+}
+function attachDictationHotkey(): void {
+  dictation = new DictationHotkey({
+    copy: () => dictationCopy(uiLocale),
+    watchKeys: (onHeld) => {
+      const stopPoll = startWindowsKeyWatch(onHeld);
+      const registered = globalShortcut.register(DICTATION_ACCELERATOR, () => onHeld(true));
+      return () => {
+        stopPoll();
+        if (registered) globalShortcut.unregister(DICTATION_ACCELERATOR);
+      };
+    },
+    send: (action) => {
+      if (window && !window.isDestroyed()) window.webContents.send("nova-dictation-toggle", action);
+    },
+    setOverlay: (message, visible) => {
+      clearDictationHide();
+      if (!visible) {
+        if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.hide();
+        return;
+      }
+      showDictationOverlay(message);
+    },
+    hideLater: (ms) => {
+      clearDictationHide();
+      dictationHide = setTimeout(() => {
+        if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.hide();
+      }, ms);
+    },
+    setTray: (tip) => { tray?.setToolTip(tip); },
+    setBackgroundWork: (active) => {
+      if (window && !window.isDestroyed()) window.webContents.setBackgroundThrottling(!active);
+    },
+    writeClipboard: (text) => { clipboard.writeText(text); },
+    pasteKeys: () => pasteIntoForeground(),
+  });
+  dictation.register();
+}
+ipcMain.on("nova-dictation-report", (event, value) => {
+  if (!window || event.sender !== window.webContents) return;
+  void dictation?.report(value);
 });
 const token = randomBytes(32).toString("hex");
 app.setName("Local Agent Command Center");
@@ -127,6 +228,7 @@ async function start(): Promise<void> {
   licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
   setAppMenu();
   await window.loadURL(url);
+  if (!smokeTest) attachDictationHotkey();
   if (smokeTest) {
     const checks = await window.webContents.executeJavaScript(`(async () => {
       const deadline = Date.now() + 10000;
@@ -159,5 +261,18 @@ else {
     else { dialog.showErrorBox("Local Agent Command Center", "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
   });
   app.on("window-all-closed", () => app.quit());
-  app.on("before-quit", () => { stopping = true; tray?.destroy(); tray = undefined; stopActiveBrowser(); void stopActiveSidecar(); if (backend?.connected) backend.disconnect(); else backend?.kill(); });
+  app.on("before-quit", () => {
+    stopping = true;
+    dictation?.unregister();
+    dictation = undefined;
+    clearDictationHide();
+    if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.destroy();
+    dictationOverlay = undefined;
+    tray?.destroy();
+    tray = undefined;
+    stopActiveBrowser();
+    void stopActiveSidecar();
+    if (backend?.connected) backend.disconnect();
+    else backend?.kill();
+  });
 }

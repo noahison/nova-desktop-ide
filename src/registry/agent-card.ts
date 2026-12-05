@@ -10,6 +10,7 @@
  * added CORS headers and Content-Type.
  */
 
+import os from "node:os";
 import type {
   AgentCard,
   AgentService,
@@ -142,6 +143,6 @@ export async function saveAgentCard(
   nova: NovaClient,
 ): Promise<void> {
   const cardJson = serializeAgentCard(card);
-  const home = process.env.HOME || "/root";
+  const home = os.homedir();
   await nova.writeFile(`${home}/.automaton/agent-card.json`, cardJson);
 }

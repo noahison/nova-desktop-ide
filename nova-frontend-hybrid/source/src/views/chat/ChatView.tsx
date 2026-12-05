@@ -1,6 +1,7 @@
-import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
+import { FolderOpen, Globe, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ChatSources } from '@/components/chat/ChatSources'
 import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -26,11 +27,18 @@ import {
   type ChatPhaseId,
   type PhasePollHints,
 } from '@/lib/chat-phases'
+import { isPlaceholderChatName, summarizeChatTitle } from '@/lib/chat-title'
 import { cn } from '@/lib/cn'
 import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
+import {
+  chatRequestWebSearchFlag,
+  normalizeChatSources,
+  readWebSearchEnabled,
+  writeWebSearchEnabled,
+} from '@/lib/web-search'
 import { useAppStore } from '@/stores/app-store'
-import type { AgentInfo, ChatMessage, ChatSummary, InferenceSnapshot } from '@/types/nova'
+import type { AgentInfo, ChatMessage, ChatSource, ChatSummary, InferenceSnapshot } from '@/types/nova'
 
 type ChatTab = 'chat' | 'browser'
 
@@ -77,6 +85,8 @@ export function ChatView() {
     setDraftChatPrompt,
     pendingChatId,
     setPendingChatId,
+    pendingAutoSend,
+    setPendingAutoSend,
     harnessMode,
     setHarnessMode,
     setView,
@@ -89,6 +99,7 @@ export function ChatView() {
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentMode, setAgentMode] = useState('automatic')
   const [rag, setRag] = useState(true)
+  const [webSearchEnabled, setWebSearchEnabled] = useState(() => readWebSearchEnabled())
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [browserUrl, setBrowserUrl] = useState('http://127.0.0.1:5174')
@@ -100,6 +111,7 @@ export function ChatView() {
   const [statusLabel, setStatusLabel] = useState('')
   const [sendFailure, setSendFailure] = useState<SendFailure | null>(null)
   const [completedSteps, setCompletedSteps] = useState<CompletedSteps | null>(null)
+  const [webSearchHint, setWebSearchHint] = useState<string | null>(null)
   const [reducedMotion, setReducedMotion] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const optionsRef = useRef<HTMLDivElement>(null)
@@ -110,10 +122,26 @@ export function ChatView() {
   const pollTimerRef = useRef<number | null>(null)
   const tickTimerRef = useRef<number | null>(null)
   const sendStartedAtRef = useRef(0)
+  const bootHandledRef = useRef(false)
+  const webSearchRef = useRef(webSearchEnabled)
+  webSearchRef.current = webSearchEnabled
+  const ragRef = useRef(rag)
+  ragRef.current = rag
 
   const activeChat = useMemo(() => chats.find((c) => c.id === activeId) ?? null, [activeId, chats])
   const isEmptyThread =
     messages.length === 0 || (messages.length === 1 && messages[0]?.role === 'assistant' && !messages[0]?.optimistic)
+
+  function displayChatName(chat: ChatSummary): string {
+    const name = chat.name?.trim()
+    if (!name || isPlaceholderChatName(name)) return t('chat.untitled')
+    return name
+  }
+
+  function setWebSearch(next: boolean) {
+    setWebSearchEnabled(next)
+    writeWebSearchEnabled(next)
+  }
 
   function stopPhaseTimers() {
     if (pollTimerRef.current != null) {
@@ -128,23 +156,27 @@ export function ChatView() {
 
   function applyPhaseUi(elapsedMs: number) {
     const hints = phaseHintsRef.current
-    const ragOn = Boolean(hints.ragEnabled)
-    const active = resolveActivePhase(elapsedMs, ragOn, hints)
+    const phaseOpts = {
+      ragEnabled: Boolean(hints.ragEnabled),
+      webSearchEnabled: Boolean(hints.webSearchEnabled),
+    }
+    const active = resolveActivePhase(elapsedMs, phaseOpts, hints)
     const translate = (key: string, opts?: Record<string, string>) =>
       opts ? String(t(key, opts)) : String(t(key))
-    const trail = phaseTrail(elapsedMs, ragOn, hints, translate)
+    const trail = phaseTrail(elapsedMs, phaseOpts, hints, translate)
     setPhaseId(active)
     setPhaseSteps(trail)
     setStatusLabel(formatPhaseLabel(active, translate, hints.modelName))
   }
 
   async function refreshPhaseHints() {
+    const webOn = webSearchRef.current
+    const ragOn = ragRef.current
     const [snap, index] = await Promise.all([
       apiGet<InferenceSnapshot>('/inference').catch(() => null),
-      rag
-        ? apiGet<{ state?: string }>('/code/index').catch(() => null)
-        : Promise.resolve(null),
+      ragOn ? apiGet<{ state?: string }>('/code/index').catch(() => null) : Promise.resolve(null),
     ])
+    const activityPhase = snap?.activity?.phase ?? null
     phaseHintsRef.current = {
       ...phaseHintsRef.current,
       modelName: modelLabelFromInference(snap) ?? phaseHintsRef.current.modelName,
@@ -153,7 +185,10 @@ export function ChatView() {
       status: snap?.status ?? null,
       downloadActive: Boolean(snap?.download?.active) || snap?.status === 'downloading',
       indexState: index?.state ?? null,
-      ragEnabled: rag,
+      ragEnabled: ragOn,
+      webSearchEnabled: webOn,
+      webSearchActive: webOn && activityPhase === 'web_search',
+      generatingActive: activityPhase === 'generating',
     }
     applyPhaseUi(Date.now() - sendStartedAtRef.current)
   }
@@ -163,11 +198,13 @@ export function ChatView() {
     sendStartedAtRef.current = Date.now()
     phaseHintsRef.current = {
       modelName,
-      ragEnabled: rag,
+      ragEnabled: ragRef.current,
+      webSearchEnabled: webSearchRef.current,
       downloadActive: Boolean(inference?.download?.active) || inference?.status === 'downloading',
       modelPhase: inference?.modelPhase ?? null,
       runtimePhase: inference?.runtimePhase ?? null,
       status: inference?.status ?? null,
+      webSearchActive: false,
     }
     applyPhaseUi(0)
     tickTimerRef.current = window.setInterval(() => {
@@ -207,16 +244,34 @@ export function ChatView() {
   }, [])
 
   useEffect(() => {
+    if (bootHandledRef.current) return
+    bootHandledRef.current = true
     void (async () => {
       const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
       setAgents(agentList)
       const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: true }))
       setRag(ragState.enabled)
-      await loadChats(pendingChatId)
-      if (draftChatPrompt) setInput(draftChatPrompt)
+      const preferId = pendingChatId
+      const autoText = pendingAutoSend ? draftChatPrompt : ''
+      const draftOnly = !pendingAutoSend ? draftChatPrompt : ''
       setPendingChatId(null)
+      setPendingAutoSend(false)
+      if (!autoText) setDraftChatPrompt('')
+      await loadChats(preferId)
+      if (autoText.trim()) {
+        // Dashboard hand-off: new thread + optimistic send (no backend wait before UI).
+        setActiveId(null)
+        setMessages([])
+        void send(autoText, { forceNewChat: true })
+        setDraftChatPrompt('')
+      } else if (draftOnly) {
+        setInput(draftOnly)
+        setDraftChatPrompt('')
+      }
     })()
-  }, [draftChatPrompt, pendingChatId, setPendingChatId])
+    // Intentionally one-shot on mount for pending dashboard hand-off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     if (!activeId) {
@@ -244,7 +299,7 @@ export function ChatView() {
   useEffect(() => () => stopPhaseTimers(), [])
 
   async function createChat() {
-    const chat = await apiPost<ChatSummary>('/chats', {})
+    const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
     await loadChats(chat.id)
     setListOpen(true)
   }
@@ -261,7 +316,7 @@ export function ChatView() {
     await loadChats(null)
   }
 
-  async function send(text = input, opts?: { retryLocalId?: string }) {
+  async function send(text = input, opts?: { retryLocalId?: string; forceNewChat?: boolean }) {
     const trimmed = text.trim()
     if (!trimmed || busy) return
 
@@ -274,6 +329,7 @@ export function ChatView() {
     setDraftChatPrompt('')
     setSendFailure(null)
     setCompletedSteps(null)
+    setWebSearchHint(null)
     setBusy(true)
     sendingRef.current = true
 
@@ -296,16 +352,18 @@ export function ChatView() {
             : m,
         ),
       )
+    } else if (opts?.forceNewChat) {
+      setMessages([optimisticUser])
     } else {
       setMessages((prev) => [...prev, optimisticUser])
     }
 
     startWorkingPhases(modelLabelFromInference(inference))
 
-    let chatId = activeId
+    let chatId = opts?.forceNewChat ? null : activeId
     try {
       if (!chatId) {
-        const chat = await apiPost<ChatSummary>('/chats', { name: trimmed.slice(0, 40) })
+        const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
         chatId = chat.id
         setActiveId(chatId)
         const list = await apiGet<ChatSummary[]>('/chats')
@@ -315,34 +373,76 @@ export function ChatView() {
       const body: Record<string, unknown> = {
         text: trimmed,
         chatId,
-        rag,
+        rag: ragRef.current,
+        ...chatRequestWebSearchFlag(webSearchRef.current),
       }
       if (agentMode === 'automatic') body.automatic = true
       else body.agentId = agentMode
 
-      const result = await apiPost<{ answer: string; streamable?: boolean; agent?: { name?: string } }>(
-        '/chat',
-        body,
-      )
+      const result = await apiPost<{
+        answer: string
+        streamable?: boolean
+        agent?: { name?: string }
+        sources?: ChatSource[]
+        webSearch?: { attempted?: boolean; used?: boolean; error?: string }
+      }>('/chat', body)
 
+      const phaseOpts = {
+        ragEnabled: ragRef.current,
+        webSearchEnabled: webSearchRef.current,
+      }
       const translate = (key: string, opts?: Record<string, string>) =>
         opts ? String(t(key, opts)) : String(t(key))
       const finalTrail = phaseTrail(
         Date.now() - sendStartedAtRef.current,
-        rag,
+        phaseOpts,
         phaseHintsRef.current,
         translate,
       )
       finishWorkingPhases()
       setCompletedSteps({ userText: trimmed, steps: finalTrail })
 
+      if (result.webSearch?.error) {
+        setWebSearchHint(result.webSearch.error)
+      }
+
+      const sources = normalizeChatSources(result.sources)
       const serverMessages = await apiGet<ChatMessage[]>(
         `/chats/messages?id=${encodeURIComponent(chatId)}`,
       )
-      // Drop local optimistic bubble once server echoed the user text.
       optimisticUserRef.current = null
-      setMessages(reconcileChatMessages(serverMessages, null))
+      const merged = reconcileChatMessages(serverMessages, null)
+      if (sources.length) {
+        for (let i = merged.length - 1; i >= 0; i -= 1) {
+          if (merged[i]?.role === 'assistant') {
+            merged[i] = {
+              ...merged[i]!,
+              sources: merged[i]!.sources?.length ? merged[i]!.sources : sources,
+            }
+            break
+          }
+        }
+      }
+      setMessages(merged)
+
+      // Title: backend assignChatTitle is async — refresh GET /chats; heuristic rename only if still placeholder.
       await loadChats(chatId)
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await new Promise((r) => window.setTimeout(r, 120))
+        const list = await apiGet<ChatSummary[]>('/chats').catch(() => [] as ChatSummary[])
+        const current = list.find((c) => c.id === chatId)
+        if (current && !isPlaceholderChatName(current.name, trimmed)) {
+          setChats(list)
+          break
+        }
+        if (attempt === 3 && current && isPlaceholderChatName(current.name, trimmed)) {
+          const fallback = summarizeChatTitle(trimmed)
+          if (fallback) {
+            await apiPost('/chats/rename', { id: chatId, name: fallback }).catch(() => null)
+            await loadChats(chatId)
+          }
+        }
+      }
 
       if (isDemoApi() && result.streamable && result.answer) {
         const full = result.answer
@@ -350,7 +450,7 @@ export function ChatView() {
         setMessages((prev) => {
           const next = [...prev]
           const last = next[next.length - 1]
-          if (last?.role === 'assistant') next[next.length - 1] = { ...last, text: '' }
+          if (last?.role === 'assistant') next[next.length - 1] = { ...last, text: '', sources }
           return next
         })
         await getNovaApi().streamAssistant(full, (chunk) => {
@@ -358,7 +458,12 @@ export function ChatView() {
             const next = [...prev]
             const last = next[next.length - 1]
             if (last?.role === 'assistant') {
-              next[next.length - 1] = { ...last, text: chunk, agentName: agentName ?? last.agentName }
+              next[next.length - 1] = {
+                ...last,
+                text: chunk,
+                agentName: agentName ?? last.agentName,
+                sources: last.sources?.length ? last.sources : sources,
+              }
             }
             return next
           })
@@ -450,7 +555,7 @@ export function ChatView() {
                     if (window.matchMedia('(max-width: 720px)').matches) setListOpen(false)
                   }}
                 >
-                  {chat.name}
+                  {displayChatName(chat)}
                 </button>
                 <button
                   type="button"
@@ -519,12 +624,40 @@ export function ChatView() {
             <InfoPopover label={t('chat.rag')}>{t('info.rag')}</InfoPopover>
           </label>
 
+          <div className="hidden items-center gap-1 sm:inline-flex">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={webSearchEnabled}
+              aria-label={t('chat.web')}
+              title={t('chat.webInfo')}
+              data-testid="chat-web-toggle"
+              onClick={() => setWebSearch(!webSearchEnabled)}
+              onKeyDown={(event) => {
+                if (event.key === ' ' || event.key === 'Enter') {
+                  event.preventDefault()
+                  setWebSearch(!webSearchEnabled)
+                }
+              }}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
+                webSearchEnabled
+                  ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--fg)]'
+                  : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--fg)]',
+              )}
+            >
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t('chat.web')}</span>
+            </button>
+            <InfoPopover label={t('chat.web')}>{t('info.web')}</InfoPopover>
+          </div>
+
           <div className="relative sm:hidden" ref={optionsRef}>
             <Button className="h-8 px-2" variant="ghost" aria-label={t('chat.moreOptions')} onClick={() => setOptionsOpen((v) => !v)}>
               <MoreHorizontal className="h-4 w-4" />
             </Button>
             {optionsOpen ? (
-              <div className="absolute right-0 top-9 z-30 w-52 rounded-md border border-[var(--border)] bg-[var(--panel)] p-3 shadow-xl">
+              <div className="absolute right-0 top-9 z-30 w-56 rounded-md border border-[var(--border)] bg-[var(--panel)] p-3 shadow-xl">
                 <label className="flex items-center gap-2 text-xs text-[var(--muted-strong)]">
                   <input
                     type="checkbox"
@@ -538,6 +671,25 @@ export function ChatView() {
                   {t('chat.rag')}
                 </label>
                 <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">{t('info.rag')}</p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={webSearchEnabled}
+                  aria-label={t('chat.web')}
+                  title={t('chat.webInfo')}
+                  data-testid="chat-web-toggle-mobile"
+                  onClick={() => setWebSearch(!webSearchEnabled)}
+                  className={cn(
+                    'mt-3 inline-flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs',
+                    webSearchEnabled
+                      ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--fg)]'
+                      : 'border-[var(--border)] text-[var(--muted-strong)]',
+                  )}
+                >
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('chat.web')}
+                </button>
+                <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">{t('info.web')}</p>
               </div>
             ) : null}
           </div>
@@ -549,7 +701,7 @@ export function ChatView() {
           value={tab}
           onChange={setTab}
           items={[
-            { id: 'chat', label: activeChat?.name ?? t('nav.chat') },
+            { id: 'chat', label: activeChat ? displayChatName(activeChat) : t('nav.chat') },
             { id: 'browser', label: t('chat.liveBrowser') },
           ]}
           className="min-w-0 shrink-0 px-3 sm:px-4"
@@ -600,6 +752,9 @@ export function ChatView() {
                           </div>
                         ) : null}
                         <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                        {message.role === 'assistant' && message.sources?.length ? (
+                          <ChatSources sources={message.sources} />
+                        ) : null}
                       </div>
                       {completedSteps &&
                       !showWorking &&
@@ -633,6 +788,16 @@ export function ChatView() {
                         focusComposer()
                       }}
                     />
+                  ) : null}
+
+                  {webSearchHint && !sendFailure ? (
+                    <p
+                      className="text-[11px] text-[var(--muted)]"
+                      role="status"
+                      data-testid="chat-websearch-hint"
+                    >
+                      {t('chat.webSearchError')}: {webSearchHint}
+                    </p>
                   ) : null}
 
                   <div ref={messagesEndRef} />

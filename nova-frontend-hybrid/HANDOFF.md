@@ -3,47 +3,43 @@ cursor:
   subagentId: "bc-0fce24ff-aa96-5e9b-bcbc-4569f02c9384"
 ---
 
-# Handoff: optimistic chat + live working status
+# Handoff: Web toggle + dashboard handoff + chat titles
 
 ## SHA
 
 | | |
 | --- | --- |
-| **Artifacts** | `4754bacc6a04d0d177c13d29780d599c83688783` (`v2-hybrid`) |
-| Short | `4754bac` |
-| Folder | `hybrid-4754bac` |
-| Prior | `84c2298` |
+| **Artifacts** | `cbf95452de2823d86ba37ec1232f1cda3bb5f9d5` (`v2-hybrid`) |
+| Short | `cbf9545` |
+| Folder | `hybrid-cbf9545` |
+| Prior | `4754bac` |
+| Contract | `internal/web-search-contract.md` (+ FE notes in `internal/web-search-fe-assumptions.md`) |
 | Node | **v22.23.5** |
 
 ## What changed
 
-1. **Optimistic send** — Enter/click shows the user bubble immediately, clears the composer, scrolls down, then talks to the backend. Failed sends keep the bubble, show error + technical detail, **Erneut senden** / restore input. Thread reload reconciles by text so the local bubble does not duplicate the server echo (`src/lib/chat-phases.ts` + `ChatView`).
-2. **Working indicator + status line** — Pulsing dot (`aria-live="polite"`, respects `prefers-reduced-motion`) with phases: analyzing → preparing model (named when known) → Smart RAG (only if RAG on) → generating. Polls `GET /inference` and `GET /code/index` (no SSE). Mock delays `/chat` ~1.7s and flips status/index so polls see real phase sources. After the answer, steps collapse under **Schritte**.
-3. **Tests** — `scripts/unit-chat-phases.test.mjs` (order, error-path reconcile, phases). typecheck / test (31) / build / audit:demo / file:// / e2e-blackscreen green.
+1. **Web toggle** next to Smart RAG (Globe + „Web“, localStorage `nova.chat.webSearch`, `role=switch`, tooltip). Active → `webSearch: true` on `POST /chat` (omit when off). Status phase + poll `GET /inference.activity.phase === "web_search"`. Sources under assistant reply; `webSearch.error` hint. Mock simulates search + `activity` + sources.
+2. **Dashboard → Chat** in 0 ms: set draft + `pendingAutoSend`, switch view; ChatView optimistic send + working indicator; create thread async; retry on error.
+3. **Chat titles**: placeholder „Neuer Chat“ until first reply; refresh `GET /chats` for backend `assignChatTitle`; heuristic rename only if still placeholder. Mock assigns title async after reply.
 
 ## Build
 
 ```bash
 npm ci
-VITE_NOVA_BUILD_ID=4754bac npm run build
+VITE_NOVA_BUILD_ID=cbf9545 npm run build
 ```
 
-Electron may inject `window.__NOVA_BUILD_ID__` before load (preferred; not hard-coded in source).
+Prefer Electron `window.__NOVA_BUILD_ID__` (not hard-coded in source).
 
 ## Dist files
 
 ```
-assets/index-2BLy7wTk.js
-assets/style-CC4AEfvb.css
+assets/index-C0zkStQk.js
+assets/style-DDkc8dd-.css
 favicon.svg
 index.html
 ```
 
 ## Verify
 
-- `npm run typecheck`
-- `npm test`
-- `npm run build`
-- `npm run audit:demo`
-- `node scripts/verify-file-protocol.mjs`
-- `npm run test:e2e-blackscreen`
+- typecheck / test (38) / build / audit:demo / file:// / e2e-blackscreen green

@@ -57,6 +57,9 @@ interface AppState {
   retryConnection: () => Promise<void>
   pendingChatId: string | null
   setPendingChatId: (id: string | null) => void
+  /** When true, ChatView auto-sends `draftChatPrompt` immediately (dashboard → chat). */
+  pendingAutoSend: boolean
+  setPendingAutoSend: (value: boolean) => void
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -86,6 +89,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [draftChatPrompt, setDraftChatPrompt] = useState('')
   const [harnessMode, setHarnessMode] = useState('Orchestrator')
   const [pendingChatId, setPendingChatId] = useState<string | null>(null)
+  const [pendingAutoSend, setPendingAutoSend] = useState(false)
   const [apiMode, setApiMode] = useState<ApiMode>(() => getApiMode())
   const [connectionState, setConnectionState] = useState<ConnectionState>(() =>
     getApiMode() === 'demo' ? 'demo' : 'checking',
@@ -274,6 +278,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       retryConnection,
       pendingChatId,
       setPendingChatId,
+      pendingAutoSend,
+      setPendingAutoSend,
     }),
     [
       view,
@@ -302,6 +308,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       switchToDemo,
       retryConnection,
       pendingChatId,
+      pendingAutoSend,
     ],
   )
 

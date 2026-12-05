@@ -15,6 +15,7 @@ const t = (key, opts = {}) => {
     'chat.phase.analyzing': 'Anfrage wird analysiert…',
     'chat.phase.preparingModel': 'Modell wird vorbereitet…',
     'chat.phase.preparingModelNamed': `Modell ${opts.name} wird vorbereitet…`,
+    'chat.phase.searchingWeb': 'Durchsuche das Internet nach aktuellen Informationen…',
     'chat.phase.searchingKnowledge': 'Durchsuche Wissen / Smart RAG…',
     'chat.phase.generating': 'Antwort wird generiert…',
   }
@@ -33,9 +34,9 @@ describe('chat phase plan', () => {
   it('advances timed phases without lying about RAG', () => {
     assert.equal(resolveActivePhase(0, false, {}), 'analyzing')
     assert.equal(resolveActivePhase(500, false, {}), 'preparing_model')
-    assert.equal(resolveActivePhase(1500, false, {}), 'generating')
-    assert.equal(resolveActivePhase(1500, true, { ragEnabled: true }), 'searching_knowledge')
-    assert.equal(resolveActivePhase(1500, true, { ragEnabled: false }), 'generating')
+    assert.equal(resolveActivePhase(2500, false, {}), 'generating')
+    assert.equal(resolveActivePhase(1200, true, { ragEnabled: true }), 'searching_knowledge')
+    assert.equal(resolveActivePhase(1200, true, { ragEnabled: false }), 'generating')
   })
 
   it('overrides with pollable inference / index status', () => {
@@ -72,7 +73,7 @@ describe('chat phase plan', () => {
   })
 
   it('builds a labeled trail up to the active phase', () => {
-    const trail = phaseTrail(1600, true, { ragEnabled: true, modelName: 'Qwen-7B' }, t)
+    const trail = phaseTrail(1200, true, { ragEnabled: true, modelName: 'Qwen-7B' }, t)
     assert.equal(trail.at(-1)?.id, 'searching_knowledge')
     assert.match(trail[0].label, /analysiert/)
     assert.match(trail[1].label, /Qwen-7B/)

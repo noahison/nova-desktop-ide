@@ -8,17 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `4754bacc6a04d0d177c13d29780d599c83688783` |
-| Prior vendored | `84c2298` → `45a5936` → `de10100` |
-| Why `4754bac` | Optimistic chat send, live working status (poll `/inference` + `/code/index`), error path with **Erneut senden** |
-| Handoff | Project store `internal/hybrid-4754bac/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| **Artifact SHA** | `cbf95452de2823d86ba37ec1232f1cda3bb5f9d5` |
+| Prior vendored | `84c2298` → `45a5936` → `de10100` → `4754bac` |
+| Why `cbf9545` | Web-toggle (`webSearch`), dashboard→chat handoff, chat titles via `GET /chats`, sources UI |
+| Handoff | Project store `internal/hybrid-cbf9545/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| FE notes | `internal/web-search-fe-assumptions.md` (aligned with backend contract) |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `4754bac` (`index.html`, `assets/index-2BLy7wTk.js`, `assets/style-CC4AEfvb.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `4754bac` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `cbf9545` (`index.html`, `assets/index-C0zkStQk.js`, `assets/style-DDkc8dd-.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `cbf9545` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

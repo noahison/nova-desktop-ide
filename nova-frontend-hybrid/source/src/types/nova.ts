@@ -27,6 +27,14 @@ export interface NovaDesktopApi {
   maximize?: () => void
   close?: () => void
   openAgentsWindow?: () => void
+  /** Open http(s) URL via Electron shell when available. */
+  openExternal?: (url: string) => void
+}
+
+export interface ChatSource {
+  title: string
+  url: string
+  domain?: string
 }
 
 export interface StatusResponse {
@@ -44,6 +52,8 @@ export interface StatusResponse {
   legacyInferenceCents?: number
   legacyTransferCents?: number
   legacyX402Cents?: number
+  /** Optional poll hint while a web-enabled chat request runs (demo / future desktop). */
+  webSearchActive?: boolean
 }
 
 export interface PublicConfig {
@@ -74,6 +84,8 @@ export interface ChatMessage {
   text: string
   agentName?: string | null
   createdAt: string
+  /** Optional web sources attached to an assistant reply. */
+  sources?: ChatSource[]
   /** Client-only local id for optimistic bubbles / reconciliation. */
   localId?: string
   /** True while waiting for the backend to echo this user message. */
@@ -127,6 +139,11 @@ export interface CodingRun {
   commit: { hash: string; message: string; files: string[] } | null
 }
 
+export interface InferenceActivity {
+  phase?: 'idle' | 'web_search' | 'generating' | null
+  detail?: string | null
+}
+
 export interface InferenceSnapshot {
   mode?: 'local' | 'byok'
   status?: string
@@ -151,6 +168,8 @@ export interface InferenceSnapshot {
   engineMissing?: boolean
   engineMessage?: string | null
   modelPhase?: string | null
+  /** Live activity for chat working indicator (web_search / generating). */
+  activity?: InferenceActivity | null
   byok?: {
     provider?: string | null
     hasKey?: boolean

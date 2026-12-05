@@ -1,32 +1,55 @@
 /**
  * Chat working-status phases (no SSE).
  * Combines time-based steps with optional polls of /inference and /code/index.
+ * Web search phase is timed when enabled; real poll hooks land when the contract provides one.
  */
 
-export type ChatPhaseId = 'analyzing' | 'preparing_model' | 'searching_knowledge' | 'generating'
+export type ChatPhaseId =
+  | 'analyzing'
+  | 'preparing_model'
+  | 'searching_web'
+  | 'searching_knowledge'
+  | 'generating'
 
 export interface ChatPhaseStep {
   id: ChatPhaseId
   label: string
   atMs: number
-  /** Only include when Smart RAG is enabled — never claim RAG when it is off. */
   requiresRag?: boolean
+  requiresWeb?: boolean
+}
+
+export interface PhaseOptions {
+  ragEnabled?: boolean
+  webSearchEnabled?: boolean
 }
 
 export interface PhasePollHints {
   modelName?: string | null
-  /** From normalized inference snapshot */
   modelPhase?: string | null
   runtimePhase?: string | null
-  /** Demo/desktop status string (e.g. starting, downloading, ready). */
   status?: string | null
   downloadActive?: boolean
-  /** From GET /code/index */
   indexState?: string | null
   ragEnabled?: boolean
+  webSearchEnabled?: boolean
+  /** From GET /inference → activity.phase === "web_search" (contract). */
+  webSearchActive?: boolean
+  /** From GET /inference → activity.phase === "generating". */
+  generatingActive?: boolean
 }
 
 type TranslateFn = (key: string, opts?: Record<string, string>) => string
+
+function asOpts(ragOrOpts: boolean | PhaseOptions, webFallback = false): Required<PhaseOptions> {
+  if (typeof ragOrOpts === 'boolean') {
+    return { ragEnabled: ragOrOpts, webSearchEnabled: webFallback }
+  }
+  return {
+    ragEnabled: Boolean(ragOrOpts.ragEnabled),
+    webSearchEnabled: Boolean(ragOrOpts.webSearchEnabled),
+  }
+}
 
 export function formatPhaseLabel(
   id: ChatPhaseId,
@@ -39,34 +62,44 @@ export function formatPhaseLabel(
   const keys: Record<ChatPhaseId, string> = {
     analyzing: 'chat.phase.analyzing',
     preparing_model: 'chat.phase.preparingModel',
+    searching_web: 'chat.phase.searchingWeb',
     searching_knowledge: 'chat.phase.searchingKnowledge',
     generating: 'chat.phase.generating',
   }
   return t(keys[id])
 }
 
-/** Baseline timed phases (honest: RAG step only when enabled). */
-export function plannedPhases(ragEnabled: boolean): ChatPhaseStep[] {
+/** Baseline timed phases (honest: RAG/web only when enabled). */
+export function plannedPhases(ragOrOpts: boolean | PhaseOptions = false, webFallback = false): ChatPhaseStep[] {
+  const { ragEnabled, webSearchEnabled } = asOpts(ragOrOpts, webFallback)
   const steps: ChatPhaseStep[] = [
     { id: 'analyzing', label: '', atMs: 0 },
-    { id: 'preparing_model', label: '', atMs: 450 },
+    { id: 'preparing_model', label: '', atMs: 400 },
   ]
-  if (ragEnabled) {
-    steps.push({ id: 'searching_knowledge', label: '', atMs: 1100, requiresRag: true })
+  let cursor = 900
+  if (webSearchEnabled) {
+    steps.push({ id: 'searching_web', label: '', atMs: cursor, requiresWeb: true })
+    cursor += 700
   }
-  steps.push({ id: 'generating', label: '', atMs: ragEnabled ? 2000 : 1400 })
+  if (ragEnabled) {
+    steps.push({ id: 'searching_knowledge', label: '', atMs: cursor, requiresRag: true })
+    cursor += 700
+  }
+  steps.push({ id: 'generating', label: '', atMs: cursor })
   return steps
 }
 
 /** Pick active phase from elapsed time + live poll hints. */
 export function resolveActivePhase(
   elapsedMs: number,
-  ragEnabled: boolean,
+  ragOrOpts: boolean | PhaseOptions = false,
   hints: PhasePollHints = {},
+  webFallback = false,
 ): ChatPhaseId {
-  const rag = ragEnabled && hints.ragEnabled !== false
+  const opts = asOpts(ragOrOpts, webFallback)
+  const rag = opts.ragEnabled && hints.ragEnabled !== false
+  const web = opts.webSearchEnabled && hints.webSearchEnabled !== false
 
-  // Live overrides from pollable desktop sources (never invent RAG).
   const status = hints.status ?? null
   if (
     hints.downloadActive ||
@@ -81,11 +114,17 @@ export function resolveActivePhase(
   ) {
     return 'preparing_model'
   }
+  if (web && hints.webSearchActive) {
+    return 'searching_web'
+  }
+  if (hints.generatingActive) {
+    return 'generating'
+  }
   if (rag && hints.indexState === 'indexing') {
     return 'searching_knowledge'
   }
 
-  const plan = plannedPhases(rag)
+  const plan = plannedPhases({ ragEnabled: rag, webSearchEnabled: web })
   let current: ChatPhaseId = 'analyzing'
   for (const step of plan) {
     if (elapsedMs >= step.atMs) current = step.id
@@ -93,15 +132,18 @@ export function resolveActivePhase(
   return current
 }
 
-/** Build completed step list up to (and including) the active phase for the collapsible trail. */
 export function phaseTrail(
   elapsedMs: number,
-  ragEnabled: boolean,
+  ragOrOpts: boolean | PhaseOptions,
   hints: PhasePollHints,
   t: TranslateFn,
+  webFallback = false,
 ): { id: ChatPhaseId; label: string }[] {
-  const active = resolveActivePhase(elapsedMs, ragEnabled, hints)
-  const plan = plannedPhases(ragEnabled && hints.ragEnabled !== false)
+  const opts = asOpts(ragOrOpts, webFallback)
+  const rag = opts.ragEnabled && hints.ragEnabled !== false
+  const web = opts.webSearchEnabled && hints.webSearchEnabled !== false
+  const active = resolveActivePhase(elapsedMs, { ragEnabled: rag, webSearchEnabled: web }, hints)
+  const plan = plannedPhases({ ragEnabled: rag, webSearchEnabled: web })
   const order = plan.map((s) => s.id)
   const activeIdx = order.indexOf(active)
   const modelName = hints.modelName
@@ -126,12 +168,9 @@ export function reconcileChatMessages<T extends { id: string; role: string; text
     .reverse()
     .find((m) => m.role === 'user' && m.text === optimisticUser.text)
   if (match) {
-    // Same bubble already on the list — keep as-is.
     if (match.id === optimisticUser.id) return server
-    // Server echoed with a different id — drop the local optimistic copy.
     return server.filter((m) => m.id !== optimisticUser.id)
   }
-  // Server has not echoed the user yet — keep optimistic at end if missing.
   if (server.some((m) => m.id === optimisticUser.id)) return server
   return [...server, optimisticUser]
 }

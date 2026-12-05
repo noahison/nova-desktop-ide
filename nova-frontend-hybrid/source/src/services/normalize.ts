@@ -62,6 +62,7 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
       }))
     : []
   const download = asRecord(raw.download)
+  const activity = asRecord(raw.activity)
   return {
     ...raw,
     mode: raw.mode === 'byok' ? 'byok' : 'local',
@@ -83,6 +84,15 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
           targetId: asString(download.targetId),
         }
       : undefined,
+    activity: activity
+      ? {
+          phase:
+            activity.phase === 'web_search' || activity.phase === 'generating' || activity.phase === 'idle'
+              ? activity.phase
+              : null,
+          detail: asString(activity.detail) ?? null,
+        }
+      : null,
     models,
   }
 }
@@ -197,6 +207,17 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
     engineMissing: engine?.missing === true,
     engineMessage: asString(engine?.message) ?? null,
     modelPhase: phase ?? null,
+    activity: (() => {
+      const activity = asRecord(raw.activity)
+      if (!activity) return null
+      return {
+        phase:
+          activity.phase === 'web_search' || activity.phase === 'generating' || activity.phase === 'idle'
+            ? activity.phase
+            : null,
+        detail: asString(activity.detail) ?? null,
+      }
+    })(),
     byok: byok
       ? {
           provider: asString(byok.provider) ?? null,

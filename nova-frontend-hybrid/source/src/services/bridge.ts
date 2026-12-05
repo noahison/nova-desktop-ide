@@ -82,3 +82,23 @@ export function tryOpenAgentsWindow(): boolean {
     return false
   }
 }
+
+/** Open http(s) links via Electron shell.openExternal when present; else window.open with noopener. */
+export function openExternalUrl(url: string): boolean {
+  const trimmed = url.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return false
+  const bridge = readBridge()
+  if (typeof bridge?.openExternal === 'function') {
+    try {
+      bridge.openExternal(trimmed)
+      return true
+    } catch {
+      /* fall through */
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(trimmed, '_blank', 'noopener,noreferrer')
+    return true
+  }
+  return false
+}

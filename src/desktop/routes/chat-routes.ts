@@ -178,7 +178,7 @@ export function chatRoutes(s: DesktopServices): Route[] {
       if (webSearch) {
         s.runtime.setChatActivity("web_search", "Websuche");
         s.data.log("Chat: Websuche gestartet.");
-        const search = await searchWebForChat(text);
+        const search = await (s.options.webSearch ?? searchWebForChat)(text);
         sources = search.sources;
         if (search.context) {
           webBlock = formatWebSearchPromptBlock(search.context);

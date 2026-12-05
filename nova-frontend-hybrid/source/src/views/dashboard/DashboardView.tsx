@@ -27,6 +27,7 @@ export function DashboardView() {
     setView,
     setDraftChatPrompt,
     setPendingChatId,
+    setPendingAutoSend,
     refreshStatus,
     workspaceRoot,
     setWorkspaceRoot,
@@ -37,11 +38,10 @@ export function DashboardView() {
   const [agents, setAgents] = useState(0)
   const [docs, setDocs] = useState(0)
   const [tasks, setTasks] = useState(0)
-  const [busy, setBusy] = useState(false)
   const [activity, setActivity] = useState<ActivityItem[]>([])
   const [modelLabel, setModelLabel] = useState('—')
 
-  const canSubmit = Boolean(prompt.trim()) && !busy
+  const canSubmit = Boolean(prompt.trim())
 
   useEffect(() => {
     void (async () => {
@@ -105,37 +105,29 @@ export function DashboardView() {
     })()
   }, [inference?.model, inference?.modelLabel, refreshStatus, t])
 
-  async function prepareChat() {
+  /** Immediate switch to chat with draft — no backend wait. */
+  function prepareChat() {
     if (!prompt.trim()) return
-    const chat = await runApi(
-      () => apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined }),
-      toastError,
-    )
-    if (!chat) return
-    setDraftChatPrompt(prompt)
-    setPendingChatId(chat.id)
+    const text = prompt.trim()
+    setDraftChatPrompt(text)
+    setPendingAutoSend(false)
+    setPendingChatId(null)
+    setPrompt('')
     setView('chat')
   }
 
-  async function startTask() {
+  /**
+   * Dashboard → Chat in 0 ms: navigate + hand off prompt for optimistic auto-send.
+   * Thread create + /chat run asynchronously inside ChatView.
+   */
+  function startTask() {
     if (!prompt.trim()) return
-    setBusy(true)
-    const chat = await runApi(
-      () => apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined }),
-      toastError,
-    )
-    if (chat) {
-      const sent = await runApi(
-        () => apiPost('/chat', { text: prompt.trim(), chatId: chat.id, automatic: true }),
-        toastError,
-      )
-      if (sent !== null) {
-        setDraftChatPrompt('')
-        setPendingChatId(chat.id)
-        setView('chat')
-      }
-    }
-    setBusy(false)
+    const text = prompt.trim()
+    setDraftChatPrompt(text)
+    setPendingAutoSend(true)
+    setPendingChatId(null)
+    setPrompt('')
+    setView('chat')
   }
 
   async function openFolder() {
@@ -266,7 +258,7 @@ export function DashboardView() {
             </div>
             <span className="text-meta ml-auto self-center">{t('dashboard.shiftEnter')}</span>
           </div>
-          {!canSubmit && !busy ? (
+          {!canSubmit ? (
             <p className="text-meta mt-3" data-testid="dashboard-empty-hint">
               {t('dashboard.emptyPromptHint')}
             </p>

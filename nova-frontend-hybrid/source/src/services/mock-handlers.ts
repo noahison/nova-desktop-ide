@@ -1,4 +1,5 @@
 /** In-memory mock REST handlers for browser demo mode. */
+import { summarizeChatTitle } from '@/lib/chat-title'
 import { ApiError } from '@/services/errors'
 
 const STORAGE_KEY = 'nova.demo.v1'
@@ -9,6 +10,7 @@ type Msg = {
   text: string
   agentName?: string
   createdAt: string
+  sources?: { title: string; url: string; domain?: string }[]
 }
 
 type DemoState = {
@@ -21,6 +23,8 @@ type DemoState = {
   backgroundActive: boolean
   indexState: 'idle' | 'indexing' | 'ready' | 'error'
   indexProgress: number
+  /** Demo-only: true while a web-enabled /chat is in flight (pollable via GET /status.webSearchActive). */
+  webSearchActive: boolean
   settingsExtras: Record<string, string | number | boolean>
   pulseItems: { id: string; title: string; body: string; createdAt: string }[]
   schedules: {
@@ -37,6 +41,7 @@ type DemoState = {
     port: number | null
     hardware: string
     gpuPreference: 'auto' | 'gpu' | 'off'
+    activity?: { phase: 'idle' | 'web_search' | 'generating' | null; detail?: string | null } | null
     download: {
       active: boolean
       percent: number
@@ -136,6 +141,7 @@ function seed(): DemoState {
     backgroundActive: false,
     indexState: 'ready',
     indexProgress: 100,
+    webSearchActive: false,
     settingsExtras: {},
     pulseItems: [
       {
@@ -175,6 +181,7 @@ function seed(): DemoState {
       port: 3928,
       hardware: 'CPU',
       gpuPreference: 'auto',
+      activity: { phase: 'idle', detail: null },
       download: { active: false, percent: 0, downloadedMb: 0, totalMb: 0, speedMBs: 0 },
       models: [
         {
@@ -231,7 +238,12 @@ function loadDemo(): DemoState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return seed()
-    return { ...seed(), ...JSON.parse(raw) } as DemoState
+    const parsed = JSON.parse(raw) as Partial<DemoState>
+    return {
+      ...seed(),
+      ...parsed,
+      webSearchActive: Boolean(parsed.webSearchActive),
+    }
   } catch {
     return seed()
   }
@@ -339,6 +351,8 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
       monthlyLimitUsd: demo.config.monthlyLimitUsd,
       dailyLimitUsd: demo.config.dailyLimitUsd,
       budgetState: 'ok',
+      // Demo poll hint for the chat status line (assumption until contract).
+      webSearchActive: Boolean(demo.webSearchActive),
     })
   }
   if (method === 'GET' && clean === '/config') return ok(demo.config)
@@ -401,22 +415,47 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     const text = String(b.text ?? '')
     const chatId = typeof b.chatId === 'string' ? b.chatId : undefined
     const ragOn = Boolean(b.rag)
-    // Simulate pollable phase sources while the request is in flight (client polls /inference + /code/index).
-    const prevRuntime = demo.inference.status
+    const webOn = b.webSearch === true
+    // Simulate pollable phase sources while the request is in flight (client polls /inference + /code/index + /status).
     demo.inference.status = 'starting'
     if (ragOn) {
       demo.indexState = 'indexing'
       demo.indexProgress = Math.max(demo.indexProgress, 35)
     }
+    if (webOn) {
+      demo.webSearchActive = true
+      demo.inference.activity = { phase: 'web_search', detail: 'Websuche' }
+    } else {
+      demo.inference.activity = { phase: 'generating', detail: null }
+    }
     persist()
-    await new Promise((resolve) => window.setTimeout(resolve, 1700))
-    demo.inference.status = prevRuntime === 'ready' ? 'ready' : 'ready'
+    await new Promise((resolve) => window.setTimeout(resolve, webOn ? 1100 : 600))
+    if (webOn) {
+      demo.inference.activity = { phase: 'generating', detail: null }
+      persist()
+      await new Promise((resolve) => window.setTimeout(resolve, 900))
+    } else {
+      await new Promise((resolve) => window.setTimeout(resolve, 1100))
+    }
+    demo.inference.status = 'ready'
+    demo.webSearchActive = false
+    demo.inference.activity = { phase: 'idle', detail: null }
     if (ragOn) {
       demo.indexState = 'ready'
       demo.indexProgress = 100
     }
     persist()
-    const answer = buildAssistantReply(text, Boolean(b.automatic), typeof b.agentId === 'string' ? b.agentId : undefined)
+    const sources = webOn
+      ? [
+          { title: 'Aktuelle Übersicht', url: 'https://example.com/aktuell' },
+          { title: 'Hintergrund & Tipps', url: 'https://docs.example.org/guide' },
+        ]
+      : []
+    const title = summarizeChatTitle(text)
+    let answer = buildAssistantReply(text, Boolean(b.automatic), typeof b.agentId === 'string' ? b.agentId : undefined)
+    if (webOn) {
+      answer += `\n\n(Web-Suche Demo: ${sources.length} Quellen berücksichtigt.)`
+    }
     if (chatId) {
       demo.messages[chatId] ??= []
       demo.messages[chatId].push({ id: `u-${Date.now()}`, role: 'user', text, createdAt: now() })
@@ -426,11 +465,19 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
         text: answer,
         agentName: typeof b.agentId === 'string' ? b.agentId : 'NOVA',
         createdAt: now(),
+        ...(sources.length ? { sources } : {}),
       })
       const chat = demo.chats.find((c) => c.id === chatId)
       if (chat) {
         chat.updatedAt = now()
-        if (chat.name === 'Neuer Chat') chat.name = text.slice(0, 36) || chat.name
+        // Simulate async assignChatTitle after the first assistant reply (contract §4).
+        window.setTimeout(() => {
+          const c = demo.chats.find((row) => row.id === chatId)
+          if (c && (!c.name || c.name === 'Neuer Chat' || c.name === 'New chat')) {
+            c.name = title || c.name
+            persist()
+          }
+        }, 80)
       }
       persist()
     }
@@ -440,6 +487,12 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
       automatic: Boolean(b.automatic),
       estimatedMonthlySpendUsd: 0.42,
       streamable: true,
+      ...(webOn
+        ? {
+            sources,
+            webSearch: { attempted: true, used: sources.length > 0, error: undefined as string | undefined },
+          }
+        : {}),
     })
   }
   if (method === 'GET' && clean === '/code/workspace') return ok({ root: demo.workspace })

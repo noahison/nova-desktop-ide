@@ -7,9 +7,11 @@ on:
 
 jobs:
   windows-nsis:
-    runs-on: windows-latest
+    # windows-latest currently ships VS 18, which node-gyp 11 cannot detect for better-sqlite3.
+    runs-on: windows-2022
     permissions:
-      contents: write
+      contents: read
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,14 +21,26 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          npm_config_msvs_version: "2022"
       - name: Build Windows NSIS (hybrid UI)
         run: pnpm run build:desktop:win:hybrid
         env:
           NOVA_UI: hybrid
+          npm_config_msvs_version: "2022"
+          DEBUG: electron-builder
+      - name: List release artifacts
+        if: always()
+        run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length
+        shell: pwsh
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: nova-hybrid-windows-installer
-          path: release-final/*hybrid*.exe
-          if-no-files-found: warn
+          path: |
+            release-final/**/*.exe
+            release-final/*hybrid*.exe
+          if-no-files-found: error
+          retention-days: 14

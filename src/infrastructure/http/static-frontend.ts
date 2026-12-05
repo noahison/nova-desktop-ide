@@ -13,13 +13,22 @@ function assetMime(name: string): string {
 /** Serves the built NOVA frontend under the session token prefix. Returns false when the path is not a frontend path. */
 export function serveFrontend(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, token: string, frontendDir: string): boolean {
   if (req.method !== "GET") return false;
-  if (pathname === `/${token}`) {
+  if (pathname === `/${token}` || pathname === `/${token}/`) {
     try {
-      const html = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8").replaceAll("./assets/", `/${token}/assets/`);
+      const html = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8")
+        .replaceAll("./assets/", `/${token}/assets/`)
+        .replaceAll("./favicon.svg", `/${token}/favicon.svg`);
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
     } catch {
       res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" }).end("NOVA-Oberfläche fehlt. Bitte den Desktop-Build erneut erstellen.");
     }
+    return true;
+  }
+  if (pathname === `/${token}/favicon.svg`) {
+    try {
+      const bytes = fs.readFileSync(path.join(frontendDir, "favicon.svg"));
+      res.writeHead(200, { "Content-Type": "image/svg+xml" }).end(bytes);
+    } catch { res.writeHead(404).end(); }
     return true;
   }
   const assetPrefix = `/${token}/assets/`;

@@ -23,7 +23,14 @@ import { workflowRoutes } from "./desktop/routes/workflow-routes.js";
 
 export type { DesktopServerOptions } from "./desktop/services.js";
 
-const FRONTEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "nova-frontend", "dist");
+/** Classic = existing nova-frontend; hybrid = v2-hybrid UI. Default on this branch: hybrid. Override with NOVA_UI=classic. */
+export function resolveFrontendDir(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")): string {
+  const ui = (process.env.NOVA_UI || "hybrid").trim().toLowerCase();
+  if (ui === "classic" || ui === "legacy" || ui === "v1") return path.join(root, "nova-frontend", "dist");
+  return path.join(root, "nova-frontend-hybrid", "dist");
+}
+
+const FRONTEND_DIR = resolveFrontendDir();
 
 function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
   if (res.headersSent) return;

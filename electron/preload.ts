@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-contextBridge.exposeInMainWorld("novaDesktop", {
+const novaDesktop = {
   setLocale(locale: unknown) {
     if (locale === "de" || locale === "en") ipcRenderer.send("nova-locale", locale);
   },
@@ -24,4 +24,8 @@ contextBridge.exposeInMainWorld("novaDesktop", {
     if (phase !== "listening" && phase !== "active" && phase !== "transcribing" && phase !== "done" && phase !== "error") return;
     ipcRenderer.send("nova-dictation-report", payload);
   },
-});
+};
+
+contextBridge.exposeInMainWorld("novaDesktop", novaDesktop);
+// Alias for hybrid UI tolerance (HANDOFF); same channels as novaDesktop.
+contextBridge.exposeInMainWorld("electronAPI", novaDesktop);

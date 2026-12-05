@@ -38,10 +38,13 @@
   "scripts": {
     "build": "tsc && npm --prefix packages/cli run build",
     "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron-builder --publish never",
+    "build:desktop:hybrid": "tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron-builder --publish never",
     "build:desktop:win": "pnpm run build:desktop -- --win nsis",
+    "build:desktop:win:hybrid": "pnpm run build:desktop:hybrid -- --win nsis",
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
     "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron desktop-dist/main.js",
+    "desktop:hybrid": "tsc -p tsconfig.json && tsc -p tsconfig.electron.json && NOVA_UI=hybrid electron desktop-dist/main.js",
     "start": "node dist/local-cli.js",
     "autonomous:local": "node dist/autonomous-local-cli.js",
     "economy:cli": "node dist/local-economy-cli.js",
@@ -89,6 +92,7 @@
     "directories": {
       "output": "release-final"
     },
+    "artifactName": "${productName}-hybrid-${version}-${os}-${arch}.${ext}",
     "extraMetadata": {
       "main": "desktop-dist/main.js"
     },
@@ -96,6 +100,7 @@
       "dist/**/*",
       "desktop-dist/**/*",
       "nova-frontend/dist/**/*",
+      "nova-frontend-hybrid/dist/**/*",
       "LICENSE",
       "THIRD_PARTY_LICENSES.txt",
       "THIRD_PARTY_LICENSES.md",

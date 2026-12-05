@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "@/lib/api";
 import { errorText } from "@/lib/errors";
+import InfoTip from "@/components/nova/InfoTip";
 import { btn } from "@/components/nova/primitives";
+import PanelEmpty, { panelAction } from "@/components/nova/workbench/PanelEmpty";
 import { cn } from "@/lib/utils";
 import { useWorkbench, type DockTab } from "@/lib/workbench";
 import { useOptionalRuntime } from "@/components/nova/RuntimeControls";
@@ -19,6 +22,7 @@ const TABS: DockTab[] = ["problems", "output", "policy", "terminal", "ports"];
 
 export default function DockPanel() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const bench = useWorkbench();
   const runtime = useOptionalRuntime();
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -99,6 +103,11 @@ export default function DockPanel() {
   }
 
   const problems = logs.filter((line) => isProblem(line.message));
+  function openPage(path: string) {
+    bench.setPerspective("workbench");
+    bench.setEditorTab("page");
+    navigate(path);
+  }
   return (
     <section className="flex h-full min-h-0 flex-col bg-panel" data-testid="dock-panel" aria-label={t("workbench.dock.label")}>
       <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-1" role="tablist" aria-label={t("workbench.dock.label")}>
@@ -118,27 +127,37 @@ export default function DockPanel() {
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-[12px] leading-5 text-ink-2">
         {bench.dockTab === "problems" ? (
-          problems.length ? problems.map((line, index) => <p key={`${line.time}-${index}`}>{line.time} {line.message}</p>) : <p>{t("workbench.dock.emptyProblems")}</p>
+          problems.length ? problems.map((line, index) => <p key={`${line.time}-${index}`} className="whitespace-normal break-words">{line.time} {line.message}</p>) : (
+            <PanelEmpty title={t("workbench.empty.problemsTitle")} body={t("workbench.empty.problemsBody")} action={<button type="button" className={panelAction} onClick={() => openPage("/code")}>{t("workbench.empty.openCode")}</button>} />
+          )
         ) : null}
         {bench.dockTab === "output" ? (
           <>
-            <p className="text-ink">{sidecar || t("workbench.status.whisperOff")}</p>
-            {logs.length ? logs.map((line, index) => <p key={`${line.time}-${index}`}>{line.time} {line.message}</p>) : <p>{t("workbench.dock.emptyOutput")}</p>}
+            <p className="whitespace-normal break-words text-ink">{sidecar || t("workbench.status.whisperOff")}</p>
+            {logs.length ? logs.map((line, index) => <p key={`${line.time}-${index}`} className="whitespace-normal break-words">{line.time} {line.message}</p>) : (
+              <PanelEmpty title={t("workbench.empty.outputTitle")} body={t("workbench.empty.outputBody")} action={<button type="button" className={panelAction} onClick={() => openPage("/settings")}>{t("workbench.empty.openSettings")}</button>} />
+            )}
           </>
         ) : null}
         {bench.dockTab === "policy" ? (
           <>
-            <p className="text-ink">{t("workbench.dock.policyLevel", { level: t(`workbench.policy.${bench.policyLevel}`) })}</p>
-            {audit.length ? audit.map((line, index) => <p key={`${line.time}-${index}`}>{line.time} {line.tool} · {line.decision} {line.reason}</p>) : <p>{t("workbench.dock.emptyPolicy")}</p>}
+            <p className="whitespace-normal break-words text-ink">{t("workbench.dock.policyLevel", { level: t(`workbench.policy.${bench.policyLevel}`) })}</p>
+            {audit.length ? audit.map((line, index) => <p key={`${line.time}-${index}`} className="whitespace-normal break-words">{line.time} {line.tool} · {line.decision} {line.reason}</p>) : (
+              <PanelEmpty title={t("workbench.empty.auditTitle")} body={t("workbench.empty.auditBody")} action={<button type="button" className={panelAction} onClick={() => openPage("/security")}>{t("workbench.empty.openSecurity")}</button>} />
+            )}
           </>
         ) : null}
         {bench.dockTab === "terminal" ? (
           <form onSubmit={(event) => void runShell(event)} className="flex flex-wrap items-end gap-2">
-            <label className="min-w-56 flex-1 text-[13px] text-ink">{t("workbench.dock.terminalLabel")}
-              <input ref={inputRef} className="mt-1 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="dock-command" maxLength={240} spellCheck={false} autoComplete="off" value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("code.commandPlaceholder")} />
-            </label>
+            <div className="min-w-56 flex-1">
+              <div className="flex items-center gap-1.5 font-sans text-[13px] text-ink">
+                <span>{t("workbench.dock.terminalLabel")}</span>
+                <InfoTip testId="dock-terminal-hint" label={t("code.hint")} text={t("code.commandHint")} />
+              </div>
+              <input ref={inputRef} aria-label={t("workbench.dock.terminalLabel")} className="mt-1 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="dock-command" maxLength={240} spellCheck={false} autoComplete="off" value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("code.commandPlaceholder")} />
+            </div>
             <button className={btn.primary} data-testid="dock-command-run" disabled={busy || !command.trim()}>{t("workbench.dock.run")}</button>
-            {message ? <p role="status" className="w-full text-[12px] text-ink-body">{message}</p> : null}
+            {message ? <p role="status" className="w-full whitespace-normal break-words text-[12px] text-ink-body">{message}</p> : null}
             {terminal ? (
               <article className="w-full" data-testid="dock-command-output">
                 <p>{t(`code.risk.${terminal.risk}`)} · {terminal.command} · {terminal.timedOut ? t("code.timedOut") : terminal.exitCode ?? "—"}</p>
@@ -154,7 +173,9 @@ export default function DockPanel() {
               <p>{t("workbench.dock.heartbeat")}: {service.heartbeat}</p>
               <p>{t("workbench.dock.runtime")}: {runtime?.snapshot?.runtime.phase ?? t("workbench.dock.unavailable")}</p>
             </>
-          ) : <p>{t("workbench.dock.unavailable")}</p>
+          ) : (
+            <PanelEmpty testId="ports-empty" title={t("workbench.empty.portsTitle")} body={t("workbench.empty.portsBody")} action={<button type="button" className={panelAction} onClick={() => openPage("/settings")}>{t("workbench.empty.openSettings")}</button>} />
+          )
         ) : null}
       </div>
     </section>

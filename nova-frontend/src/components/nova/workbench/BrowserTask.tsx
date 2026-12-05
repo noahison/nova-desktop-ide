@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiPost } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { btn } from "@/components/nova/primitives";
+import PanelEmpty, { panelAction } from "@/components/nova/workbench/PanelEmpty";
 
 interface BrowserResult { answer: string; steps: string[] }
 
@@ -16,6 +17,7 @@ function parseResult(value: unknown): BrowserResult | null {
 
 export default function BrowserTask() {
   const { t } = useTranslation();
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [task, setTask] = useState("");
   const [result, setResult] = useState<BrowserResult | null>(null);
   const [message, setMessage] = useState("");
@@ -44,13 +46,20 @@ export default function BrowserTask() {
       <p className="mt-1 max-w-2xl text-[13px] leading-5 text-ink-2">{t("workbench.browser.body")}</p>
       <form onSubmit={(event) => void send(event)} className="mt-3 max-w-2xl">
         <label className="block text-[13px] text-ink-2">{t("workbench.browser.task")}
-          <textarea className="mt-1.5 min-h-24 w-full resize-none bg-transparent px-0 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="browser-task" maxLength={2000} value={task} onChange={(event) => setTask(event.target.value)} />
+          <textarea ref={fieldRef} className="mt-1.5 min-h-24 w-full resize-none bg-transparent px-0 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="browser-task" maxLength={2000} value={task} onChange={(event) => setTask(event.target.value)} />
         </label>
         <button className={`${btn.primary} mt-2`} data-testid="browser-send" disabled={busy || !task.trim()}>{t("workbench.browser.send")}</button>
       </form>
       {message ? <p role="alert" className="mt-3 text-[13px] text-err">{message}</p> : null}
       <div className="mt-4 min-h-0 flex-1">
-        {!result ? <p className="text-[13px] text-ink-3">{t("workbench.browser.empty")}</p> : (
+        {!result ? (
+          <PanelEmpty
+            testId="browser-empty"
+            title={t("workbench.empty.browserTitle")}
+            body={t("workbench.empty.browserBody")}
+            action={<button type="button" className={panelAction} onClick={() => fieldRef.current?.focus()}>{t("workbench.empty.writeTask")}</button>}
+          />
+        ) : (
           <article>
             <p className="whitespace-pre-wrap text-[13px] leading-5 text-ink">{result.answer}</p>
             {result.steps.length > 0 ? (

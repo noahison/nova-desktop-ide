@@ -4,11 +4,13 @@ import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "@/lib/api";
 import { emptyGitView, parseGitView, type GitView } from "@/components/nova/GitPanel";
 import { parseProjectTree, type TreeNode } from "@/components/nova/ProjectExplorer";
+import PanelEmpty, { panelAction } from "@/components/nova/workbench/PanelEmpty";
 import { cn } from "@/lib/utils";
 import { useWorkbench, type SidebarTab } from "@/lib/workbench";
-import { baseName, CHORDS, formatShortcut, parseApprovals, parseLogs, parseTitles, readRoot, type ApprovalLine, type LogLine, type TitleLine } from "@/lib/workbench-format";
+import { CHORDS, formatShortcut, parseApprovals, parseLogs, parseTitles, readRoot, type ApprovalLine, type LogLine, type TitleLine } from "@/lib/workbench-format";
 
 const TABS: SidebarTab[] = ["explorer", "search", "git", "knowledge", "policies"];
+const wrap = "whitespace-normal break-words";
 
 function flatten(nodes: TreeNode[]): TreeNode[] {
   return nodes.flatMap((node) => node.kind === "dir" ? [node, ...flatten(node.children)] : [node]);
@@ -95,6 +97,16 @@ export default function ExplorerSidebar() {
     ? flatten(nodes).filter((node) => node.kind === "file" && (node.path.toLowerCase().includes(query) || node.name.toLowerCase().includes(query)))
     : nodes;
 
+  function openCode() {
+    bench.setPerspective("workbench");
+    bench.setEditorTab("page");
+    navigate("/code");
+  }
+
+  const setRootAction = (
+    <button type="button" className={panelAction} data-testid="explorer-set-root" onClick={openCode}>{t("workbench.empty.setRoot")}</button>
+  );
+
   return (
     <aside id="tour-mode" data-testid="sidebar" className="flex h-full min-h-0 flex-col bg-panel" aria-label={t("workbench.sidebar.label")}>
       <div className="flex shrink-0 flex-wrap content-start gap-1 border-b border-line px-1 py-1" role="tablist" aria-label={t("workbench.sidebar.label")}>
@@ -107,7 +119,7 @@ export default function ExplorerSidebar() {
             data-testid={`sidebar-tab-${tab}`}
             title={t(`workbench.sidebar.${tab}`)}
             onClick={() => bench.setSidebarTab(tab)}
-            className={cn("h-auto max-w-full whitespace-normal rounded-[6px] px-1.5 py-1 text-left text-[11px] leading-4", bench.sidebarTab === tab ? "bg-amber-dim text-amber" : "text-ink-2 hover:bg-raised hover:text-ink")}
+            className={cn("h-auto max-w-full whitespace-normal break-words rounded-[6px] px-1.5 py-1 text-left text-[11px] leading-4", bench.sidebarTab === tab ? "bg-amber-dim text-amber" : "text-ink-2 hover:bg-raised hover:text-ink")}
           >
             {t(`workbench.sidebar.${tab}`)}
           </button>
@@ -116,15 +128,21 @@ export default function ExplorerSidebar() {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {bench.sidebarTab === "explorer" ? (
           <>
-            <label className="block border-b border-line px-2 py-1.5 text-[12px] text-ink-2">{t("workbench.sidebar.filter")}
+            <label className="block shrink-0 border-b border-line px-2 py-1.5 text-[12px] text-ink-2">{t("workbench.sidebar.filter")}
               <input className="search-field mt-1 w-full border border-line bg-page px-2 py-1 font-mono text-[12px] text-ink outline-none" data-testid="explorer-filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
             </label>
-            <p className="truncate px-2 py-1 font-mono text-[11px] text-ink-3" data-testid="explorer-root">{root ? baseName(root) : t("workbench.sidebar.noRoot")}</p>
-            {indexText ? <p className="px-2 pb-1 font-mono text-[11px] text-ink-3" data-testid="explorer-index">{indexText}</p> : null}
             <div className="min-h-0 flex-1 overflow-auto pb-2" data-testid="explorer-tree">
+              {root ? (
+                <p className={cn(wrap, "break-all px-2 py-1 font-mono text-[11px] leading-4 text-ink-3")} data-testid="explorer-root" title={root}>{root}</p>
+              ) : (
+                <PanelEmpty testId="explorer-root" title={t("workbench.empty.rootTitle")} body={t("workbench.empty.rootBody")} action={setRootAction} />
+              )}
+              {indexText ? <p className={cn(wrap, "px-2 pb-1 font-mono text-[11px] leading-4 text-ink-3")} data-testid="explorer-index">{indexText}</p> : null}
               {visible.length ? visible.map((node) => (
                 <FileButton key={node.path} node={node} depth={0} onOpen={(path) => { bench.openFileTab(path); navigate("/code"); }} />
-              )) : <p className="px-2 text-[12px] text-ink-3">{query ? t("workbench.sidebar.empty") : t("workbench.sidebar.noFiles")}</p>}
+              )) : query ? <p className={cn(wrap, "px-2 text-[12px] leading-4 text-ink-3")}>{t("workbench.sidebar.empty")}</p> : root ? (
+                <PanelEmpty title={t("workbench.empty.filesTitle")} body={t("workbench.empty.filesBody")} action={setRootAction} />
+              ) : null}
             </div>
           </>
         ) : null}
@@ -134,8 +152,7 @@ export default function ExplorerSidebar() {
             <div className="flex justify-end px-2 pt-1">
               <button type="button" className="font-mono text-[11px] text-ink-3 hover:text-ink" onClick={loadTree}>{t("workbench.sidebar.refresh")}</button>
             </div>
-            <GitSummary git={git} />
-            <button type="button" className="mx-2 mt-2 cursor-pointer text-[12px] text-amber" onClick={() => { bench.setPerspective("workbench"); navigate("/code"); }}>{t("workbench.sidebar.openCode")}</button>
+            <GitSummary git={git} root={root} onOpenCode={openCode} />
           </div>
         ) : null}
         {bench.sidebarTab === "knowledge" ? (
@@ -144,35 +161,61 @@ export default function ExplorerSidebar() {
               <input type="checkbox" data-testid="explorer-rag-toggle" checked={rag} onChange={() => void toggleRag()} />
               {t("workbench.agents.rag")}
             </label>
-            <p className="mt-1 text-[12px] leading-4 text-ink-3">{t("workbench.sidebar.ragHint")}</p>
-            <h3 className="mt-3 text-[12px] font-medium text-ink">{t("workbench.sidebar.documents")}</h3>
-            {docs.length ? docs.map((doc) => <p key={doc.id} className="truncate font-mono text-[12px] text-ink-2">{doc.title}</p>) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noDocs")}</p>}
-            <h3 className="mt-3 text-[12px] font-medium text-ink">{t("workbench.sidebar.memory")}</h3>
-            {memory.length ? memory.map((item) => <p key={item.id} className="truncate font-mono text-[12px] text-ink-2">{item.title}</p>) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noDocs")}</p>}
-            <button type="button" className="mt-3 text-[12px] text-amber" onClick={() => { bench.setPerspective("workbench"); navigate("/knowledge"); }}>{t("nav.knowledge")}</button>
+            <p className={cn(wrap, "mt-1 text-[12px] leading-4 text-ink-3")}>{t("workbench.sidebar.ragHint")}</p>
+            {!docs.length && !memory.length ? (
+              <PanelEmpty
+                testId="knowledge-empty"
+                title={t("workbench.empty.knowledgeTitle")}
+                body={t("workbench.empty.knowledgeBody")}
+                action={<button type="button" className={panelAction} onClick={() => { bench.setPerspective("workbench"); navigate("/knowledge"); }}>{t("workbench.empty.openKnowledge")}</button>}
+              />
+            ) : (
+              <>
+                <h3 className="mt-3 text-[12px] font-medium text-ink">{t("workbench.sidebar.documents")}</h3>
+                {docs.length ? docs.map((doc) => <p key={doc.id} className={cn(wrap, "font-mono text-[12px] leading-4 text-ink-2")}>{doc.title}</p>) : <p className={cn(wrap, "text-[12px] leading-4 text-ink-3")}>{t("workbench.sidebar.noDocs")}</p>}
+                <h3 className="mt-3 text-[12px] font-medium text-ink">{t("workbench.sidebar.memory")}</h3>
+                {memory.length ? memory.map((item) => <p key={item.id} className={cn(wrap, "font-mono text-[12px] leading-4 text-ink-2")}>{item.title}</p>) : <p className={cn(wrap, "text-[12px] leading-4 text-ink-3")}>{t("workbench.sidebar.noDocs")}</p>}
+                <button type="button" className={cn(wrap, "mt-3 text-left text-[12px] text-amber")} onClick={() => { bench.setPerspective("workbench"); navigate("/knowledge"); }}>{t("nav.knowledge")}</button>
+              </>
+            )}
           </div>
         ) : null}
         {bench.sidebarTab === "policies" ? (
           <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
-            <h3 className="text-[12px] font-medium text-ink">{t("workbench.sidebar.approvals")}</h3>
-            {approvals.length ? approvals.slice(0, 12).map((item) => (
-              <p key={item.id} className="mt-1 font-mono text-[12px] text-ink-2">{item.status} {item.action}</p>
-            )) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noneApprovals")}</p>}
-            <button type="button" className="mt-3 text-[12px] text-amber" onClick={() => { bench.setPerspective("workbench"); navigate("/security"); }}>{t("workbench.sidebar.openSecurity")}</button>
+            {approvals.length ? (
+              <>
+                <h3 className="text-[12px] font-medium text-ink">{t("workbench.sidebar.approvals")}</h3>
+                {approvals.slice(0, 12).map((item) => (
+                  <p key={item.id} className={cn(wrap, "mt-1 font-mono text-[12px] leading-4 text-ink-2")}>{item.status} {item.action}</p>
+                ))}
+                <button type="button" className={cn(wrap, "mt-3 text-left text-[12px] text-amber")} onClick={() => { bench.setPerspective("workbench"); navigate("/security"); }}>{t("workbench.sidebar.openSecurity")}</button>
+              </>
+            ) : (
+              <PanelEmpty
+                testId="policy-empty"
+                title={t("workbench.empty.policyTitle")}
+                body={t("workbench.empty.policyBody")}
+                action={<button type="button" className={panelAction} onClick={() => { bench.setPerspective("workbench"); navigate("/security"); }}>{t("workbench.empty.openSecurity")}</button>}
+              />
+            )}
           </div>
         ) : null}
       </div>
       <div className="shrink-0 border-t border-line">
-        <button type="button" className="flex h-7 w-full items-center px-2 text-left font-mono text-[10px] tracking-widest text-ink-3 hover:bg-raised hover:text-ink" aria-expanded={outlineOpen} onClick={() => setOutlineOpen((open) => !open)}>{t("workbench.sidebar.outline")}</button>
+        <button type="button" className={cn(wrap, "flex min-h-7 w-full items-center px-2 py-1.5 text-left font-mono text-[10px] leading-4 tracking-widest text-ink-3 hover:bg-raised hover:text-ink")} aria-expanded={outlineOpen} onClick={() => setOutlineOpen((open) => !open)}>{t("workbench.sidebar.outline")}</button>
         {outlineOpen ? (
-          <div className="max-h-28 overflow-auto px-2 pb-2">
-            {bench.outline.lines.length ? bench.outline.lines.map((line) => <p key={line} className="truncate font-mono text-[11px] text-ink-2">{line}</p>) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noOutline")}</p>}
+          <div className={cn("overflow-auto px-2 pb-2", bench.outline.lines.length && "max-h-40")}>
+            {bench.outline.lines.length ? bench.outline.lines.map((line) => <p key={line} className={cn(wrap, "font-mono text-[11px] leading-4 text-ink-2")}>{line}</p>) : (
+              <PanelEmpty title={t("workbench.empty.outlineTitle")} body={t("workbench.empty.outlineBody")} action={<button type="button" className={panelAction} onClick={openCode}>{t("workbench.empty.openCode")}</button>} />
+            )}
           </div>
         ) : null}
-        <button type="button" className="flex h-7 w-full items-center border-t border-line px-2 text-left font-mono text-[10px] tracking-widest text-ink-3 hover:bg-raised hover:text-ink" aria-expanded={traceOpen} onClick={() => setTraceOpen((open) => !open)}>{t("workbench.sidebar.timeline")}</button>
+        <button type="button" className={cn(wrap, "flex min-h-7 w-full items-center border-t border-line px-2 py-1.5 text-left font-mono text-[10px] leading-4 tracking-widest text-ink-3 hover:bg-raised hover:text-ink")} aria-expanded={traceOpen} onClick={() => setTraceOpen((open) => !open)}>{t("workbench.sidebar.timeline")}</button>
         {traceOpen ? (
-          <div className="max-h-28 overflow-auto px-2 pb-2">
-            {trace.length ? trace.map((line, index) => <p key={`${line.time}-${index}`} className="truncate font-mono text-[11px] text-ink-2">{line.time} {line.message}</p>) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noTrace")}</p>}
+          <div className={cn("overflow-auto px-2 pb-2", trace.length && "max-h-40")}>
+            {trace.length ? trace.map((line, index) => <p key={`${line.time}-${index}`} className={cn(wrap, "break-all font-mono text-[11px] leading-4 text-ink-2")}>{line.time} {line.message}</p>) : (
+              <PanelEmpty title={t("workbench.empty.traceTitle")} body={t("workbench.empty.traceBody")} />
+            )}
           </div>
         ) : null}
       </div>
@@ -185,13 +228,13 @@ function FileButton({ node, depth, onOpen }: { node: TreeNode; depth: number; on
   if (node.kind === "dir") {
     return (
       <div>
-        <p className="truncate py-0.5 font-mono text-[12px] text-ink-3" style={pad}>{node.name}</p>
+        <p className="whitespace-normal break-words py-0.5 font-mono text-[12px] leading-4 text-ink-3" style={pad}>{node.name}</p>
         {node.children.map((child) => <FileButton key={child.path} node={child} depth={depth + 1} onOpen={onOpen} />)}
       </div>
     );
   }
   return (
-    <button type="button" className="block w-full cursor-pointer truncate py-0.5 text-left font-mono text-[12px] text-ink hover:bg-raised" style={pad} onClick={() => onOpen(node.path)}>{node.name}</button>
+    <button type="button" className="block w-full cursor-pointer whitespace-normal break-words py-0.5 text-left font-mono text-[12px] leading-4 text-ink hover:bg-raised" style={pad} title={node.path} onClick={() => onOpen(node.path)}>{node.name}</button>
   );
 }
 
@@ -250,18 +293,18 @@ function GlobalSearch({ onOpen }: { onOpen: (path: string) => void }) {
         <span className="mt-1 block font-mono text-[10px] text-ink-3" data-testid="sidebar-search-shortcut">{t("shell.paletteHint", { shortcut: formatShortcut(i18n.language, CHORDS.palette) })}</span>
       </label>
       <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
-        {needle.length < 2 ? <p className="text-[12px] text-ink-3">{t("workbench.sidebar.searchPrompt")}</p> : null}
+        {needle.length < 2 ? <PanelEmpty testId="search-empty" title={t("workbench.empty.searchTitle")} body={t("workbench.empty.searchBody")} /> : null}
         {busy ? <p className="text-[12px] text-ink-3">{t("workbench.sidebar.searching")}</p> : null}
         {failed ? <p role="alert" className="text-[12px] text-err">{t("workbench.sidebar.searchFailed")}</p> : null}
         {needle.length >= 2 && !busy ? (
           <>
             <h3 className="text-[12px] font-medium text-ink">{t("workbench.sidebar.files")}</h3>
             {hits.length ? hits.map((hit) => (
-              <button key={hit.path} type="button" className="mt-1 block w-full truncate text-left font-mono text-[12px] text-ink hover:bg-raised" onClick={() => onOpen(hit.path)}>{hit.path}</button>
+              <button key={hit.path} type="button" className="mt-1 block w-full whitespace-normal break-all text-left font-mono text-[12px] leading-4 text-ink hover:bg-raised" onClick={() => onOpen(hit.path)}>{hit.path}</button>
             )) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.empty")}</p>}
             <h3 className="mt-3 text-[12px] font-medium text-ink">{t("workbench.sidebar.documents")}</h3>
             {knowledge.length ? knowledge.map((item) => (
-              <button key={item.id} type="button" className="mt-1 block w-full truncate text-left font-mono text-[12px] text-ink-2 hover:bg-raised" onClick={() => navigate("/knowledge")}>{item.title}</button>
+              <button key={item.id} type="button" className="mt-1 block w-full whitespace-normal break-words text-left font-mono text-[12px] leading-4 text-ink-2 hover:bg-raised" onClick={() => navigate("/knowledge")}>{item.title}</button>
             )) : <p className="text-[12px] text-ink-3">{t("workbench.sidebar.noDocs")}</p>}
           </>
         ) : null}
@@ -270,14 +313,22 @@ function GlobalSearch({ onOpen }: { onOpen: (path: string) => void }) {
   );
 }
 
-function GitSummary({ git }: { git: GitView }) {
+function GitSummary({ git, root, onOpenCode }: { git: GitView; root: string; onOpenCode: () => void }) {
   const { t } = useTranslation();
-  if (!git.available) return <p className="px-2 text-[12px] text-ink-3">{git.error || t("code.noGit")}</p>;
+  const open = <button type="button" className={panelAction} onClick={onOpenCode}>{root ? t("workbench.empty.openCode") : t("workbench.empty.setRoot")}</button>;
+  if (!root) {
+    return <PanelEmpty testId="git-empty" title={t("workbench.empty.rootTitle")} body={t("workbench.empty.gitRootBody")} action={open} />;
+  }
+  if (!git.available) {
+    return <PanelEmpty testId="git-empty" title={t("workbench.empty.gitMissingTitle")} body={git.error || t("workbench.empty.gitMissingBody")} action={open} />;
+  }
   return (
     <div className="px-2">
-      <p className="font-mono text-[12px] text-ink">{t("code.branch", { branch: git.branch || "—" })}</p>
-      {!git.files.length ? <p className="text-[12px] text-ink-3">{t("code.clean")}</p> : git.files.slice(0, 12).map((file) => (
-        <p key={file.path} className="truncate font-mono text-[12px] text-ink-2">{file.status} {file.path}</p>
+      <p className="whitespace-normal break-words font-mono text-[12px] leading-4 text-ink">{t("code.branch", { branch: git.branch || "—" })}</p>
+      {!git.files.length ? (
+        <PanelEmpty testId="git-empty" className="mx-0" title={t("workbench.empty.gitCleanTitle")} body={t("workbench.empty.gitCleanBody")} action={open} />
+      ) : git.files.slice(0, 12).map((file) => (
+        <p key={file.path} className="whitespace-normal break-all font-mono text-[12px] leading-4 text-ink-2">{file.status} {file.path}</p>
       ))}
     </div>
   );

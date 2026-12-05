@@ -11,6 +11,7 @@ import { parseGitView } from "@/components/nova/GitPanel";
 import { getLastActiveChatId } from "@/lib/chat-drafts";
 import { useWorkbench, type Harness } from "@/lib/workbench";
 import { clockNow } from "@/lib/workbench-format";
+import PanelEmpty, { panelAction } from "@/components/nova/workbench/PanelEmpty";
 import { cn } from "@/lib/utils";
 
 interface ChatItem { id: string; name: string }
@@ -232,8 +233,8 @@ export default function AgentPanel() {
         </label>
       ) : null}
       <div className={cn("min-h-0 flex-1 overflow-hidden", split && "grid grid-cols-2")}>
-        <MessageList label={t("workbench.agents.stream")} messages={messages} empty={t("workbench.agents.empty")} harness={bench.harness} policy={bench.policyLevel} model={runtime?.snapshot?.model?.label ?? ""} />
-        {split ? <MessageList label={t("workbench.agents.pickSecond")} messages={secondMessages} empty={t("workbench.agents.empty")} harness={bench.harness} policy={bench.policyLevel} model={runtime?.snapshot?.model?.label ?? ""} /> : null}
+        <MessageList label={t("workbench.agents.stream")} messages={messages} harness={bench.harness} policy={bench.policyLevel} model={runtime?.snapshot?.model?.label ?? ""} onNewThread={() => void createThread()} />
+        {split ? <MessageList label={t("workbench.agents.pickSecond")} messages={secondMessages} harness={bench.harness} policy={bench.policyLevel} model={runtime?.snapshot?.model?.label ?? ""} /> : null}
       </div>
       {error ? <p role="alert" className="px-2 text-[12px] text-err">{error}</p> : null}
       {bench.harness === "plan" ? <p className="px-2 text-[11px] leading-4 text-ink-3">{t("workbench.agents.planNote")}</p> : null}
@@ -259,12 +260,19 @@ export default function AgentPanel() {
           </label>
         </div>
         {picker ? (
-          <div className="mb-1 max-h-36 overflow-auto border border-line bg-page p-1" data-testid="context-menu">
+          <div className="mb-1 max-h-64 overflow-auto border border-line bg-page p-1" data-testid="context-menu">
             <ContextGroup title={t("workbench.agents.files")} items={files} onPick={(path) => void addContext(path)} />
             <ContextGroup title={t("workbench.agents.folders")} items={folders} onPick={(path) => void addContext(path)} />
             <ContextGroup title={t("workbench.agents.diffs")} items={diffs} onPick={(path) => void addContext(path)} />
             <button type="button" className="block w-full px-1 py-1 text-left text-[12px] text-ink-2 hover:bg-raised" onClick={() => { setPicker(false); void toggleRag(); }}>{t("workbench.agents.knowledge")}</button>
-            {!files.length && !folders.length && !diffs.length ? <p className="px-1 text-[12px] text-ink-3">{t("workbench.agents.contextEmpty")}</p> : null}
+            {!files.length && !folders.length && !diffs.length ? (
+              <PanelEmpty
+                testId="context-empty"
+                title={t("workbench.empty.contextTitle")}
+                body={t("workbench.empty.contextBody")}
+                action={<button type="button" className={panelAction} onClick={() => navigate("/code")}>{t("workbench.empty.setRoot")}</button>}
+              />
+            ) : null}
           </div>
         ) : null}
         {paths.length ? <p className="mb-1 truncate font-mono text-[10px] text-ink-3">{t("workbench.agents.tokens", { tokens: paths.length, budget: paths.length })}</p> : null}
@@ -291,24 +299,31 @@ function ContextGroup({ title, items, onPick }: { title: string; items: string[]
   return (
     <div className="mb-1">
       <p className="px-1 font-mono text-[10px] uppercase tracking-widest text-ink-3">{title}</p>
-      {items.map((item) => <button key={item} type="button" className="block w-full truncate px-1 py-0.5 text-left font-mono text-[12px] text-ink hover:bg-raised" onClick={() => onPick(item)}>{item}</button>)}
+      {items.map((item) => <button key={item} type="button" className="block w-full whitespace-normal break-all px-1 py-0.5 text-left font-mono text-[12px] leading-4 text-ink hover:bg-raised" onClick={() => onPick(item)}>{item}</button>)}
     </div>
   );
 }
 
-function MessageList({ label, messages, empty, harness, policy, model }: {
+function MessageList({ label, messages, harness, policy, model, onNewThread }: {
   label: string;
   messages: StreamMessage[];
-  empty: string;
   harness: Harness;
   policy: "ask" | "read";
   model: string;
+  onNewThread?: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="min-h-0 overflow-auto border-line px-2 py-2" aria-label={label}>
-      <p className="font-mono text-[10px] uppercase tracking-widest text-ink-3">{label}</p>
-      {!messages.length ? <p className="mt-2 text-[12px] text-ink-3">{empty}</p> : messages.map((message, index) => (
+      <p className="whitespace-normal break-words font-mono text-[10px] uppercase leading-4 tracking-widest text-ink-3">{label}</p>
+      {!messages.length ? (
+        <PanelEmpty
+          testId={onNewThread ? "thread-empty" : "thread-empty-second"}
+          title={t("workbench.empty.threadTitle")}
+          body={t("workbench.empty.threadBody")}
+          action={onNewThread ? <button type="button" className={panelAction} onClick={onNewThread}>{t("workbench.empty.newThread")}</button> : undefined}
+        />
+      ) : messages.map((message, index) => (
         <article key={`${message.at}-${index}`} className="mt-4">
           <p className="font-mono text-[10px] text-ink-3">{message.role} · {message.at}</p>
           <p className="whitespace-pre-wrap text-[13px] leading-5 text-ink">{message.text}</p>

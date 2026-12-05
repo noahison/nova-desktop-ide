@@ -5,7 +5,7 @@ import { btn } from "@/components/nova/primitives";
 import { ApiError, apiGet, apiPost } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { createMicrophoneCapture, type PcmCapture } from "@/lib/local-capture";
-import { composeDictation, createWebSpeechSession, DictationSession, type DictationPhase } from "@/lib/speech-dictation";
+import { composeDictation, createWebSpeechSession, deadline, DictationSession, LOCAL_TRANSCRIBE_WAIT_MS, type DictationPhase } from "@/lib/speech-dictation";
 import i18n, { speechLocale } from "@/lib/i18n";
 
 const ENGINE_ISSUES = new Set(["missing_binary", "missing_model", "invalid_override", "removed"]);
@@ -16,6 +16,8 @@ const LOCAL_FAILURES: Record<string, { code: string; fallback: boolean }> = {
   model_invalid: { code: "model-invalid", fallback: true },
   busy: { code: "local-busy", fallback: false },
   storage: { code: "storage", fallback: false },
+  dictation_timeout: { code: "dictation-timeout", fallback: false },
+  transcription_failed: { code: "transcription-failed", fallback: false },
 };
 
 export default function DictationButton({
@@ -79,7 +81,7 @@ export default function DictationButton({
     if (mounted.current) setPhase("listening");
     try {
       const audio = await capture?.stop();
-      const result = audio?.audioBase64 ? await apiPost<{ text?: string }>("/dictation/transcribe", { audioBase64: audio.audioBase64, sampleRate: 16000 }) : { text: "" };
+      const result = audio?.audioBase64 ? await deadline(apiPost<{ text?: string }>("/dictation/transcribe", { audioBase64: audio.audioBase64, sampleRate: 16000 }), LOCAL_TRANSCRIBE_WAIT_MS, () => new ApiError(504, { code: "dictation_timeout", error: i18n.t("dictation.errors.dictation-timeout") })) : { text: "" };
       const text = result.text?.trim() ?? "";
       if (!text) { if (mounted.current) { setPhase("inactive"); setForeignError(""); setErrorCode("no-speech"); } return; }
       const field = options.current.fieldRef.current;

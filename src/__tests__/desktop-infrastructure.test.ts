@@ -122,7 +122,8 @@ describe("local whisper diagnostics", () => {
   it("classifies whisper.cpp failures", () => {
     expect(classifyWhisperExit("whisper_init_from_file: failed to load model", false)).toMatchObject({ code: "model_invalid" });
     expect(classifyWhisperExit("", true).message).toContain("zu lang");
-    expect(classifyWhisperExit("segfault", false)).toMatchObject({ code: "failed" });
+    expect(classifyWhisperExit("segfault", false)).toMatchObject({ code: "transcription_failed" });
+    expect(classifyWhisperExit("The specified module could not be found: SDL2.dll", false).message).toMatch(/SDL2 oder ggml/);
   });
 });
 

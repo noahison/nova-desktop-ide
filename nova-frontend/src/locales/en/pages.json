@@ -377,6 +377,7 @@
     "library": "Project library",
     "openFolder": "Open folder",
     "workspace": "Workspace folder",
+    "hint": "Details",
     "workspaceHint": "Absolute path to your project. Nothing outside this folder is read or written. node_modules, .git, and .gitignore entries stay out. Commands run without a shell and only inside this folder.",
     "saveWorkspace": "Use folder",
     "newFile": "New file",

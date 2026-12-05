@@ -68,13 +68,18 @@ const ISSUE_REASONS: Record<WhisperIssue, string> = {
 const MODEL_FILES = ["ggml-tiny-q5_1.bin", "ggml-tiny.bin", "ggml-base-q5_1.bin", "ggml-small.bin"];
 const WINDOWS_BINARIES = ["whisper-cli.exe", "main.exe"];
 const UNIX_BINARIES = ["whisper-cli", "main"];
-const TRANSCRIBE_TIMEOUT_MS = 30_000;
+/** A stuck whisper-cli (SDL2 init, ggml load) must not hold the overlay open. */
+export const TRANSCRIBE_TIMEOUT_MS = 15_000;
+/** If the process exits but its pipes never close, return with the output already received. */
+const EXIT_GRACE_MS = 1_000;
 const MAX_STDOUT_CHARS = 20_000;
 const MAX_STDERR_CHARS = 4_000;
 /** whisper.cpp diagnostics for a missing, truncated or incompatible ggml model. */
 const MODEL_FAILURE = /failed to load model|invalid model|bad magic|not a valid|failed to initialize whisper context/i;
+/** Loader and runtime failures that mean whisper-cli will not produce a transcript. */
+const DLL_FAILURE = /SDL2\.dll|sdl2\.dll|ggml[-a-z0-9_]*\.dll|specified module could not be found|could not be located in the dynamic link library|failed to load (?:the )?(?:shared )?(?:library|dll)|SDL_Init failed/i;
 
-export type LocalDictationCode = "not_configured" | "invalid_audio" | "failed" | "model_invalid" | "storage";
+export type LocalDictationCode = "not_configured" | "invalid_audio" | "failed" | "model_invalid" | "storage" | "dictation_timeout" | "transcription_failed";
 
 export class LocalDictationError extends Error {
   readonly code: LocalDictationCode;
@@ -249,11 +254,24 @@ export function createLocalTranscriber(options: { env: NodeJS.ProcessEnv; modelD
   return new WhisperCppTranscriber(setup.paths, options.run, options.exists);
 }
 
-/** Maps a non-zero whisper.cpp exit to a user-facing error; stderr is inspected but never shown. */
+/** A model or DLL failure visible on stderr. Undefined when the text is only a warning. */
+function fatalWhisperStderr(stderr: string): LocalDictationError | undefined {
+  if (MODEL_FAILURE.test(stderr)) return new LocalDictationError("model_invalid", "Die Whisper-Modelldatei ist beschädigt oder passt nicht zu diesem Programm.");
+  if (DLL_FAILURE.test(stderr)) return new LocalDictationError("transcription_failed", "Die lokale Transkription wurde durch eine fehlende oder blockierende Bibliothek (SDL2 oder ggml) abgebrochen.");
+  return undefined;
+}
+
+/** Maps a non-zero whisper.cpp exit to a user-facing error. Raw stderr is logged, never returned. */
 export function classifyWhisperExit(stderr: string, outputOverflow: boolean): LocalDictationError {
   if (outputOverflow) return new LocalDictationError("failed", "Die Aufnahme ist zu lang für die lokale Transkription.");
-  if (MODEL_FAILURE.test(stderr)) return new LocalDictationError("model_invalid", "Die Whisper-Modelldatei ist beschädigt oder passt nicht zu diesem Programm.");
-  return new LocalDictationError("failed", "Die lokale Transkription ist fehlgeschlagen.");
+  return fatalWhisperStderr(stderr) ?? new LocalDictationError("transcription_failed", "Die lokale Transkription ist fehlgeschlagen.");
+}
+
+function logWhisperDiagnostic(reason: string, stderr: string): void {
+  try {
+    const snippet = stderr.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(-400);
+    console.error(snippet ? `[dictation] ${reason}: ${snippet}` : `[dictation] ${reason}`);
+  } catch { /* a broken log pipe must not keep the overlay open */ }
 }
 
 function spawnFailure(error: NodeJS.ErrnoException): LocalDictationError {
@@ -262,21 +280,78 @@ function spawnFailure(error: NodeJS.ErrnoException): LocalDictationError {
   return new LocalDictationError("failed", "Das lokale Whisper-Programm konnte nicht gestartet werden.");
 }
 
+type WhisperStdio = { on(event: "data", listener: (chunk: Buffer) => void): void; destroy?: () => void } | null;
+
+export type WhisperChild = {
+  pid?: number;
+  stdout: WhisperStdio;
+  stderr: WhisperStdio;
+  kill: (signal?: NodeJS.Signals | number) => boolean;
+  on(event: "error", listener: (error: NodeJS.ErrnoException) => void): void;
+  on(event: "exit", listener: (code: number | null) => void): void;
+  on(event: "close", listener: (code: number | null) => void): void;
+};
+
+export type WhisperSpawn = (
+  bin: string,
+  args: readonly string[],
+  options: { cwd: string; shell: false; windowsHide: true; stdio: ["ignore", "pipe", "pipe"] },
+) => WhisperChild;
+
+export type WhisperRunOptions = {
+  timeoutMs?: number;
+  /** Test double. Production uses `node:child_process` spawn and may kill the process tree. */
+  spawnProcess?: WhisperSpawn;
+};
+
+/** Writes the WAV, flushes it, and closes the handle before whisper-cli is allowed to open it. */
 function writeTemporaryWav(wav: Buffer): { dir: string; wavPath: string } {
   let dir = "";
+  let handle: number | undefined;
   try {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-"));
     const wavPath = path.join(dir, "speech.wav");
-    fs.writeFileSync(wavPath, wav);
+    handle = fs.openSync(wavPath, "w");
+    let offset = 0;
+    while (offset < wav.length) {
+      const written = fs.writeSync(handle, wav, offset, wav.length - offset);
+      if (written <= 0) throw new Error("short write");
+      offset += written;
+    }
+    fs.fsyncSync(handle);
+    fs.closeSync(handle);
+    handle = undefined;
+    if (fs.statSync(wavPath).size !== wav.length) throw new Error("incomplete wav");
     return { dir, wavPath };
-  } catch {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (handle !== undefined) {
+      try { fs.closeSync(handle); } catch { /* the handle may already be closed */ }
+    }
+    if (dir) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp cleanup is best-effort */ }
+    }
+    if (error instanceof LocalDictationError) throw error;
     throw new LocalDictationError("storage", "Die Aufnahme konnte nicht zwischengespeichert werden. Bitte freien Speicherplatz prüfen.");
   }
 }
 
-export async function runWhisperCpp(request: WhisperProcessRequest): Promise<string> {
+function stopWhisperProcess(child: WhisperChild, killTree: boolean): void {
+  try { child.kill(); } catch { /* the process may already be gone */ }
+  try { child.stdout?.destroy?.(); } catch { /* the pipe may already be closed */ }
+  try { child.stderr?.destroy?.(); } catch { /* the pipe may already be closed */ }
+  if (!killTree || process.platform !== "win32" || typeof child.pid !== "number") return;
+  try {
+    const killer = spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { windowsHide: true, stdio: "ignore" });
+    killer.unref();
+    killer.on("error", () => undefined);
+  } catch { /* taskkill is only a backstop for a stuck loader */ }
+}
+
+export async function runWhisperCpp(request: WhisperProcessRequest, options: WhisperRunOptions = {}): Promise<string> {
   if (!isOfflineModelPath(request.bin) || !isOfflineModelPath(request.model)) throw new LocalDictationError("not_configured", NOT_CONFIGURED);
+  const timeoutMs = options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
+  const spawnProcess: WhisperSpawn = options.spawnProcess ?? (spawn as unknown as WhisperSpawn);
+  const killTree = options.spawnProcess === undefined;
   const { dir, wavPath } = writeTemporaryWav(request.wav);
   try {
     return await new Promise<string>((resolve, reject) => {
@@ -284,23 +359,68 @@ export async function runWhisperCpp(request: WhisperProcessRequest): Promise<str
       let stderr = "";
       let overflow = false;
       let settled = false;
+      let exitCode: number | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let exitTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (error?: LocalDictationError, text?: string) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        if (error) reject(error);
-        else resolve(text ?? "");
+        if (exitTimer) clearTimeout(exitTimer);
+        if (error) {
+          logWhisperDiagnostic(error.code === "dictation_timeout"
+            ? "whisper-cli produced no transcript before the timeout; the process was stopped (SDL2 or ggml often block without stderr)"
+            : "whisper-cli failed", stderr);
+          reject(error);
+        } else resolve(text ?? "");
       };
-      const child = spawn(request.bin, whisperCppArguments(request.model, wavPath), { cwd: path.dirname(request.bin), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-      timer = setTimeout(() => { child.kill(); finish(new LocalDictationError("failed", "Die lokale Transkription hat zu lange gedauert.")); }, TRANSCRIBE_TIMEOUT_MS);
+      let child: WhisperChild;
+      try {
+        child = spawnProcess(request.bin, whisperCppArguments(request.model, wavPath), { cwd: path.dirname(request.bin), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (error) {
+        finish(spawnFailure(error as NodeJS.ErrnoException));
+        return;
+      }
+      const failFromStderr = (): boolean => {
+        const fatal = fatalWhisperStderr(stderr);
+        if (!fatal) return false;
+        stopWhisperProcess(child, killTree);
+        finish(fatal);
+        return true;
+      };
+      timer = setTimeout(() => {
+        stopWhisperProcess(child, killTree);
+        finish(new LocalDictationError("dictation_timeout", "Die lokale Transkription hat zu lange gedauert."));
+      }, timeoutMs);
+      if (!child.stdout || !child.stderr) {
+        stopWhisperProcess(child, killTree);
+        finish(new LocalDictationError("transcription_failed", "Die lokale Transkription ist fehlgeschlagen."));
+        return;
+      }
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
-        if (stdout.length > MAX_STDOUT_CHARS) { overflow = true; child.kill(); }
+        if (stdout.length > MAX_STDOUT_CHARS) {
+          overflow = true;
+          stopWhisperProcess(child, killTree);
+        }
       });
-      child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS); });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
+        failFromStderr();
+      });
       child.on("error", (error: NodeJS.ErrnoException) => finish(spawnFailure(error)));
-      child.on("close", (code) => finish(code === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout));
+      child.on("exit", (code) => {
+        exitCode = code;
+        if (settled) return;
+        exitTimer = setTimeout(() => {
+          stopWhisperProcess(child, false);
+          finish(exitCode === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout);
+        }, EXIT_GRACE_MS);
+      });
+      child.on("close", (code) => {
+        const status = code ?? exitCode;
+        finish(status === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout);
+      });
     });
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* the OS cleans its temp directory */ }

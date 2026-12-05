@@ -185,6 +185,9 @@ function WorkspaceRagSetting() {
   );
 }
 
+const SETTINGS_CATEGORIES = ["general", "appearance", "agents", "models", "voice", "git", "browser", "rag", "security"] as const;
+type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
+
 function SettingsView() {
   const { t } = useTranslation();
   const { isPro } = useMode();
@@ -210,12 +213,13 @@ function SettingsView() {
   const [policyLevel, setPolicyLevel] = useState<PolicyLevel>("ask");
   const [contextLimit, setContextLimit] = useState(100);
   const bench = shared ?? { harness, setHarness, continueAgents, setContinueAgents, policyLevel, setPolicyLevel, contextLimit, setContextLimit };
+  const panelRef = useRef<HTMLDivElement>(null);
   const [settingsQuery, setSettingsQuery] = useState("");
-  const [category, setCategory] = useState("general");
-  function jump(id: string) {
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>("general");
+  function selectCategory(id: SettingsCategory) {
     setSettingsQuery("");
-    setCategory(id);
-    window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+    setActiveCategory(id);
+    if (panelRef.current) panelRef.current.scrollTop = 0;
   }
   useEffect(() => {
     const remote = configQuery.data;
@@ -262,22 +266,23 @@ function SettingsView() {
     } catch (error) { setMessage(errorText(error) || t("settings.saveFailed")); }
     finally { setSaving(false); }
   }
-  const provider = config?.baseURL.includes("api.anthropic.com") ? "Anthropic" : config?.baseURL.startsWith("https://openrouter.ai/") ? "OpenRouter" : config?.baseURL.startsWith("https://api.openai.com/") ? "OpenAI" : t("settings.configured");
+  const baseURL = config?.baseURL ?? "";
+  const provider = baseURL.includes("api.anthropic.com") ? "Anthropic" : baseURL.startsWith("https://openrouter.ai/") ? "OpenRouter" : baseURL.startsWith("https://api.openai.com/") ? "OpenAI" : t("settings.configured");
   const presetName = preset === "openrouter" ? "OpenRouter" : preset === "anthropic" ? "Anthropic" : preset === "custom" ? t("settings.custom") : preset === "openai" ? "OpenAI" : provider;
   return (
     <div className="flex h-full min-h-0 w-full" data-testid="settings-hub">
-      <SettingsNav query={settingsQuery} category={category} onQuery={setSettingsQuery} onJump={jump} />
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <SettingsNav query={settingsQuery} activeCategory={activeCategory} onQuery={setSettingsQuery} onSelect={selectCategory} />
+      <div ref={panelRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <header className="border-b border-line px-4 py-4">
         <h1 className="text-[15px] font-medium text-ink">{t("nav.settings")}</h1>
         <p className="mt-1 text-[13px] leading-5 text-ink-body">{isPro ? t("settings.proDescription") : t("settings.simpleDescription")}</p>
         <button type="button" className={`${btn.ghost} mt-3`} onClick={() => void apiPost("/inference/setup-choice", { choice: "prompt" })}>{t("settings.localSetup")}</button>
         <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("settings.localSetupHint")}</p>
       </header>
-      <Gate id="settings-appearance" query={settingsQuery} keywords={`${t("workbench.settings.appearance")} ${t("workbench.settings.appearanceTitle")} ${t("workbench.settings.appearanceBody")}`}>
+      <Gate id="settings-appearance" category="appearance" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.appearance")} ${t("workbench.settings.appearanceTitle")} ${t("workbench.settings.appearanceBody")}`}>
         <SettingCard title={t("workbench.settings.appearanceTitle")} body={t("workbench.settings.appearanceBody")} />
       </Gate>
-      <Gate id="settings-agents" query={settingsQuery} keywords={`${t("workbench.settings.agents")} ${t("workbench.settings.agentsTitle")} ${t("workbench.settings.continueToggle")} ${t("workbench.settings.customize")}`}>
+      <Gate id="settings-agents" category="agents" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.agents")} ${t("workbench.settings.agentsTitle")} ${t("workbench.settings.continueToggle")} ${t("workbench.settings.customize")}`}>
         <SettingCard title={t("workbench.settings.agentsTitle")} body={t("workbench.settings.agentsBody")}>
           <label className="mt-3 block text-[13px] text-ink-2">{t("workbench.agents.harness")}
             <select className="mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="settings-harness" value={bench.harness} onChange={(event) => bench.setHarness(event.target.value as Harness)}>
@@ -295,11 +300,10 @@ function SettingsView() {
           <a href="#/prompts" className={`${btn.primary} mt-3 inline-flex`} data-testid="open-customize">{t("workbench.settings.customize")}</a>
         </SettingCard>
       </Gate>
-      <Gate id="settings-rag" query={settingsQuery} keywords={`${t("settings.ragTitle")} ${t("settings.ragBody")} ${t("workbench.settings.rag")}`}>
+      <Gate id="settings-rag" category="rag" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("settings.ragTitle")} ${t("settings.ragBody")} ${t("workbench.settings.rag")}`}>
         <WorkspaceRagSetting />
       </Gate>
-      <div className="grid min-[1100px]:grid-cols-2 min-[1100px]:items-start">
-      <Gate id="settings-models" query={settingsQuery} keywords={`${t("workbench.settings.models")} ${t("settings.modelTitle")} ${t("settings.gpuTitle")} ${t("workbench.settings.modelsIntro")} ${t("workbench.settings.limitTitle")}`}>
+      <Gate id="settings-models" category="models" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.models")} ${t("settings.modelTitle")} ${t("settings.gpuTitle")} ${t("workbench.settings.modelsIntro")} ${t("workbench.settings.limitTitle")}`}>
         <p className="px-4 pt-4 text-[13px] leading-5 text-ink-body">{t("workbench.settings.modelsIntro")}</p>
         <LocalGpuSettings />
         <SettingCard title={t("workbench.settings.limitTitle")} body={t("workbench.settings.limitBody")}>
@@ -310,7 +314,7 @@ function SettingsView() {
           <VramNote />
         </SettingCard>
       </Gate>
-      <Gate id="settings-general" query={settingsQuery} keywords={`${t("workbench.settings.general")} ${t("settings.connection")} ${t("settings.provider")} ${t("settings.background")}`}>
+      <Gate id="settings-general" category="general" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.general")} ${t("settings.connection")} ${t("settings.provider")} ${t("settings.background")}`}>
       <div>
       {!isPro ? (
         <>
@@ -399,17 +403,16 @@ function SettingsView() {
       )}
       </div>
       </Gate>
-      </div>
-      <Gate id="settings-voice" query={settingsQuery} keywords={`${t("workbench.settings.voice")} ${t("workbench.settings.voiceTitle")}`}>
+      <Gate id="settings-voice" category="voice" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.voice")} ${t("workbench.settings.voiceTitle")} ${t("workbench.settings.voiceBody")}`}>
         <SettingCard title={t("workbench.settings.voiceTitle")} body={t("workbench.settings.voiceBody")} />
       </Gate>
-      <Gate id="settings-git" query={settingsQuery} keywords={`${t("workbench.settings.git")} ${t("workbench.settings.gitTitle")}`}>
+      <Gate id="settings-git" category="git" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.git")} ${t("workbench.settings.gitTitle")} ${t("workbench.settings.gitBody")}`}>
         <SettingCard title={t("workbench.settings.gitTitle")} body={t("workbench.settings.gitBody")} />
       </Gate>
-      <Gate id="settings-browser" query={settingsQuery} keywords={`${t("workbench.settings.browser")} ${t("workbench.settings.browserTitle")}`}>
+      <Gate id="settings-browser" category="browser" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.browser")} ${t("workbench.settings.browserTitle")} ${t("workbench.settings.browserBody")}`}>
         <SettingCard title={t("workbench.settings.browserTitle")} body={t("workbench.settings.browserBody")} />
       </Gate>
-      <Gate id="settings-security" query={settingsQuery} keywords={`${t("workbench.settings.security")} ${t("workbench.settings.securityTitle")} ${t("workbench.settings.policyAsk")}`}>
+      <Gate id="settings-security" category="security" activeCategory={activeCategory} query={settingsQuery} keywords={`${t("workbench.settings.security")} ${t("workbench.settings.securityTitle")} ${t("workbench.settings.securityBody")} ${t("workbench.settings.policyAsk")}`}>
         <SettingCard title={t("workbench.settings.securityTitle")} body={t("workbench.settings.securityBody")}>
           <label className="mt-3 block text-[13px] text-ink-2">{t("workbench.settings.security")}
             <select className="mt-1.5 w-full border border-line bg-page px-2 py-1.5 font-mono text-[13px] text-ink outline-none" data-testid="settings-policy-level" value={bench.policyLevel} onChange={(event) => bench.setPolicyLevel(event.target.value as PolicyLevel)}>
@@ -424,9 +427,7 @@ function SettingsView() {
   );
 }
 
-const SETTINGS_CATEGORIES = ["general", "appearance", "agents", "models", "voice", "git", "browser", "rag", "security"] as const;
-
-function SettingsNav({ query, category, onQuery, onJump }: { query: string; category: string; onQuery: (value: string) => void; onJump: (id: string) => void }) {
+function SettingsNav({ query, activeCategory, onQuery, onSelect }: { query: string; activeCategory: SettingsCategory; onQuery: (value: string) => void; onSelect: (id: SettingsCategory) => void }) {
   const { t, i18n } = useTranslation();
   const { isPro } = useMode();
   const runtime = useOptionalRuntime();
@@ -437,9 +438,9 @@ function SettingsNav({ query, category, onQuery, onJump }: { query: string; cate
         <input className="search-field mt-1 w-full border border-line bg-page px-2 py-1.5 text-[13px] text-ink outline-none" data-testid="settings-search" value={query} placeholder={t("workbench.settings.searchPlaceholder")} onChange={(event) => onQuery(event.target.value)} />
         <span className="mt-1 block font-mono text-[10px] text-ink-3" data-testid="settings-search-shortcut">{t("shell.paletteHint", { shortcut: formatShortcut(i18n.language, CHORDS.palette) })}</span>
       </label>
-      <nav className="min-h-0 flex-1 overflow-auto px-1">
+      <nav className="min-h-0 flex-1 overflow-auto px-1" role="tablist" aria-label={t("nav.settings")}>
         {SETTINGS_CATEGORIES.map((id) => (
-          <button key={id} type="button" aria-current={category === id ? "true" : undefined} data-testid={`settings-category-${id}`} onClick={() => onJump(`settings-${id}`)} className={`block w-full truncate px-2 py-1.5 text-left text-[13px] ${category === id ? "bg-amber-dim text-amber" : "text-ink-2 hover:bg-raised hover:text-ink"}`}>{t(`workbench.settings.${id}`)}</button>
+          <button key={id} id={`settings-tab-${id}`} type="button" role="tab" aria-selected={activeCategory === id} aria-current={activeCategory === id ? "true" : undefined} aria-controls={`settings-${id}`} data-testid={`settings-category-${id}`} onClick={() => onSelect(id)} className={`block w-full truncate px-2 py-1.5 text-left text-[13px] ${activeCategory === id ? "bg-amber-dim text-amber" : "text-ink-2 hover:bg-raised hover:text-ink"}`}>{t(`workbench.settings.${id}`)}</button>
         ))}
       </nav>
       <p className="border-t border-line px-3 py-2 font-mono text-[10px] leading-4 text-ink-3">{t("workbench.settings.footer", { mode: isPro ? t("shell.pro") : t("shell.simple"), runtime: runtime?.snapshot?.mode ?? t("workbench.settings.runtimeUnknown") })}</p>
@@ -447,10 +448,11 @@ function SettingsNav({ query, category, onQuery, onJump }: { query: string; cate
   );
 }
 
-function Gate({ id, query, keywords, children }: { id: string; query: string; keywords: string; children: ReactNode }) {
+function Gate({ id, category, activeCategory, query, keywords, children }: { id: string; category: SettingsCategory; activeCategory: SettingsCategory; query: string; keywords: string; children: ReactNode }) {
   const needle = query.trim().toLowerCase();
-  const visible = !needle || keywords.toLowerCase().includes(needle);
-  return <section id={id} hidden={!visible}>{children}</section>;
+  const searching = needle.length > 0;
+  if (searching ? !keywords.toLowerCase().includes(needle) : category !== activeCategory) return null;
+  return <section id={id} role={searching ? undefined : "tabpanel"} aria-labelledby={searching ? undefined : `settings-tab-${category}`} data-testid={`settings-section-${category}`}>{children}</section>;
 }
 
 function SettingCard({ title, body, children }: { title: string; body: string; children?: ReactNode }) {

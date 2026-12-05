@@ -58,8 +58,11 @@ function setAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "Local Agent Command Center", submenu: [{ label: copy.data, click: () => { void shell.openPath(app.getPath("userData")); } }, { label: copy.licenses, click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: copy.quit }] }]));
 }
 ipcMain.handle("nova-pick-directory", async (event) => {
-  if (!window || event.sender !== window.webContents) return null;
-  return chooseProjectDirectory(dialog);
+  const host = window;
+  if (!host || event.sender !== host.webContents) return null;
+  return chooseProjectDirectory({
+    showOpenDialog: (options) => dialog.showOpenDialog(host, options),
+  });
 });
 ipcMain.handle("nova-pick-model", async (event) => {
   if (!window || event.sender !== window.webContents) return null;

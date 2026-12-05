@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { btn } from "@/components/nova/primitives";
+import PanelEmpty, { panelAction } from "@/components/nova/workbench/PanelEmpty";
 import { useWorkbench } from "@/lib/workbench";
 import { parseMonitorReadout, parseSchedule, parseWorkflows, type MonitorReadout, type NamedRecord } from "@/lib/workbench-format";
 import BrowserTask from "@/components/nova/workbench/BrowserTask";
@@ -63,13 +64,20 @@ export default function AgentsWindow() {
             <h3 className="text-[13px] font-medium text-ink">{t("workbench.command.workflows")}</h3>
             <button type="button" className="text-[12px] text-sky hover:text-ink" onClick={openStudio}>{t("workbench.command.openStudio")}</button>
           </div>
-          {!flows.length ? <p className="text-[13px] text-ink-3">{t("workbench.command.empty")}</p> : (
+          {!flows.length ? (
+            <PanelEmpty
+              testId="flows-empty"
+              title={t("workbench.empty.flowsTitle")}
+              body={t("workbench.empty.flowsBody")}
+              action={<button type="button" className={panelAction} onClick={openStudio}>{t("workbench.empty.openStudio")}</button>}
+            />
+          ) : (
             <ul>
               {flows.map((flow) => (
                 <li key={flow.id} className="flex items-start justify-between gap-4 py-2">
                   <div className="min-w-0">
-                    <p className="truncate text-[13px] text-ink">{flow.name}</p>
-                    {flow.nodes.length ? <p className="truncate font-mono text-[11px] text-ink-3">{flow.nodes.join("  →  ")}</p> : null}
+                    <p className="whitespace-normal break-words text-[13px] text-ink">{flow.name}</p>
+                    {flow.nodes.length ? <p className="whitespace-normal break-words font-mono text-[11px] leading-4 text-ink-3">{flow.nodes.join("  →  ")}</p> : null}
                   </div>
                   <button type="button" className={btn.ghost} onClick={() => void run(flow)}>{t("workbench.command.run")}</button>
                 </li>

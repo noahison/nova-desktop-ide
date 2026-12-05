@@ -5,7 +5,8 @@ import path from "node:path";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDesktopServer } from "../desktop-server.js";
-import { LocalDictationError, pcm16leToWav, resolveWhisperPaths, UnconfiguredLocalTranscriber, WhisperCppTranscriber, whisperCppArguments, type LocalTranscriptRequest, type LocalTranscriber } from "../desktop-dictation.js";
+import { EventEmitter } from "node:events";
+import { LocalDictationError, pcm16leToWav, resolveWhisperPaths, runWhisperCpp, UnconfiguredLocalTranscriber, WhisperCppTranscriber, whisperCppArguments, type LocalTranscriptRequest, type LocalTranscriber, type WhisperChild, type WhisperSpawn } from "../desktop-dictation.js";
 import type { createLocalOpenRouterProvider } from "../local-provider.js";
 
 const token = "c".repeat(64);
@@ -129,5 +130,99 @@ describe("local dictation interface", () => {
     expect((await request("/dictation/transcribe", "POST", { audioBase64: audio, sampleRate: 16000 })).status).toBe(409);
     release("Hallo");
     expect(await (await first).json()).toEqual({ text: "Hallo" });
+  });
+
+  it("returns dictation_timeout so the overlay can close", async () => {
+    const localTranscriber: LocalTranscriber = {
+      available: () => true,
+      describe: () => ({ engine: "whisper.cpp", ready: true, reason: "Testmodell" }),
+      transcribe: async () => { throw new LocalDictationError("dictation_timeout", "Die lokale Transkription hat zu lange gedauert."); },
+    };
+    const { request } = await launch(localTranscriber);
+    const audio = Buffer.alloc(4, 1).toString("base64");
+    const response = await request("/dictation/transcribe", "POST", { audioBase64: audio, sampleRate: 16000 });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ code: "dictation_timeout", error: expect.stringContaining("zu lange") });
+  });
+});
+
+function hangingWhisper(): { child: EventEmitter & WhisperChild & { killed: boolean }; stdout: EventEmitter; stderr: EventEmitter } {
+  const stdout = new EventEmitter();
+  const stderr = new EventEmitter();
+  const child = new EventEmitter() as EventEmitter & WhisperChild & { killed: boolean };
+  child.stdout = stdout as WhisperChild["stdout"];
+  child.stderr = stderr as WhisperChild["stderr"];
+  child.killed = false;
+  child.kill = () => { child.killed = true; return true; };
+  return { child, stdout, stderr };
+}
+
+describe("whisper-cli process", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function paths() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-run-"));
+    dirs.push(dir);
+    const bin = path.join(dir, "whisper-cli.exe");
+    const model = path.join(dir, "ggml-tiny.bin");
+    fs.writeFileSync(bin, "");
+    fs.writeFileSync(model, "");
+    return { bin, model, wav: pcm16leToWav(Buffer.alloc(32, 7), 16000) };
+  }
+
+  it("flushes the wav and stops whisper-cli when it never returns a transcript", async () => {
+    const { bin, model, wav } = paths();
+    const { child } = hangingWhisper();
+    let visible = 0;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const pending = runWhisperCpp({ bin, model, wav }, {
+      timeoutMs: 40,
+      spawnProcess: ((_command, args) => {
+        const wavPath = args[args.indexOf("-f") + 1] ?? "";
+        const handle = fs.openSync(wavPath, "r");
+        try { visible = fs.readFileSync(handle).length; } finally { fs.closeSync(handle); }
+        return child;
+      }) as WhisperSpawn,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "dictation_timeout" });
+    expect(visible).toBe(wav.length);
+    expect(child.killed).toBe(true);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SDL2 or ggml"));
+  });
+
+  it("fails immediately when stderr shows a blocking DLL", async () => {
+    const { bin, model, wav } = paths();
+    const { child, stderr } = hangingWhisper();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const started = Date.now();
+    const pending = runWhisperCpp({ bin, model, wav }, {
+      timeoutMs: 5_000,
+      spawnProcess: (() => {
+        setImmediate(() => { stderr.emit("data", Buffer.from("The specified module could not be found: SDL2.dll")); });
+        return child;
+      }) as WhisperSpawn,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "transcription_failed" });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(child.killed).toBe(true);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SDL2.dll"));
+  });
+
+  it("returns stdout when whisper-cli exits cleanly and keeps stderr off the result", async () => {
+    const { bin, model, wav } = paths();
+    const { child, stdout, stderr } = hangingWhisper();
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const pending = runWhisperCpp({ bin, model, wav }, {
+      spawnProcess: (() => {
+        setImmediate(() => {
+          stderr.emit("data", Buffer.from("whisper_init: loading model"));
+          stdout.emit("data", Buffer.from("Neue Datei"));
+          child.emit("close", 0);
+        });
+        return child;
+      }) as WhisperSpawn,
+    });
+    await expect(pending).resolves.toBe("Neue Datei");
+    expect(errorLog).not.toHaveBeenCalled();
   });
 });

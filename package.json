@@ -69,7 +69,7 @@
     "openai": "^6.24.0",
     "ora": "^8.0.0",
     "pdfjs-dist": "4.10.38",
-    "simple-git": "^3.24.0",
+    "simple-git": "^4.1.0",
     "ulid": "^2.3.0",
     "viem": "^2.44.2",
     "yaml": "^2.4.0",
@@ -110,8 +110,14 @@
       "!**/*.d.ts.map"
     ],
     "extraResources": [
-      { "from": "build/icon.ico", "to": "tray/icon.ico" },
-      { "from": "build/icon.png", "to": "tray/icon.png" },
+      {
+        "from": "build/icon.ico",
+        "to": "tray/icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "tray/icon.png"
+      },
       {
         "from": "LICENSE",
         "to": "licenses/LICENSE"
@@ -127,7 +133,15 @@
       {
         "from": "resources/models/whisper",
         "to": "models/whisper",
-        "filter": ["whisper-cli.exe", "whisper-cli", "main.exe", "main", "*.dll", "ggml-*.bin", "LICENSE-whisper.cpp.txt"]
+        "filter": [
+          "whisper-cli.exe",
+          "whisper-cli",
+          "main.exe",
+          "main",
+          "*.dll",
+          "ggml-*.bin",
+          "LICENSE-whisper.cpp.txt"
+        ]
       },
       {
         "from": "resources/llama",
@@ -183,6 +197,9 @@
     "node": ">=22.0.0"
   },
   "pnpm": {
+    "overrides": {
+      "simple-git": "4.1.0"
+    },
     "onlyBuiltDependencies": [
       "better-sqlite3",
       "electron",

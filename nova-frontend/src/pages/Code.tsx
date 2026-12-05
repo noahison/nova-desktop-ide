@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiGet, apiPost } from "@/lib/api";
+import InfoTip from "@/components/nova/InfoTip";
 import { btn } from "@/components/nova/primitives";
 import BudgetNotice from "@/components/nova/BudgetNotice";
 import { GitPanel, emptyGitView, parseGitView, type GitView } from "@/components/nova/GitPanel";
 import { ProjectExplorer, parseProjectTree, type TreeNode } from "@/components/nova/ProjectExplorer";
 import { notifyBudgetChanged } from "@/lib/budget";
 import { errorText } from "@/lib/errors";
+import { novaDesktop } from "@/lib/desktop";
 import { copyText } from "@/lib/hooks";
 import { useWorkbench } from "@/lib/workbench";
 import DiffReviewBar from "@/components/nova/workbench/DiffReviewBar";
@@ -143,12 +145,30 @@ export default function CodeAgent() {
     setCopiedPath(copied);
   }
 
+  async function persistRoot(next: string) {
+    setBusy(true);
+    setCopiedPath(false);
+    try {
+      const saved = await apiPost<{ root: string }>("/code/workspace", { root: next, confirmed: true });
+      const stored = typeof saved?.root === "string" && saved.root ? saved.root : next;
+      setRoot(stored);
+      setDraft(stored);
+      setPendingRoot("");
+      setMessage(t("code.savedRoot"));
+    } catch (error) {
+      setDraft(next);
+      setMessage(errorText(error) || t("code.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openFolder() {
-    const bridge = (window as Window & { novaDesktop?: { pickDirectory?: () => Promise<string | null> } }).novaDesktop;
-    const picked = await bridge?.pickDirectory?.();
+    if (busy) return;
+    const picked = await novaDesktop()?.pickDirectory?.();
     if (!picked) return;
     setDraft(picked);
-    await saveRoot(picked);
+    await persistRoot(picked);
   }
 
   async function refreshTree() {
@@ -353,10 +373,13 @@ export default function CodeAgent() {
               <h2 className="text-[13px] font-medium text-ink">{t("code.library")}</h2>
               <button type="button" className={btn.ghost} data-testid="code-open-folder" disabled={busy} onClick={() => void openFolder()}>{t("code.openFolder")}</button>
             </div>
-            <label className="mt-2 block text-[13px] text-ink-body">{t("code.workspace")}
-              <textarea rows={2} className={`${field} min-h-16 whitespace-pre-wrap break-all`} data-testid="code-workspace" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="C:\\dev\\mein-projekt" />
-            </label>
-            <p className="mt-2 text-[13px] leading-5 text-ink-body">{t("code.workspaceHint")}</p>
+            <div className="mt-2">
+              <div className="flex items-center gap-1.5 text-[13px] text-ink-body">
+                <span>{t("code.workspace")}</span>
+                <InfoTip testId="workspace-hint" label={t("code.hint")} text={t("code.workspaceHint")} />
+              </div>
+              <textarea rows={2} aria-label={t("code.workspace")} className={`${field} min-h-16 cursor-pointer whitespace-pre-wrap break-all`} data-testid="code-workspace" value={draft} onChange={(event) => setDraft(event.target.value)} onClick={() => void openFolder()} placeholder="C:\\dev\\mein-projekt" />
+            </div>
             <button className={`${btn.primary} mt-3`} disabled={busy || !draft.trim()}>{t("code.saveWorkspace")}</button>
             {!root && <p className="mt-2 text-[13px] text-ink-body">{t("code.noRoot")}</p>}
           </form>
@@ -379,9 +402,13 @@ export default function CodeAgent() {
         </aside>
         <section className="flex min-h-0 flex-col">
           <div className="border-b border-line px-4 py-3">
-            <label className="block text-[13px] text-ink-body">{t("code.task")}
-              <textarea className={`${field} min-h-16`} data-testid="code-task" maxLength={4000} value={task} onChange={(event) => setTask(event.target.value)} placeholder={t("code.taskPlaceholder")} />
-            </label>
+            <div>
+              <div className="flex items-center gap-1.5 text-[13px] text-ink-body">
+                <span>{t("code.task")}</span>
+                <InfoTip testId="task-hint" label={t("code.hint")} text={t("code.description")} />
+              </div>
+              <textarea aria-label={t("code.task")} className={`${field} min-h-16`} data-testid="code-task" maxLength={4000} value={task} onChange={(event) => setTask(event.target.value)} placeholder={t("code.taskPlaceholder")} />
+            </div>
             <label className="mt-2 flex items-center gap-2 text-[13px] text-ink-body">
               <input type="checkbox" data-testid="code-allow-commit" checked={allowCommit} onChange={(event) => setAllowCommit(event.target.checked)} />
               {t("code.allowCommit")}
@@ -439,18 +466,20 @@ export default function CodeAgent() {
                 ))}
               </>
             )}
-            {!run && !activePath && <p className="text-[13px] leading-5 text-ink-body">{t("code.description")}</p>}
           </div>
         </section>
       </div>
       <section className="max-h-64 shrink-0 overflow-auto border-t border-line bg-panel px-4 py-2 font-mono text-[13px] leading-5 text-ink-body" aria-label={t("code.terminal")}>
         <form onSubmit={(event) => void runShell(event)} className="flex flex-wrap items-end gap-2">
-          <label className="min-w-56 flex-1 text-[13px] text-ink">{t("code.terminal")}
-            <input className={`${field} mt-1`} data-testid="code-command" maxLength={240} spellCheck={false} autoComplete="off" value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("code.commandPlaceholder")} />
-          </label>
+          <div className="min-w-56 flex-1">
+            <div className="flex items-center gap-1.5 text-[13px] text-ink">
+              <span>{t("code.terminal")}</span>
+              <InfoTip testId="terminal-hint" label={t("code.hint")} text={t("code.commandHint")} />
+            </div>
+            <input aria-label={t("code.terminal")} className={`${field} mt-1`} data-testid="code-command" maxLength={240} spellCheck={false} autoComplete="off" value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("code.commandPlaceholder")} />
+          </div>
           <button className={btn.primary} data-testid="code-command-run" disabled={busy || !root || !command.trim()}>{t("code.runCommand")}</button>
         </form>
-        <p className="mt-1 text-[12px] leading-5 text-ink-body">{t("code.commandHint")}</p>
         {terminal && (
           <article className="mt-2" data-testid="code-command-output">
             <p className={terminal.risk === "install" ? "text-err" : terminal.risk === "build" ? "text-warn" : "text-ink"}>

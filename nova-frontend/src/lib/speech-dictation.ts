@@ -35,6 +35,23 @@ type SpeechWindow = Window & {
 };
 
 export const DICTATION_IDLE_MS = 10_000;
+/** Slightly above the backend whisper-cli limit, so a stuck request still releases the overlay. */
+export const LOCAL_TRANSCRIBE_WAIT_MS = 18_000;
+
+/**
+ * Resolves with `work`, or rejects with `onTimeout()` after `ms`.
+ * A result that arrives later cannot surface as an unhandled rejection.
+ */
+export function deadline<T>(work: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), ms);
+  });
+  work.catch(() => undefined);
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 
 const ERROR_TEXT: Record<string, string> = {
   "not-allowed": "Mikrofonzugriff wurde verweigert. Das Diktat ist beendet.",

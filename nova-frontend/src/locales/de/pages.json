@@ -377,6 +377,7 @@
     "library": "Projektbibliothek",
     "openFolder": "Ordner öffnen",
     "workspace": "Arbeitsordner",
+    "hint": "Hinweis",
     "workspaceHint": "Absoluter Pfad zu deinem Projekt. Außerhalb dieses Ordners wird nichts gelesen oder geschrieben. node_modules, .git und Einträge aus .gitignore bleiben draußen. Befehle laufen ohne Shell nur in diesem Ordner.",
     "saveWorkspace": "Ordner übernehmen",
     "newFile": "Neue Datei",

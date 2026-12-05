@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { composeDictation, DICTATION_IDLE_MS, DictationSession, joinPieces, type SpeechLike, type SpeechResultEvent } from "./speech-dictation";
+import { composeDictation, deadline, DICTATION_IDLE_MS, DictationSession, joinPieces, type SpeechLike, type SpeechResultEvent } from "./speech-dictation";
 
 class FakeRecognition implements SpeechLike {
   lang = "";
@@ -35,6 +35,11 @@ function harness(initial = "Bitte") {
 
 describe("speech dictation", () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("ends a stuck transcription so the caller can close the overlay", async () => {
+    await expect(deadline(new Promise(() => undefined), 20, () => new Error("dictation_timeout"))).rejects.toThrow("dictation_timeout");
+    await expect(deadline(Promise.resolve("Neue Datei"), 50, () => new Error("dictation_timeout"))).resolves.toBe("Neue Datei");
+  });
 
   it("joins spoken words without duplicating spaces", () => {
     expect(joinPieces("Bitte", " prüfe ")).toBe("Bitte prüfe");

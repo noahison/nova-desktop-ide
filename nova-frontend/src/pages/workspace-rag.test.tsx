@@ -75,6 +75,7 @@ describe("smart rag controls", () => {
     }));
     render(<HashRouter><App /></HashRouter>);
     fireEvent.click(screen.getByTestId("nav-settings"));
+    fireEvent.click(await screen.findByTestId("settings-category-rag"));
     const toggle = await screen.findByTestId("settings-rag-toggle");
     expect((toggle as HTMLInputElement).checked).toBe(false);
     fireEvent.click(toggle);

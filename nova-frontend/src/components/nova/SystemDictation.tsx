@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
-import { apiGet, apiPost } from "@/lib/api";
+import { ApiError, apiGet, apiPost } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import i18n, { speechLocale } from "@/lib/i18n";
 import { createMicrophoneCapture, type PcmCapture } from "@/lib/local-capture";
-import { createWebSpeechSession, joinPieces, type SpeechLike } from "@/lib/speech-dictation";
+import { createWebSpeechSession, deadline, joinPieces, LOCAL_TRANSCRIBE_WAIT_MS, type SpeechLike } from "@/lib/speech-dictation";
 
 type DictationAction = "start" | "stop";
 
@@ -19,6 +19,13 @@ function bridge(): DesktopBridge | undefined {
 function dictationError(code: string): string {
   const key = `dictation.errors.${code}`;
   return i18n.exists(key) ? i18n.t(key) : i18n.t("dictation.errors.ended");
+}
+
+function dictationFailure(error: unknown): string {
+  const raw = error instanceof ApiError ? error.code : undefined;
+  const code = raw?.replace(/_/g, "-");
+  if (code && i18n.exists(`dictation.errors.${code}`)) return i18n.t(`dictation.errors.${code}`);
+  return errorText(error) || dictationError("local-failed");
 }
 
 /**
@@ -143,7 +150,11 @@ export default function SystemDictation() {
         if (capture) {
           const audio = await capture.stop();
           if (audio.audioBase64) {
-            const result = await apiPost<{ text?: string }>("/dictation/transcribe", { audioBase64: audio.audioBase64, sampleRate: 16000 });
+            const result = await deadline(
+              apiPost<{ text?: string }>("/dictation/transcribe", { audioBase64: audio.audioBase64, sampleRate: 16000 }),
+              LOCAL_TRANSCRIBE_WAIT_MS,
+              () => new ApiError(504, { code: "dictation_timeout", error: i18n.t("dictation.errors.dictation-timeout") }),
+            );
             text = result.text?.trim() ?? "";
           }
         } else if (speech) {
@@ -155,7 +166,7 @@ export default function SystemDictation() {
         if (!text) report!({ phase: "error", message: dictationError("no-speech") });
         else report!({ phase: "done", text });
       } catch (error) {
-        report!({ phase: "error", message: errorText(error) || dictationError("local-failed") });
+        report!({ phase: "error", message: dictationFailure(error) });
       } finally {
         modeRef.current = "idle";
       }

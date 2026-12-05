@@ -102,4 +102,42 @@ describe("code agent page", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ command: "pnpm install", confirmed: true, risk: "install" });
     expect(confirm).toHaveBeenCalledTimes(2);
   });
+
+  it("puts a natively chosen folder into the workspace field and applies it", async () => {
+    const pickDirectory = vi.fn(async () => "C:\\dev\\picked");
+    (window as Window & { novaDesktop?: { pickDirectory: () => Promise<string> } }).novaDesktop = { pickDirectory };
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const route = String(input).slice(String(input).indexOf("/api") + 4);
+      if (route === "/mode") return reply({ mode: "simple" });
+      if (route === "/code/workspace" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { root?: string };
+        return reply({ root: body.root ?? "" });
+      }
+      if (route === "/code/workspace") return reply({ root: "" });
+      if (route === "/code/tree") return reply({ nodes: [] });
+      if (route === "/code/context") return reply({ paths: [], tokens: 0, budget: 6000, files: [], omitted: [] });
+      if (route === "/status") return reply({ agent: "stopped", heartbeat: "stopped", monthlyEstimatedUsd: 0, monthlyLimitUsd: 5, dailyEstimatedUsd: 0, reason: "blocked" });
+      return reply([]);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<HashRouter><App /></HashRouter>);
+    fireEvent.click(screen.getByTestId("nav-code"));
+    const field = await screen.findByTestId("code-workspace");
+    expect(screen.queryByText(/Absoluter Pfad zu deinem Projekt/)).toBeNull();
+    expect(screen.queryByText(/Beschreibe eine Programmieraufgabe/)).toBeNull();
+    expect(screen.queryByText(/Nur Lesen, Tests/)).toBeNull();
+    fireEvent.mouseEnter(screen.getByTestId("workspace-hint"));
+    expect(screen.getByRole("tooltip").textContent).toContain("Absoluter Pfad zu deinem Projekt");
+    fireEvent.mouseLeave(screen.getByTestId("workspace-hint"));
+    fireEvent.click(screen.getByTestId("code-open-folder"));
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("C:\\dev\\picked"));
+    expect(screen.queryByTestId("workspace-grant")).toBeNull();
+    const saved = fetcher.mock.calls.find(([url, init]) => String(url).endsWith("/code/workspace") && (init as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse(String((saved?.[1] as RequestInit | undefined)?.body))).toEqual({ root: "C:\\dev\\picked", confirmed: true });
+    fireEvent.click(field);
+    await waitFor(() => expect(pickDirectory).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTestId("terminal-hint"));
+    expect(screen.getByRole("tooltip").textContent).toContain("Nur Lesen, Tests");
+    delete (window as Window & { novaDesktop?: unknown }).novaDesktop;
+  });
 });

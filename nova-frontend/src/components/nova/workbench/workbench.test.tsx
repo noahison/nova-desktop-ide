@@ -23,11 +23,20 @@ describe("workbench shell", () => {
       expect(menuOrder[index - 1].compareDocumentPosition(menuOrder[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     expect(screen.getByTestId("explorer-tree")).toBeTruthy();
+    const rootHint = screen.getByTestId("explorer-root");
+    expect(rootHint.textContent).toContain("Arbeitsordner erforderlich");
+    expect(rootHint.textContent).toContain("Lege im Code-Agent einen Arbeitsordner fest.");
+    expect(rootHint.className).not.toContain("truncate");
+    expect(rootHint.querySelector(".truncate")).toBeNull();
     expect(screen.queryByTestId("global-search")).toBeNull();
     fireEvent.click(screen.getByTestId("sidebar-tab-search"));
     expect(screen.getByTestId("global-search")).toBeTruthy();
+    expect(screen.getByTestId("search-empty").textContent).toContain("Suche im Arbeitsbereich");
     expect(screen.getByTestId("sidebar-search-shortcut").textContent).toContain("Strg+K");
     expect(screen.queryByTestId("explorer-tree")).toBeNull();
+    fireEvent.click(screen.getByTestId("sidebar-tab-git"));
+    expect(screen.getByTestId("git-empty").textContent).toContain("Git-Diffs");
+    expect(screen.getByTestId("git-empty").textContent).toContain("Arbeitsordner festlegen");
     fireEvent.click(screen.getByTestId("sidebar-tab-explorer"));
     expect(screen.getByTestId("explorer-tree")).toBeTruthy();
     expect(screen.getByTestId("menu-file").textContent).toContain("Datei");
@@ -51,7 +60,41 @@ describe("workbench shell", () => {
     expect(await screen.findByTestId("settings-search")).toBeTruthy();
     expect(screen.getByTestId("settings-search-shortcut").textContent).toContain("Strg+K");
     expect(screen.getByTestId("settings-category-agents").textContent).toContain("Agents");
+    expect(screen.getByTestId("settings-category-general").getAttribute("aria-current")).toBe("true");
+    expect(screen.getByTestId("settings-section-general")).toBeTruthy();
+    expect(screen.queryByTestId("open-customize")).toBeNull();
+    expect(screen.queryByTestId("settings-section-voice")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("settings-category-agents"));
     expect(screen.getByTestId("open-customize")).toBeTruthy();
+    expect(screen.getByTestId("settings-category-agents").getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByTestId("settings-section-general")).toBeNull();
+
+    for (const [id, title] of [
+      ["voice", "Sprache und Whisper"],
+      ["git", "Quellcodeverwaltung"],
+      ["browser", "Browser und Netz"],
+      ["rag", "Smart RAG"],
+      ["security", "Sicherheit und Policies"],
+    ] as const) {
+      fireEvent.click(screen.getByTestId(`settings-category-${id}`));
+      expect(screen.getByTestId(`settings-section-${id}`).textContent).toContain(title);
+      expect(screen.getByTestId(`settings-category-${id}`).getAttribute("aria-current")).toBe("true");
+      expect(screen.queryByTestId("open-customize")).toBeNull();
+      expect(screen.queryByTestId("settings-section-general")).toBeNull();
+    }
+
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "Whisper" } });
+    expect(screen.getByTestId("settings-section-voice").textContent).toContain("Sprache und Whisper");
+    expect(screen.queryByTestId("settings-section-security")).toBeNull();
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "Harness" } });
+    expect(screen.getByTestId("open-customize")).toBeTruthy();
+    expect(screen.getByTestId("settings-section-agents").textContent).toContain("Agenten und Harnesses");
+    expect(screen.queryByTestId("settings-section-voice")).toBeNull();
+    fireEvent.click(screen.getByTestId("settings-category-voice"));
+    expect((screen.getByTestId("settings-search") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByTestId("open-customize")).toBeNull();
+    expect(screen.getByTestId("settings-section-voice").textContent).toContain("Sprache und Whisper");
   });
 
   it("closes the model menu on an outside click or Escape and opens more models", () => {

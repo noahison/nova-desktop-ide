@@ -169,13 +169,14 @@ ipcMain.on("nova-dictation-report", (event, value) => {
 const token = randomBytes(32).toString("hex");
 app.setName("Local Agent Command Center");
 const smokeTest = process.argv.includes("--desktop-smoke-test");
+const hybridVerify = process.argv.includes("--hybrid-verify");
 const smokeDir = process.env.AUTOMATON_DESKTOP_SMOKE_DIR;
-if (smokeTest) {
+if (smokeTest || hybridVerify) {
   if (!smokeDir || !path.isAbsolute(smokeDir)) throw new Error("A separate absolute smoke-test directory is required.");
   app.setPath("userData", smokeDir);
 }
 function writeSmokeResult(result: Record<string, unknown>): void {
-  if (smokeTest && smokeDir) {
+  if ((smokeTest || hybridVerify) && smokeDir) {
     mkdirSync(smokeDir, { recursive: true });
     writeFileSync(path.join(smokeDir, "smoke-result.json"), JSON.stringify(result, null, 2));
   }
@@ -210,8 +211,13 @@ async function launchBackend(): Promise<number> {
 async function start(): Promise<void> {
   const port = await launchBackend();
   const url = `http://127.0.0.1:${port}/${token}`;
-  window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { preload: path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.js"), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true } });
-  if (!smokeTest) {
+  // CommonJS preload (.cjs): ESM preload.js fails under Electron sandbox ("Cannot use import statement outside a module").
+  const preloadPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.cjs");
+  window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { preload: preloadPath, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true } });
+  window.webContents.on("preload-error", (_event, preload, error) => {
+    console.error("preload-error", preload, error);
+  });
+  if (!smokeTest && !hybridVerify) {
     const icon = app.isPackaged ? path.join(process.resourcesPath, "tray", process.platform === "win32" ? "icon.ico" : "icon.png") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png");
     tray = new Tray(icon); tray.setToolTip("Automaton"); updateTray(); tray.on("double-click", showWindow);
     window.on("close", event => { if (!stopping) { event.preventDefault(); window?.hide(); } });
@@ -231,7 +237,7 @@ async function start(): Promise<void> {
   licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
   setAppMenu();
   await window.loadURL(url);
-  if (!smokeTest) attachDictationHotkey();
+  if (!smokeTest && !hybridVerify) attachDictationHotkey();
   if (smokeTest) {
     const checks = await window.webContents.executeJavaScript(`(async () => {
       const deadline = Date.now() + 10000;
@@ -254,13 +260,40 @@ async function start(): Promise<void> {
     app.quit();
     return;
   }
+  if (hybridVerify) {
+    const checks = await window.webContents.executeJavaScript(`(async () => {
+      const deadline = Date.now() + 20000;
+      let verbunden = false;
+      while (Date.now() < deadline) {
+        const body = document.body?.innerText || "";
+        if (body.includes("Verbunden")) { verbunden = true; break; }
+        if (body.includes("Backend nicht erreichbar")) throw Error("Backend nicht erreichbar");
+        await new Promise(r => setTimeout(r, 200));
+      }
+      if (!verbunden) throw Error("Verbunden indicator missing: " + (document.body?.innerText || "").slice(0, 400));
+      const hasBridge = typeof (window).novaDesktop?.pickDirectory === "function"
+        && typeof (window).electronAPI?.pickDirectory === "function";
+      const root = location.pathname.replace(/\\/?$/, "") + "/api";
+      const status = await (await fetch(root + "/status")).json();
+      const bodySnippet = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 300);
+      const rootHtml = (document.querySelector("#root")?.innerHTML || "").slice(0, 200);
+      return { title: document.title, verbunden: true, hasBridge, budgetState: status.budgetState, href: location.href, bodySnippet, rootHtml, novaType: typeof (window).novaDesktop };
+    })()`, true) as { title: string; verbunden: boolean; hasBridge: boolean; budgetState: string; href: string };
+    const shot = await window.webContents.capturePage();
+    const shotPath = path.join(smokeDir || app.getPath("userData"), "hybrid-verbunden.png");
+    mkdirSync(path.dirname(shotPath), { recursive: true });
+    writeFileSync(shotPath, shot.toPNG());
+    writeSmokeResult({ ok: true, windowVisible: !!window.isVisible(), screenshot: shotPath, port, ...checks, userData: app.getPath("userData") });
+    app.quit();
+    return;
+  }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);
   app.whenReady().then(start).catch((error: unknown) => {
-    if (smokeTest) { writeSmokeResult({ ok: false, error: error instanceof Error ? error.message : "Desktop startup failed" }); app.exit(1); }
+    if (smokeTest || hybridVerify) { writeSmokeResult({ ok: false, error: error instanceof Error ? error.message : "Desktop startup failed" }); app.exit(1); }
     else { dialog.showErrorBox("Local Agent Command Center", "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
   });
   app.on("window-all-closed", () => app.quit());

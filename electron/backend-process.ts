@@ -42,7 +42,7 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
       AUTOMATON_DESKTOP_TOKEN: options.token,
       AUTOMATON_DESKTOP_SMOKE_TEST: options.smokeTest ? "1" : "0",
       AUTOMATON_WHISPER_DIR: options.whisperDir,
-      // Desktop smoke expects classic testids; force classic UI for --desktop-smoke-test.
+      // Desktop smoke expects classic testids; hybrid-verify keeps the default hybrid UI.
       NOVA_UI: options.smokeTest ? "classic" : (process.env.NOVA_UI || "hybrid"),
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],

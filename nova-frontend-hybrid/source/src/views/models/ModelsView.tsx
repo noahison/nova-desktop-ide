@@ -6,6 +6,7 @@ import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet, apiPost } from '@/lib/api'
 import { pickModelFile } from '@/lib/electron-bridge'
+import { modelIdOf, modelLabelOf } from '@/lib/inference-label'
 import { useAppStore } from '@/stores/app-store'
 import type { InferenceModel, InferenceSnapshot } from '@/types/nova'
 
@@ -190,10 +191,17 @@ export function ModelsView() {
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <div className="text-sm">Status: {snapshot?.status ?? 'stopped'}</div>
               <div className="mt-1 text-xs text-[var(--muted)]">
-                Mode: {snapshot?.mode ?? 'local'} · Model: {snapshot?.model ?? '—'}
+                Mode: {snapshot?.mode ?? 'local'} · Model: {modelLabelOf(snapshot?.model)}
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button variant="primary" disabled={!snapshot?.model} onClick={() => snapshot?.model && void loadModel(String(snapshot.model))}>
+                <Button
+                  variant="primary"
+                  disabled={!modelIdOf(snapshot?.model)}
+                  onClick={() => {
+                    const id = modelIdOf(snapshot?.model)
+                    if (id) void loadModel(id)
+                  }}
+                >
                   {t('models.load')}
                 </Button>
                 <Button onClick={() => void apiPost('/inference/mode', { mode: 'local' }).then(reload)}>

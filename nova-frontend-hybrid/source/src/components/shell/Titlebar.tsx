@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button'
 import { pickDirectory, tryOpenAgentsWindow, tryWindowControl } from '@/lib/electron-bridge'
 import { apiPost } from '@/lib/api'
 import { folderName, shortenPath } from '@/lib/paths'
+import { hardwareLabelOf, modelLabelOf } from '@/lib/inference-label'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 
@@ -11,8 +12,8 @@ export function Titlebar() {
   const { t } = useTranslation()
   const { toast } = useToast()
   const { workspaceRoot, setWorkspaceRoot, inference, setView, setCommandOpen, apiMode } = useAppStore()
-  const modelLabel = inference?.model || t('titlebar.model')
-  const hardware = String(inference?.hardware ?? 'CPU')
+  const modelLabel = modelLabelOf(inference?.model, t('titlebar.model'))
+  const hardware = hardwareLabelOf(inference?.hardware, 'CPU')
 
   async function openFolder() {
     const path = await pickDirectory()

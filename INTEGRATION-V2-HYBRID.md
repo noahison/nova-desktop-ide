@@ -47,12 +47,21 @@ Window URL is unchanged: `http://127.0.0.1:${port}/${token}/`. The hybrid detect
 
 ## Preload
 
-`electron/preload.ts` exposes the same API as:
+Electron loads **`desktop-dist/preload.cjs`** (CommonJS). The ESM `preload.js` from `tsc` is not used for the window — Electron’s sandbox rejects `import` in preload (`Cannot use import statement outside a module`). Source of truth: `electron/preload.cjs` (mirrored logic in `electron/preload.ts`). `pnpm run build:electron` copies the `.cjs` into `desktop-dist/`.
+
+Exposes the same API as:
 
 - `window.novaDesktop` (canonical)
 - `window.electronAPI` (alias for hybrid tolerance)
 
 Channels: `setLocale`, `pickDirectory`, `pickModelFile`, `onDictationToggle`, `reportDictation`.
+
+### Integration patches on top of de10100
+
+Applied in `nova-frontend-hybrid/source` and rebuilt into `dist/` so the real desktop API does not crash React:
+
+1. `GET /logs` returns `{ time, message }[]` (not `string[]`) — dashboard activity mapping
+2. Inference `model` / `hardware` are objects — titlebar, statusbar, models, dashboard labels via `src/lib/inference-label.ts`
 
 ## Rebuild / update the hybrid UI
 

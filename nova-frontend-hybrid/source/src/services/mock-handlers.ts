@@ -570,7 +570,14 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     return ok(demo.inference)
   }
   if (method === 'POST' && clean === '/inference/setup') {
-    if (b.action === 'start') startDownload(typeof b.id === 'string' ? b.id : undefined)
+    // Mirror desktop: only `{ action: "start"|"cancel" }` — no extra fields.
+    if (b.action !== 'start' && b.action !== 'cancel') {
+      throw new ApiError(400, { error: 'Ungültige Modellaktion.' })
+    }
+    if (Object.keys(b).some((key) => key !== 'action')) {
+      throw new ApiError(400, { error: 'Ungültige Modellaktion.' })
+    }
+    if (b.action === 'start') startDownload(demo.inference.model ?? undefined)
     else {
       demo.inference.download.active = false
       if (downloadTimer) window.clearInterval(downloadTimer)

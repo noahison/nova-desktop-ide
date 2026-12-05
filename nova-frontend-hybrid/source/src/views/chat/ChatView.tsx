@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
-import { apiDelete, apiGet, apiPost, apiUpload, getNovaApi, isDemoApi } from '@/lib/api'
+import { apiDelete, apiGet, apiPost, apiUpload, getNovaApi, isDemoApi, runApi } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
@@ -15,7 +15,7 @@ type ChatTab = 'chat' | 'browser'
 
 export function ChatView() {
   const { t } = useTranslation()
-  const { toast } = useToast()
+  const { toast, toastError } = useToast()
   const {
     draftChatPrompt,
     setDraftChatPrompt,
@@ -112,22 +112,29 @@ export function ChatView() {
     if (!text.trim() || busy) return
     let chatId = activeId
     if (!chatId) {
-      const chat = await apiPost<ChatSummary>('/chats', { name: text.slice(0, 40) })
+      const chat = await runApi(
+        () => apiPost<ChatSummary>('/chats', { name: text.slice(0, 40) }),
+        toastError,
+      )
+      if (!chat) return
       chatId = chat.id
       await loadChats(chatId)
     }
     setBusy(true)
     setInput('')
     setDraftChatPrompt('')
-    try {
-      const body: Record<string, unknown> = {
-        text: text.trim(),
-        chatId,
-        rag,
-      }
-      if (agentMode === 'automatic') body.automatic = true
-      else body.agentId = agentMode
-      const result = await apiPost<{ answer: string; streamable?: boolean; agent?: { name?: string } }>('/chat', body)
+    const body: Record<string, unknown> = {
+      text: text.trim(),
+      chatId,
+      rag,
+    }
+    if (agentMode === 'automatic') body.automatic = true
+    else body.agentId = agentMode
+    const result = await runApi(
+      () => apiPost<{ answer: string; streamable?: boolean; agent?: { name?: string } }>('/chat', body),
+      toastError,
+    )
+    if (result) {
       await loadMessages(chatId)
       await loadChats(chatId)
       // Real backend: single JSON response (no SSE). Demo: client-side typing simulation.
@@ -151,9 +158,8 @@ export function ChatView() {
           })
         })
       }
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   async function onUpload(file: File) {
@@ -161,8 +167,11 @@ export function ChatView() {
       toast(t('chat.new'))
       return
     }
-    await apiUpload(activeId, file, file.type || 'application/octet-stream')
-    toast(file.name)
+    const uploaded = await runApi(
+      () => apiUpload(activeId, file, file.type || 'application/octet-stream'),
+      toastError,
+    )
+    if (uploaded !== null) toast(file.name)
   }
 
   function focusComposer() {

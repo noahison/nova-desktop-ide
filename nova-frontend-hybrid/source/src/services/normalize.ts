@@ -1,0 +1,259 @@
+/**
+ * Map real desktop REST payloads onto the UI-facing shapes used by views.
+ * Demo mock handlers already emit UI shapes; those pass through unchanged.
+ */
+import type { FileNode, InferenceModel, InferenceSnapshot } from '@/types/nova'
+
+type UnknownRecord = Record<string, unknown>
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as UnknownRecord) : null
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function asBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined
+}
+
+/** Backend ProjectNode → UI FileNode (kind/dir → type/directory). */
+export function normalizeProjectNode(raw: unknown): FileNode | null {
+  const node = asRecord(raw)
+  if (!node) return null
+  const name = asString(node.name)
+  const pathValue = asString(node.path)
+  if (!name || pathValue === undefined) return null
+
+  const kind = asString(node.kind) ?? asString(node.type)
+  const isDir = kind === 'dir' || kind === 'directory'
+  const childRaw = Array.isArray(node.children) ? node.children : []
+  const children = childRaw.map(normalizeProjectNode).filter((child): child is FileNode => Boolean(child))
+
+  return {
+    name,
+    path: pathValue.replace(/\\/g, '/'),
+    type: isDir ? 'directory' : 'file',
+    ...(isDir ? { children } : children.length ? { children } : {}),
+  }
+}
+
+/** GET /code/tree → FileNode[] (accepts `{ nodes }` or a bare array). */
+export function normalizeCodeTree(raw: unknown): FileNode[] {
+  if (Array.isArray(raw)) {
+    return raw.map(normalizeProjectNode).filter((node): node is FileNode => Boolean(node))
+  }
+  const record = asRecord(raw)
+  const nodes = record && Array.isArray(record.nodes) ? record.nodes : []
+  return nodes.map(normalizeProjectNode).filter((node): node is FileNode => Boolean(node))
+}
+
+function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
+  const models = Array.isArray(raw.models)
+    ? (raw.models as InferenceModel[]).map((model) => ({
+        ...model,
+        installed: Boolean(model.installed),
+        name: model.name ?? model.id,
+      }))
+    : []
+  const download = asRecord(raw.download)
+  return {
+    ...raw,
+    mode: raw.mode === 'byok' ? 'byok' : 'local',
+    status: asString(raw.status) ?? 'stopped',
+    model: (asString(raw.model) as string | null | undefined) ?? null,
+    port: (asNumber(raw.port) as number | null | undefined) ?? null,
+    hardware: asString(raw.hardware) ?? 'CPU',
+    gpuPreference:
+      raw.gpuPreference === 'gpu' || raw.gpuPreference === 'off' || raw.gpuPreference === 'auto'
+        ? raw.gpuPreference
+        : 'auto',
+    download: download
+      ? {
+          active: Boolean(download.active),
+          percent: asNumber(download.percent) ?? 0,
+          downloadedMb: asNumber(download.downloadedMb) ?? 0,
+          totalMb: asNumber(download.totalMb) ?? 0,
+          speedMBs: asNumber(download.speedMBs) ?? 0,
+          targetId: asString(download.targetId),
+        }
+      : undefined,
+    models,
+  }
+}
+
+function hardwareLabel(hardware: unknown): string {
+  const record = asRecord(hardware)
+  if (!record) return typeof hardware === 'string' ? hardware : 'CPU'
+  const gpuName = asString(record.gpuName)
+  if (gpuName) return gpuName
+  if (record.cuda === true) return 'CUDA'
+  if (record.metal === true) return 'Metal'
+  const arch = asString(record.arch)
+  return arch ? `CPU (${arch})` : 'CPU'
+}
+
+/** Real InferenceSnapshot (desktop) → UI InferenceSnapshot. */
+function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
+  const gpu = asRecord(raw.gpu)
+  const preference =
+    gpu?.preference === 'gpu' || gpu?.preference === 'off' || gpu?.preference === 'auto'
+      ? gpu.preference
+      : 'auto'
+  const selected = asRecord(raw.model)
+  const runtime = asRecord(raw.runtime)
+  const engine = asRecord(raw.engine)
+  const byok = asRecord(raw.byok)
+
+  const phase = asString(selected?.phase)
+  const bytes = asNumber(selected?.bytes) ?? 0
+  const received = asNumber(selected?.received) ?? 0
+  const speed = asRecord(selected?.speed)
+  const downloading = phase === 'downloading' || phase === 'verifying'
+  const percent = bytes > 0 ? Math.min(100, Math.round((received / bytes) * 100)) : downloading ? 1 : 0
+
+  const selectedId = asString(selected?.id) ?? null
+  const selectedReady = phase === 'ready'
+
+  const catalog = Array.isArray(raw.models) ? raw.models : []
+  const models: InferenceModel[] = catalog.map((entry) => {
+    const item = asRecord(entry) ?? {}
+    const id = asString(item.id) ?? 'unknown'
+    const label = asString(item.label) ?? asString(item.name) ?? id
+    const sizeBytes = asNumber(item.bytes) ?? 0
+    const installed = selectedId === id && selectedReady
+    return {
+      id,
+      name: label,
+      sizeGb: sizeBytes ? Math.round((sizeBytes / (1024 ** 3)) * 10) / 10 : undefined,
+      installed,
+      recommended: Boolean(item.recommended),
+      fits: asBoolean(item.fits),
+      compatibility: item.fits === false ? 'red' : item.recommended ? 'green' : 'yellow',
+      suitability: item.recommended ? ['Empfohlen'] : item.fits === false ? ['Passt nicht'] : [],
+    }
+  })
+
+  // Ensure the active selection appears even if absent from options list.
+  if (selectedId && !models.some((model) => model.id === selectedId)) {
+    models.unshift({
+      id: selectedId,
+      name: asString(selected?.label) ?? selectedId,
+      sizeGb: bytes ? Math.round((bytes / (1024 ** 3)) * 10) / 10 : undefined,
+      installed: selectedReady,
+      compatibility: selectedReady ? 'green' : 'yellow',
+      suitability: [],
+    })
+  }
+
+  const runtimePhase = asString(runtime?.phase) ?? 'stopped'
+  const status =
+    engine?.missing === true
+      ? 'missing_binary'
+      : downloading
+        ? phase === 'verifying'
+          ? 'verifying'
+          : 'downloading'
+        : phase === 'failed'
+          ? 'failed'
+          : phase === 'paused'
+            ? 'paused'
+            : runtimePhase === 'ready'
+              ? 'ready'
+              : runtimePhase
+
+  const speedMBs =
+    asNumber(speed?.megabytesPerSecond) ??
+    asNumber(speed?.mbs) ??
+    (asNumber(speed?.bytesPerSecond) !== undefined
+      ? Math.round(((asNumber(speed?.bytesPerSecond) ?? 0) / (1024 * 1024)) * 10) / 10
+      : 0)
+
+  return {
+    mode: raw.mode === 'byok' ? 'byok' : 'local',
+    status,
+    model: selectedId,
+    modelLabel: asString(selected?.label),
+    port: null,
+    hardware: hardwareLabel(raw.hardware),
+    gpuPreference: preference,
+    download: {
+      active: downloading,
+      percent,
+      downloadedMb: Math.round(received / (1024 * 1024)),
+      totalMb: Math.round(bytes / (1024 * 1024)),
+      speedMBs,
+      targetId: selectedId ?? undefined,
+      phase,
+      error: asString(selected?.error) ?? null,
+    },
+    models,
+    runtimePhase,
+    engineMissing: engine?.missing === true,
+    engineMessage: asString(engine?.message) ?? null,
+    modelPhase: phase ?? null,
+    byok: byok
+      ? {
+          provider: asString(byok.provider) ?? null,
+          hasKey: Boolean(byok.hasKey),
+          baseURL: asString(byok.baseURL) ?? '',
+          model: asString(byok.model) ?? '',
+        }
+      : undefined,
+    switchable: asBoolean(raw.switchable),
+    setup: asRecord(raw.setup) ?? undefined,
+  }
+}
+
+export function normalizeInferenceSnapshot(raw: unknown): InferenceSnapshot {
+  const record = asRecord(raw)
+  if (!record) {
+    return {
+      mode: 'local',
+      status: 'stopped',
+      model: null,
+      models: [],
+      gpuPreference: 'auto',
+    }
+  }
+
+  // Demo / already-normalized: models entries carry `installed` or download block is flat.
+  const sample = Array.isArray(record.models) ? asRecord(record.models[0]) : null
+  const looksDemo =
+    Boolean(sample && ('installed' in sample || 'name' in sample || 'quant' in sample)) &&
+    !('runtime' in record && 'gpu' in record && asRecord(record.gpu)?.preference !== undefined)
+
+  if (looksDemo || (!('runtime' in record) && typeof record.model === 'string')) {
+    return normalizeDemoInference(record)
+  }
+  if ('runtime' in record || 'gpu' in record || asRecord(record.model)?.phase) {
+    return normalizeDesktopInference(record)
+  }
+  return normalizeDemoInference(record)
+}
+
+/** Paths that return an InferenceSnapshot and should be normalized. */
+const INFERENCE_SNAPSHOT_PATHS = new Set([
+  '/inference',
+  '/inference/setup',
+  '/inference/setup-choice',
+  '/inference/mode',
+  '/inference/gpu',
+  '/inference/model',
+  '/inference/byok',
+  '/inference/models/import',
+])
+
+export function mapApiResponse(method: string, path: string, raw: unknown): unknown {
+  const clean = path.split('?')[0] ?? path
+  if (method === 'GET' && clean === '/code/tree') return normalizeCodeTree(raw)
+  if (INFERENCE_SNAPSHOT_PATHS.has(clean) && (method === 'GET' || method === 'POST')) {
+    return normalizeInferenceSnapshot(raw)
+  }
+  return raw
+}

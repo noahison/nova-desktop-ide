@@ -16,3 +16,8 @@ export {
 } from '@/services/mode'
 export { getNovaApi, resetNovaApi, type NovaApi } from '@/services/nova-api'
 export { streamDemoAssistant } from '@/services/mock-handlers'
+export {
+  mapApiResponse,
+  normalizeCodeTree,
+  normalizeInferenceSnapshot,
+} from '@/services/normalize'

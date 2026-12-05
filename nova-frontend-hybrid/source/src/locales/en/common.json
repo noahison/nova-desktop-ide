@@ -162,6 +162,7 @@
     "approve": "Approve",
     "reject": "Reject",
     "clear": "Clear",
+    "diffUnavailable": "Diff route unavailable (status: {{status}}).",
     "tabs": {
       "files": "Files",
       "task": "Task",
@@ -175,12 +176,22 @@
     "cancel": "Cancel",
     "delete": "Delete",
     "load": "Load model",
+    "activate": "Activate",
     "stop": "Stop engine",
     "restart": "Restart",
     "cloud": "Cloud providers",
     "gpu": "GPU preference",
     "importFile": "Import GGUF",
-    "search": "Search models…"
+    "search": "Search models…",
+    "downloadStarted": "Download started",
+    "loaded": "Model selected",
+    "restarted": "Engine restarted",
+    "imported": "Model imported",
+    "engineMissing": "Local inference engine is missing from this install.",
+    "statusInstalled": "Installed",
+    "statusActive": "Ready / Active",
+    "statusDownloading": "Downloading…",
+    "statusAvailable": "Available"
   },
   "dictation": {
     "title": "System dictation",
@@ -201,7 +212,9 @@
     "policies": "Policies",
     "add": "Add",
     "search": "Test search",
-    "audit": "Policy audit"
+    "audit": "Policy audit",
+    "reindexStarted": "Re-index started",
+    "needModel": "No model available for prompt test."
   },
   "pulse": {
     "title": "Weekly pulse",

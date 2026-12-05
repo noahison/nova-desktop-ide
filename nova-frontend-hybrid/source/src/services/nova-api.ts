@@ -1,6 +1,7 @@
 import { electronDelete, electronGet, electronPost, electronUpload, probeDesktopBackend } from '@/services/electron-api'
 import { demoHandle, streamDemoAssistant } from '@/services/mock-handlers'
 import { getApiMode, type ApiMode } from '@/services/mode'
+import { mapApiResponse } from '@/services/normalize'
 import {
   onDictationToggle,
   pickDirectoryNative,
@@ -11,6 +12,21 @@ import {
   tryWindowControl,
 } from '@/services/bridge'
 import type { DictationReport, DictationToggle, Locale } from '@/types/nova'
+
+async function mappedGet<T>(mode: ApiMode, path: string): Promise<T> {
+  const raw = mode === 'demo' ? await demoHandle('GET', path) : await electronGet(path)
+  return mapApiResponse('GET', path, raw) as T
+}
+
+async function mappedPost<T>(mode: ApiMode, path: string, body?: unknown): Promise<T> {
+  const raw = mode === 'demo' ? await demoHandle('POST', path, body) : await electronPost(path, body)
+  return mapApiResponse('POST', path, raw) as T
+}
+
+async function mappedDelete<T>(mode: ApiMode, path: string, body?: unknown): Promise<T> {
+  const raw = mode === 'demo' ? await demoHandle('DELETE', path, body) : await electronDelete(path, body)
+  return mapApiResponse('DELETE', path, raw) as T
+}
 
 /**
  * Typed façade used by the UI. Views must not call `window.novaDesktop` / fetch directly.
@@ -37,9 +53,9 @@ export interface NovaApi {
 function createMockApi(): NovaApi {
   return {
     mode: 'demo',
-    get: (path) => demoHandle('GET', path),
-    post: (path, body) => demoHandle('POST', path, body),
-    delete: (path, body) => demoHandle('DELETE', path, body),
+    get: (path) => mappedGet('demo', path),
+    post: (path, body) => mappedPost('demo', path, body),
+    delete: (path, body) => mappedDelete('demo', path, body),
     upload: (chatId, file, mime) =>
       demoHandle('POST', `/chats/upload?chatId=${encodeURIComponent(chatId)}`, {
         name: file.name,
@@ -61,9 +77,9 @@ function createMockApi(): NovaApi {
 function createElectronApi(): NovaApi {
   return {
     mode: 'desktop',
-    get: electronGet,
-    post: electronPost,
-    delete: electronDelete,
+    get: (path) => mappedGet('desktop', path),
+    post: (path, body) => mappedPost('desktop', path, body),
+    delete: (path, body) => mappedDelete('desktop', path, body),
     upload: electronUpload,
     streamAssistant: async (fullText, onChunk) => {
       onChunk(fullText)

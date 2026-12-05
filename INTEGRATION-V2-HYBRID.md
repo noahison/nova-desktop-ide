@@ -8,17 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `de10100345ae977a4e90463ab45e9254ce189316` |
-| Based on | `769d9a4d9b8afcf712cbbfe72f75d6aa11394082` (adapter work; not rewritten) |
-| Why `de10100` | Relative `base: './'`, deferred IIFE bundle, no `crossorigin` / modulepreload — safe under the tokenized desktop HTTP URL (and `file://` for offline checks) |
-| Handoff | Project store `internal/hybrid-769d9a4/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| **Artifact SHA** | `45a59369631bcff03f69cc1d5d327a88e0aea2a7` |
+| Prior vendored | `de10100345ae977a4e90463ab45e9254ce189316` (based on `769d9a4`) |
+| Why `45a5936` | Live-test + endpoint-audit-v2 fixes: inference setup body, `{nodes}`/`kind` tree unwrap, inference installed normalization, ApiError toasts, soft-fail gaps |
+| Handoff | Project store `internal/hybrid-45a5936/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| Notes | `internal/v2-hybrid-live-fixes-45a5936.md` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `de10100` (`index.html`, `favicon.svg`, `assets/*`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `de10100` (app source + lockfile, no `node_modules`) |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `45a5936` (`index.html`, `favicon.svg`, `assets/index-s2Q2p9ua.js`, `assets/style-CngPSIN5.css`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `45a5936` (app source + lockfile, no `node_modules`) |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 
@@ -56,12 +57,14 @@ Exposes the same API as:
 
 Channels: `setLocale`, `pickDirectory`, `pickModelFile`, `onDictationToggle`, `reportDictation`.
 
-### Integration patches on top of de10100
+### Live-test contract alignment (SHA 45a5936)
 
-Applied in `nova-frontend-hybrid/source` and rebuilt into `dist/` so the real desktop API does not crash React:
+Built into the vendored source/dist (no post-vendor patches required for these):
 
-1. `GET /logs` returns `{ time, message }[]` (not `string[]`) — dashboard activity mapping
-2. Inference `model` / `hardware` are objects — titlebar, statusbar, models, dashboard labels via `src/lib/inference-label.ts`
+1. `POST /inference/model` `{ id }` then `POST /inference/setup` `{ action: "start"|"cancel" }` only
+2. `GET /code/tree` unwrap `{ nodes }` + map `kind` → `type` via `services/normalize.ts`
+3. Inference snapshot normalization (`model.phase === "ready"` → installed)
+4. Soft-fail `/code/git/diff`; index UI without required `progress`; prompts test uses real model id; re-index uses workspace/picker; `/demo/settings` demo-only
 
 ## Rebuild / update the hybrid UI
 
@@ -99,7 +102,7 @@ These are graceful in the hybrid UI („nicht verfügbar“ / demo-only), not bu
 - Configurable dictation hotkey API (accelerator fixed in Electron main)
 - Agents-window IPC
 - No SSE/WebSocket (JSON request/response only)
-- Optional `GET /code/git/diff` — hybrid may call it; classic desktop routes may 404 (non-blocking)
+- Optional `GET /code/git/diff` — hybrid soft-fails; classic desktop routes may 404
 
 ## Verification checklist
 
@@ -108,17 +111,15 @@ These are graceful in the hybrid UI („nicht verfügbar“ / demo-only), not bu
 3. `?mock=1` → **Demo-Modus**
 4. Confirm `origin/main` SHA unchanged after push of `feat/v2-hybrid-ui`
 
-## Verification results (integrator run)
+## Verification results (integrator run — SHA 45a5936)
 
 | Check | Result |
 | --- | --- |
 | `pnpm run typecheck` | pass |
-| `vitest` `desktop-server.test.ts` | pass (4) |
-| Electron `--hybrid-verify` under xvfb | **Verbunden** + `hasBridge: true` (after CJS preload) |
-| Screenshot (Playwright vs real desktop HTTP API) | `media/nova-frontend-v2/hybrid-verbunden-real-backend.png` |
-| Screenshot (Electron capturePage) | `media/nova-frontend-v2/hybrid-verbunden-electron.png` |
+| Electron `--hybrid-verify` under xvfb | **Verbunden** + `hasBridge: true` |
+| Screenshot | store `media/nova-frontend-v2/hybrid-verbunden-45a5936.png` |
 | `origin/main` | unchanged at `91592121858901250a077ab29a26985fe660dfea` |
-| Windows `.exe` on this Linux VM | **not produced** — no wine; `better-sqlite3` cannot cross-compile; use `.github/workflows/build-hybrid-windows.yml` on `windows-latest` (workflow_dispatch needs the file on default branch or Actions UI from this branch) |
+| Windows `.exe` | `.github/workflows/build-hybrid-windows.yml` on **`windows-2022`** |
 
 ## Branch
 

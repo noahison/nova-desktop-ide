@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
-import { apiGet, apiPost, BACKEND_GAPS, isDemoApi } from '@/lib/api'
+import { apiGet, apiPost, BACKEND_GAPS, isDemoApi, runApi } from '@/lib/api'
+import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { PublicConfig, SettingsCategory } from '@/types/nova'
 
@@ -46,26 +47,34 @@ export function SettingsView() {
     () => localStorage.getItem('nova.settings.continueInterrupted') !== '0',
   )
   const [audit, setAudit] = useState<unknown[]>([])
+  const { toastError } = useToast()
 
   useEffect(() => {
     void (async () => {
-      setConfig(await apiGet<PublicConfig>('/config').catch(() => null))
-      const rag = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: true }))
+      setConfig(await runApi(() => apiGet<PublicConfig>('/config')))
+      const rag = (await runApi(() => apiGet<{ enabled: boolean }>('/code/rag'))) ?? { enabled: true }
       setRagEnabled(rag.enabled)
-      setAudit(await apiGet<unknown[]>('/audit').catch(() => []))
-      const extras = await apiGet<Record<string, string | number | boolean>>('/demo/settings').catch(
-        () => ({}) as Record<string, string | number | boolean>,
-      )
-      const terminal = extras.terminalMode
-      if (typeof terminal === 'string' && ['ask', 'installs', 'auto'].includes(terminal)) {
-        setTerminalMode(terminal as 'ask' | 'installs' | 'auto')
+      setAudit((await runApi(() => apiGet<unknown[]>('/audit'))) ?? [])
+      // `/demo/settings` is mock-only — never call on desktop.
+      if (isDemoApi()) {
+        const extras =
+          (await runApi(() => apiGet<Record<string, string | number | boolean>>('/demo/settings'))) ?? {}
+        const terminal = extras.terminalMode
+        if (typeof terminal === 'string' && ['ask', 'installs', 'auto'].includes(terminal)) {
+          setTerminalMode(terminal as 'ask' | 'installs' | 'auto')
+        }
+        if (typeof extras.continueInterrupted === 'boolean') setContinueInterrupted(extras.continueInterrupted)
       }
-      if (typeof extras.continueInterrupted === 'boolean') setContinueInterrupted(extras.continueInterrupted)
     })()
   }, [])
 
   function persistExtra(patch: Record<string, string | number | boolean>) {
-    void apiPost('/demo/settings', patch)
+    for (const [key, value] of Object.entries(patch)) {
+      localStorage.setItem(`nova.settings.${key}`, String(value))
+    }
+    if (isDemoApi()) {
+      void runApi(() => apiPost('/demo/settings', patch), toastError)
+    }
   }
 
   const labels: Record<SettingsCategory, string> = {
@@ -201,10 +210,18 @@ export function SettingsView() {
             <div>Key: {config?.maskedApiKey || config?.keySource}</div>
             <Button
               onClick={() =>
-                void apiPost('/config', {
-                  dailyLimitUsd: config?.dailyLimitUsd ?? 5,
-                  monthlyLimitUsd: config?.monthlyLimitUsd ?? 25,
-                }).then(async () => setConfig(await apiGet<PublicConfig>('/config')))
+                void runApi(
+                  async () => {
+                    await apiPost('/config', {
+                      dailyLimitUsd: config?.dailyLimitUsd ?? 5,
+                      monthlyLimitUsd: config?.monthlyLimitUsd ?? 25,
+                    })
+                    return apiGet<PublicConfig>('/config')
+                  },
+                  toastError,
+                ).then((next) => {
+                  if (next) setConfig(next)
+                })
               }
             >
               Refresh config
@@ -242,7 +259,7 @@ export function SettingsView() {
               onChange={(event) => {
                 const enabled = event.target.checked
                 setRagEnabled(enabled)
-                void apiPost('/code/rag', { enabled })
+                void runApi(() => apiPost('/code/rag', { enabled }), toastError)
               }}
             />
             Enabled

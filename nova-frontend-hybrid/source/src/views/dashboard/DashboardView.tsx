@@ -6,7 +6,6 @@ import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Panel } from '@/components/ui/Panel'
 import { apiGet, apiPost } from '@/lib/api'
 import { pickDirectory } from '@/lib/electron-bridge'
-import { modelLabelOf } from '@/lib/inference-label'
 import { statusI18nKey } from '@/lib/status-label'
 import { useAppStore } from '@/stores/app-store'
 import type { AgentInfo, ChatSummary, DocumentItem, InferenceSnapshot } from '@/types/nova'
@@ -48,13 +47,13 @@ export function DashboardView() {
         apiGet<DocumentItem[]>('/documents').catch(() => []),
         apiGet<{ id?: string; title?: string; status?: string }[]>('/tasks').catch(() => []),
         apiGet<ChatSummary[]>('/chats').catch(() => []),
-        apiGet<Array<string | { time?: string; message?: string }>>('/logs').catch(() => []),
+        apiGet<string[]>('/logs').catch(() => []),
         apiGet<InferenceSnapshot>('/inference').catch(() => null),
       ])
       setAgents(agentList.length)
       setDocs(documents.length)
       setTasks(taskList.length)
-      setModelLabel(modelLabelOf(snap?.model ?? inference?.model))
+      setModelLabel(String(snap?.model ?? inference?.model ?? '—'))
 
       const items: ActivityItem[] = []
       for (const chat of chats.slice(0, 3)) {
@@ -75,13 +74,11 @@ export function DashboardView() {
         })
       }
       for (const line of logs.slice(0, 3)) {
-        const title = typeof line === 'string' ? line : String(line?.message ?? '')
-        if (!title) continue
         items.push({
-          id: `log-${title}`,
-          title,
+          id: `log-${line}`,
+          title: line,
           detail: t('dashboard.activityLog'),
-          time: typeof line === 'object' && line?.time ? new Date(line.time).toLocaleString() : '',
+          time: '',
         })
       }
       if (items.length === 0) {

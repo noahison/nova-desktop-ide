@@ -1,7 +1,6 @@
-SOURCE_SHA=de10100345ae977a4e90463ab45e9254ce189316
-BASE_SHA=769d9a4d9b8afcf712cbbfe72f75d6aa11394082
-REPO=noahison/nova-frontend-v2
-BRANCH=v2-hybrid
-
-INTEGRATION_PATCH=dashboard-logs-object-shape (real GET /logs returns {time,message}[])
-INTEGRATION_PATCHES=dashboard-logs; titlebar/statusbar/models inference object labels
+repo: https://github.com/noahison/nova-frontend-v2
+branch: v2-hybrid
+artifact_sha: 45a59369631bcff03f69cc1d5d327a88e0aea2a7
+prior_sha: de10100345ae977a4e90463ab45e9254ce189316
+handoff: Project store internal/hybrid-45a5936/
+notes: Live-test fixes from endpoint-audit-v2 (inference setup, code tree nodes/kind, ApiError, soft-fail gaps)

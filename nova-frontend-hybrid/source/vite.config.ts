@@ -11,10 +11,12 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url))
  * - relative asset URLs (`base: './'`)
  * - classic IIFE script (Chromium blocks ES modules from origin `null`)
  * - no `crossorigin` / modulepreload
+ * Dev server must keep `type="module"` — only rewrite during `vite build`.
  */
 function fileProtocolHtml() {
   return {
     name: 'file-protocol-html',
+    apply: 'build' as const,
     transformIndexHtml(html: string) {
       return html
         .replace(/\s+crossorigin(?:="[^"]*")?/g, '')

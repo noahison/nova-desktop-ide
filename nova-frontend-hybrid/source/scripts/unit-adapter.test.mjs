@@ -172,4 +172,82 @@ describe('electron adapter against mocked fetch', () => {
     const api = createMockApi()
     assert.equal(await api.pickDirectory(), '/Users/demo/nova-project')
   })
+
+  it('normalizes desktop {nodes,kind} tree to FileNode[]', async () => {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        nodes: [
+          {
+            name: 'src',
+            path: 'src',
+            kind: 'dir',
+            bytes: 0,
+            children: [{ name: 'App.tsx', path: 'src/App.tsx', kind: 'file', bytes: 12, children: [] }],
+          },
+        ],
+      }),
+    })
+    const api = createElectronApi()
+    const tree = await api.get('/code/tree')
+    assert.ok(Array.isArray(tree))
+    assert.equal(tree[0].type, 'directory')
+    assert.equal(tree[0].children[0].type, 'file')
+    assert.equal(tree[0].children[0].path, 'src/App.tsx')
+  })
+
+  it('normalizes desktop inference snapshot installed flags', async () => {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        mode: 'local',
+        switchable: true,
+        activeSessions: 0,
+        ollamaDetected: false,
+        selectionReason: 'selected',
+        hardware: { ramBytes: 16e9, vramBytes: null, cpuCores: 8, avx2: true, arch: 'x64', freeDiskBytes: 1e12, instructionProbe: 'ok' },
+        gpu: { backend: 'none', preference: 'auto', layers: 0, capacity: 33 },
+        models: [
+          { id: 'qwen2.5-3b-instruct', label: 'Qwen 3B', bytes: 2e9, fits: true, recommended: true },
+          { id: 'qwen2.5-7b-instruct', label: 'Qwen 7B', bytes: 4e9, fits: true, recommended: false },
+        ],
+        setup: { choice: 'accepted', prompt: false },
+        model: {
+          id: 'qwen2.5-3b-instruct',
+          label: 'Qwen 3B',
+          bytes: 2e9,
+          received: 2e9,
+          supportsTools: true,
+          phase: 'ready',
+          error: null,
+          speed: {},
+        },
+        runtime: { phase: 'ready', baseUrl: 'http://127.0.0.1:3928' },
+        engine: { missing: false, message: null },
+        byok: { provider: null, hasKey: false, baseURL: '', model: '' },
+      }),
+    })
+    const api = createElectronApi()
+    const snap = await api.get('/inference')
+    assert.equal(snap.model, 'qwen2.5-3b-instruct')
+    assert.equal(snap.gpuPreference, 'auto')
+    const installed = snap.models.find((m) => m.id === 'qwen2.5-3b-instruct')
+    const other = snap.models.find((m) => m.id === 'qwen2.5-7b-instruct')
+    assert.equal(installed.installed, true)
+    assert.equal(other.installed, false)
+    assert.equal(snap.download?.active, false)
+  })
+
+  it('rejects setup bodies with extra id field in mock', async () => {
+    forceApiMode('demo')
+    resetNovaApi()
+    const api = getNovaApi()
+    await assert.rejects(() => api.post('/inference/setup', { action: 'start', id: 'x' }), (err) => {
+      assert.ok(err instanceof ApiError)
+      assert.match(err.message, /Modellaktion/)
+      return true
+    })
+  })
 })

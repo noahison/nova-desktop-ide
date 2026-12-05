@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { apiGet } from '@/lib/api'
-import { hardwareLabelOf, modelLabelOf } from '@/lib/inference-label'
 import { useAppStore } from '@/stores/app-store'
 import type { GitSnapshot } from '@/types/nova'
 
@@ -22,8 +21,8 @@ export function Statusbar() {
 
   const changes = git?.files?.length ?? 0
   const branch = git?.available ? git.branch ?? '—' : '—'
-  const model = modelLabelOf(inference?.model)
-  const hardware = hardwareLabelOf(inference?.hardware, 'CPU')
+  const model = inference?.model ?? '—'
+  const hardware = String(inference?.hardware ?? 'CPU')
 
   return (
     <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-[var(--border)] bg-[var(--panel)] px-3 font-mono text-[11px] text-[var(--muted)]">

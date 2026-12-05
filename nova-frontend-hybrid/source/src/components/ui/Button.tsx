@@ -17,8 +17,15 @@ export function Button({
   variant = 'subtle',
   className,
   magnetic,
+  loading,
+  children,
+  disabled,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; magnetic?: boolean }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: Variant
+  magnetic?: boolean
+  loading?: boolean
+}) {
   const { magneticHover } = useAppStore()
   return (
     <button
@@ -31,7 +38,17 @@ export function Button({
         className,
       )}
       data-variant={variant}
+      data-loading={loading ? 'true' : undefined}
+      disabled={disabled || loading}
       {...props}
-    />
+    >
+      {loading ? (
+        <span
+          className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent"
+          aria-hidden
+        />
+      ) : null}
+      {children}
+    </button>
   )
 }

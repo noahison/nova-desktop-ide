@@ -2,18 +2,17 @@ import { Bot, FolderOpen, Minus, Search, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { pickDirectory, tryOpenAgentsWindow, tryWindowControl } from '@/lib/electron-bridge'
-import { apiPost } from '@/lib/api'
+import { apiPost, runApi } from '@/lib/api'
 import { folderName, shortenPath } from '@/lib/paths'
-import { hardwareLabelOf, modelLabelOf } from '@/lib/inference-label'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 
 export function Titlebar() {
   const { t } = useTranslation()
-  const { toast } = useToast()
+  const { toast, toastError } = useToast()
   const { workspaceRoot, setWorkspaceRoot, inference, setView, setCommandOpen, apiMode } = useAppStore()
-  const modelLabel = modelLabelOf(inference?.model, t('titlebar.model'))
-  const hardware = hardwareLabelOf(inference?.hardware, 'CPU')
+  const modelLabel = inference?.modelLabel || inference?.model || t('titlebar.model')
+  const hardware = String(inference?.hardware ?? 'CPU')
 
   async function openFolder() {
     const path = await pickDirectory()
@@ -21,7 +20,11 @@ export function Titlebar() {
       toast(t('app.demoBanner'))
       return
     }
-    const saved = await apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true })
+    const saved = await runApi(
+      () => apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true }),
+      toastError,
+    )
+    if (!saved) return
     setWorkspaceRoot(saved.root)
     toast(folderName(saved.root))
   }

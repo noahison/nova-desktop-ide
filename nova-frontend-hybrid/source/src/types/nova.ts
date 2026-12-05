@@ -125,6 +125,7 @@ export interface InferenceSnapshot {
   mode?: 'local' | 'byok'
   status?: string
   model?: string | null
+  modelLabel?: string
   port?: number | null
   hardware?: string
   download?: {
@@ -133,10 +134,25 @@ export interface InferenceSnapshot {
     downloadedMb?: number
     totalMb?: number
     speedMBs?: number
+    targetId?: string
+    phase?: string
+    error?: string | null
   }
   models?: InferenceModel[]
   gpuPreference?: 'auto' | 'gpu' | 'off'
   setupChoice?: string
+  runtimePhase?: string
+  engineMissing?: boolean
+  engineMessage?: string | null
+  modelPhase?: string | null
+  byok?: {
+    provider?: string | null
+    hasKey?: boolean
+    baseURL?: string
+    model?: string
+  }
+  switchable?: boolean
+  setup?: Record<string, unknown>
   error?: string
   [key: string]: unknown
 }
@@ -149,6 +165,8 @@ export interface InferenceModel {
   vramGb?: number
   suitability?: string[]
   installed?: boolean
+  recommended?: boolean
+  fits?: boolean
   compatibility?: 'green' | 'yellow' | 'red' | string
   [key: string]: unknown
 }

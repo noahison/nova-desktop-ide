@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
-import { apiGet, apiPost } from '@/lib/api'
+import { apiGet, apiPost, runApi } from '@/lib/api'
 import { pickDirectory } from '@/lib/electron-bridge'
+import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { CodingRun, FileNode, GitSnapshot } from '@/types/nova'
 
@@ -24,6 +25,7 @@ function flattenFiles(nodes: FileNode[], query: string): FileNode[] {
 
 export function CodeView() {
   const { t } = useTranslation()
+  const { toastError } = useToast()
   const { workspaceRoot, setWorkspaceRoot } = useAppStore()
   const [tab, setTab] = useState<CodeTab>('files')
   const [tree, setTree] = useState<FileNode[]>([])
@@ -46,41 +48,56 @@ export function CodeView() {
 
   const files = useMemo(() => flattenFiles(tree, filter), [filter, tree])
 
+  async function refreshTreeForRoot(root: string | null) {
+    if (!root) {
+      setTree([])
+      return
+    }
+    const next = await runApi(() => apiGet<FileNode[]>('/code/tree'), (message) => {
+      setError(message)
+      toastError(message)
+    })
+    // Adapter already unwraps `{ nodes }` → FileNode[].
+    setTree(Array.isArray(next) ? next : [])
+  }
+
   async function openFolder() {
     const path = await pickDirectory()
     if (!path) {
       setError(t('empty.noFolder'))
       return
     }
-    const saved = await apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true })
+    const saved = await runApi(
+      () => apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true }),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (!saved) return
     setWorkspaceRoot(saved.root)
     setError(null)
     setTab('files')
+    // Load tree immediately after Windows/desktop folder pick (don't wait only on effect).
+    await refreshTreeForRoot(saved.root)
+    await refreshGitForRoot(saved.root)
   }
 
   async function refreshTree() {
-    if (!workspaceRoot) {
-      setTree([])
-      return
-    }
-    try {
-      const next = await apiGet<FileNode[]>('/code/tree')
-      setTree(Array.isArray(next) ? next : [])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Tree failed')
-    }
+    await refreshTreeForRoot(workspaceRoot)
   }
 
-  async function refreshGit() {
-    if (!workspaceRoot) {
+  async function refreshGitForRoot(root: string | null) {
+    if (!root) {
       setGit(null)
       return
     }
-    try {
-      setGit(await apiGet<GitSnapshot>('/code/git'))
-    } catch {
-      setGit({ available: false, branch: null, files: [], commits: [] })
-    }
+    const next = await runApi(() => apiGet<GitSnapshot>('/code/git'))
+    setGit(next ?? { available: false, branch: null, files: [], commits: [] })
+  }
+
+  async function refreshGit() {
+    await refreshGitForRoot(workspaceRoot)
   }
 
   useEffect(() => {
@@ -91,8 +108,14 @@ export function CodeView() {
   async function openFile(path: string) {
     setSelectedPath(path)
     setOpenTabs((tabs) => (tabs.includes(path) ? tabs : [...tabs, path]))
-    const file = await apiGet<{ content: string }>(`/code/file?path=${encodeURIComponent(path)}`)
-    setFileContent(file.content)
+    const file = await runApi(
+      () => apiGet<{ content: string }>(`/code/file?path=${encodeURIComponent(path)}`),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (file) setFileContent(file.content)
   }
 
   function closeTab(path: string) {
@@ -111,13 +134,31 @@ export function CodeView() {
   }
 
   async function showDiff(path: string) {
-    const diff = await apiGet<{ path: string; diff: string }>(`/code/git/diff?path=${encodeURIComponent(path)}`)
-    setSelectedDiff(diff)
+    // Desktop has no GET /code/git/diff — soft-fail and show status-only placeholder.
+    const diff = await runApi(() =>
+      apiGet<{ path: string; diff: string }>(`/code/git/diff?path=${encodeURIComponent(path)}`),
+    )
+    if (diff?.diff) {
+      setSelectedDiff(diff)
+      return
+    }
+    const status = git?.files.find((file) => file.path === path)?.status ?? '?'
+    setSelectedDiff({
+      path,
+      diff: t('code.diffUnavailable', { status }),
+    })
   }
 
   async function createFile() {
     if (!newFile.trim()) return
-    await apiPost('/code/file', { action: 'create', path: newFile.trim(), content: '', confirmed: true })
+    const created = await runApi(
+      () => apiPost('/code/file', { action: 'create', path: newFile.trim(), content: '', confirmed: true }),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (created === null) return
     setNewFile('')
     await refreshTree()
   }
@@ -126,52 +167,76 @@ export function CodeView() {
     if (!task.trim()) return
     setRunning(true)
     setError(null)
-    try {
-      const result = await apiPost<CodingRun>('/code/run', {
-        task: task.trim(),
-        confirmed: true,
-        allowCommit,
-      })
+    const result = await runApi(
+      () =>
+        apiPost<CodingRun>('/code/run', {
+          task: task.trim(),
+          confirmed: true,
+          allowCommit,
+        }),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (result) {
       setRunResult(result)
       await refreshGit()
       await refreshTree()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Run failed')
-    } finally {
-      setRunning(false)
     }
+    setRunning(false)
   }
 
   async function draftCommit() {
-    const draft = await apiPost<{ message: string }>('/code/git/message', { confirmed: true })
-    setCommitMessage(draft.message)
+    const draft = await runApi(
+      () => apiPost<{ message: string }>('/code/git/message', { confirmed: true }),
+      (message) => toastError(message),
+    )
+    if (draft) setCommitMessage(draft.message)
   }
 
   async function commit() {
     if (!commitMessage.trim()) return
-    await apiPost('/code/git/commit', { message: commitMessage.trim(), confirmed: true })
+    const ok = await runApi(
+      () => apiPost('/code/git/commit', { message: commitMessage.trim(), confirmed: true }),
+      (message) => toastError(message),
+    )
+    if (ok === null) return
     setCommitMessage('')
     await refreshGit()
   }
 
   async function planAndExec(riskOverride?: 'build' | 'install') {
-    const plan = await apiPost<{ command: string; risk: 'read' | 'test' | 'build' | 'install' }>('/code/plan', {
-      command,
-    })
+    const plan = await runApi(
+      () =>
+        apiPost<{ command: string; risk: 'read' | 'test' | 'build' | 'install' }>('/code/plan', {
+          command,
+        }),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (!plan) return
     if ((plan.risk === 'build' || plan.risk === 'install') && riskOverride !== plan.risk) {
       setPendingRisk(plan.risk)
       setTerminalOut(`Approval required for ${plan.risk}: ${plan.command}`)
       return
     }
     setPendingRisk(null)
-    const result = await apiPost<{ stdout?: string; stderr?: string; exitCode: number; command: string }>(
-      '/code/exec',
-      {
-        command: plan.command,
-        confirmed: true,
-        ...(riskOverride ? { risk: riskOverride } : {}),
+    const result = await runApi(
+      () =>
+        apiPost<{ stdout?: string; stderr?: string; exitCode: number; command: string }>('/code/exec', {
+          command: plan.command,
+          confirmed: true,
+          ...(riskOverride ? { risk: riskOverride } : {}),
+        }),
+      (message) => {
+        setError(message)
+        toastError(message)
       },
     )
+    if (!result) return
     setTerminalOut(
       `$ ${result.command}\n${result.stdout ?? ''}${result.stderr ?? ''}\nexit ${result.exitCode}\n`,
     )
@@ -396,19 +461,37 @@ export function CodeView() {
                     setCommand(preset)
                     void (async () => {
                       setCommand(preset)
-                      const plan = await apiPost<{ command: string; risk: 'read' | 'test' | 'build' | 'install' }>('/code/plan', {
-                        command: preset,
-                      })
+                      const plan = await runApi(
+                        () =>
+                          apiPost<{ command: string; risk: 'read' | 'test' | 'build' | 'install' }>('/code/plan', {
+                            command: preset,
+                          }),
+                        (message) => {
+                          setError(message)
+                          toastError(message)
+                        },
+                      )
+                      if (!plan) return
                       if (plan.risk === 'build' || plan.risk === 'install') {
                         setPendingRisk(plan.risk)
                         setTerminalOut(`Approval required for ${plan.risk}: ${plan.command}`)
                         return
                       }
-                      const result = await apiPost<{ stdout?: string; stderr?: string; exitCode: number; command: string }>(
-                        '/code/exec',
-                        { command: plan.command, confirmed: true },
+                      const result = await runApi(
+                        () =>
+                          apiPost<{ stdout?: string; stderr?: string; exitCode: number; command: string }>(
+                            '/code/exec',
+                            { command: plan.command, confirmed: true },
+                          ),
+                        (message) => {
+                          setError(message)
+                          toastError(message)
+                        },
                       )
-                      setTerminalOut(`$ ${result.command}\n${result.stdout ?? ''}${result.stderr ?? ''}\nexit ${result.exitCode}\n`)
+                      if (!result) return
+                      setTerminalOut(
+                        `$ ${result.command}\n${result.stdout ?? ''}${result.stderr ?? ''}\nexit ${result.exitCode}\n`,
+                      )
                     })()
                   }}
                 >

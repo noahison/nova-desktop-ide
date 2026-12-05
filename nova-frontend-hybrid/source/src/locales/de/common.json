@@ -162,6 +162,7 @@
     "approve": "Freigeben",
     "reject": "Ablehnen",
     "clear": "Leeren",
+    "diffUnavailable": "Diff-Route nicht verfügbar (Status: {{status}}).",
     "tabs": {
       "files": "Dateien",
       "task": "Aufgabe",
@@ -175,12 +176,22 @@
     "cancel": "Abbrechen",
     "delete": "Löschen",
     "load": "Modell laden",
+    "activate": "Aktivieren",
     "stop": "Engine stoppen",
     "restart": "Neu starten",
     "cloud": "Cloud-Anbieter",
     "gpu": "GPU-Präferenz",
     "importFile": "GGUF importieren",
-    "search": "Modelle suchen…"
+    "search": "Modelle suchen…",
+    "downloadStarted": "Download gestartet",
+    "loaded": "Modell ausgewählt",
+    "restarted": "Engine neu gestartet",
+    "imported": "Modell importiert",
+    "engineMissing": "Lokale Inferenz-Engine fehlt in dieser Installation.",
+    "statusInstalled": "Installiert",
+    "statusActive": "Bereit / Aktiv",
+    "statusDownloading": "Lädt…",
+    "statusAvailable": "Verfügbar"
   },
   "dictation": {
     "title": "System-Diktat",
@@ -201,7 +212,9 @@
     "policies": "Policies",
     "add": "Hinzufügen",
     "search": "Suche testen",
-    "audit": "Policy-Audit"
+    "audit": "Policy-Audit",
+    "reindexStarted": "Neuindexierung gestartet",
+    "needModel": "Kein Modell für den Prompt-Test verfügbar."
   },
   "pulse": {
     "title": "Wochenimpuls",

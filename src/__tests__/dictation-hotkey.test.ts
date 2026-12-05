@@ -129,6 +129,7 @@ describe("system dictation hotkey", () => {
     expect(main).toContain("attachDictationHotkey");
     expect(main).toContain("pasteIntoForeground");
     expect(main).toContain("clipboard.writeText");
-    expect(main).toContain("if (!smokeTest) attachDictationHotkey()");
+    expect(main).toContain("if (!smokeTest && !hybridVerify) attachDictationHotkey()");
   });
 });
+

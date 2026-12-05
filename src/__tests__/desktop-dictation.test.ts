@@ -82,17 +82,19 @@ describe("local dictation interface", () => {
     expect(whisperCppArguments(model, path.join(dir, "speech.wav"))).toEqual(["-m", model, "-f", path.join(dir, "speech.wav"), "-l", "de", "-nt", "-np", "-ng"]);
     const bundled = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-bundle-"));
     dirs.push(bundled);
-    const bundledBin = path.join(bundled, "whisper-cli.exe");
+    // Platform-native binary name: Linux CI looks for whisper-cli, Windows for whisper-cli.exe.
+    const bundledBinName = process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli";
+    const bundledBin = path.join(bundled, bundledBinName);
     const bundledModel = path.join(bundled, "ggml-tiny-q5_1.bin");
-    fs.writeFileSync(bundledBin, ""); fs.writeFileSync(bundledModel, "");
+    fs.writeFileSync(bundledBin, "x"); fs.writeFileSync(bundledModel, "x");
     expect(resolveWhisperPaths({ AUTOMATON_WHISPER_DIR: bundled }, path.join(dir, "missing"), fs.existsSync)).toEqual({ bin: bundledBin, model: bundledModel });
     const resources = fs.mkdtempSync(path.join(os.tmpdir(), "nova-whisper-resources-"));
     dirs.push(resources);
     const resourceDir = path.join(resources, "models", "whisper");
     fs.mkdirSync(resourceDir, { recursive: true });
-    const resourceBin = path.join(resourceDir, "whisper-cli.exe");
+    const resourceBin = path.join(resourceDir, bundledBinName);
     const resourceModel = path.join(resourceDir, "ggml-tiny-q5_1.bin");
-    fs.writeFileSync(resourceBin, ""); fs.writeFileSync(resourceModel, "");
+    fs.writeFileSync(resourceBin, "x"); fs.writeFileSync(resourceModel, "x");
     const previousResources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
     Object.defineProperty(process, "resourcesPath", { value: resources, configurable: true });
     try {

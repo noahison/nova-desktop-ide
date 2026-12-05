@@ -1,0 +1,4 @@
+SOURCE_SHA=de10100345ae977a4e90463ab45e9254ce189316
+BASE_SHA=769d9a4d9b8afcf712cbbfe72f75d6aa11394082
+REPO=noahison/nova-frontend-v2
+BRANCH=v2-hybrid

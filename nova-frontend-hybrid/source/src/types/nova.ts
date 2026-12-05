@@ -1,0 +1,209 @@
+export type Locale = 'de' | 'en'
+export type ThemeMode = 'dark' | 'light'
+export type AppView =
+  | 'dashboard'
+  | 'chat'
+  | 'code'
+  | 'models'
+  | 'dictation'
+  | 'knowledge'
+  | 'pulse'
+  | 'settings'
+
+export type DictationToggle = 'start' | 'stop'
+export type DictationReport =
+  | { phase: 'listening' | 'active' | 'transcribing' }
+  | { phase: 'done'; text: string }
+  | { phase: 'error'; message?: string }
+
+export interface NovaDesktopApi {
+  setLocale?: (locale: Locale) => void
+  pickDirectory?: () => Promise<string | null>
+  pickModelFile?: () => Promise<string | null>
+  onDictationToggle?: (cb: (action: DictationToggle) => void) => () => void
+  reportDictation?: (payload: DictationReport) => void
+  // Spec extras — optional if a shell ever exposes them
+  minimize?: () => void
+  maximize?: () => void
+  close?: () => void
+  openAgentsWindow?: () => void
+}
+
+export interface StatusResponse {
+  agent: string
+  heartbeat: string
+  autonomousAvailable: boolean
+  heartbeatAvailable: boolean
+  selfModificationAvailable: boolean
+  reason?: string
+  monthlyEstimatedUsd: number
+  dailyEstimatedUsd: number
+  monthlyLimitUsd: number
+  dailyLimitUsd: number
+  budgetState: 'ok' | 'warning' | 'exhausted'
+  legacyInferenceCents?: number
+  legacyTransferCents?: number
+  legacyX402Cents?: number
+}
+
+export interface PublicConfig {
+  hasApiKey: boolean
+  maskedApiKey: string
+  keySource: 'safeStorage' | 'environment' | 'none'
+  secureStorageAvailable: boolean
+  model: string
+  baseURL: string
+  dailyLimitUsd: number
+  inputPriceUsdPerMillion: number
+  outputPriceUsdPerMillion: number
+  allowUnknownModelPrices: boolean
+  monthlyLimitUsd: number
+  secretStorage: string
+}
+
+export interface ChatSummary {
+  id: string
+  name: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant' | 'error'
+  text: string
+  agentName?: string | null
+  createdAt: string
+}
+
+export interface AgentInfo {
+  id: string
+  name: string
+  description?: string
+  systemPrompt?: string
+  model?: string
+  skills?: string[]
+}
+
+export interface FileNode {
+  name: string
+  path: string
+  type: 'file' | 'directory'
+  children?: FileNode[]
+}
+
+export interface GitFile {
+  path: string
+  status: string
+}
+
+export interface GitSnapshot {
+  available: boolean
+  branch: string | null
+  files: GitFile[]
+  commits: { hash: string; subject: string; date: string }[]
+  skipped?: boolean
+}
+
+export interface CodingStep {
+  action: string
+  detail: string
+  ok: boolean
+}
+
+export interface CodingRun {
+  summary: string
+  finished: boolean
+  steps: CodingStep[]
+  changes: { path: string; added: number; removed: number; preview?: string }[]
+  tests: { command: string; exitCode: number; output: string; timedOut?: boolean }[]
+  corrections?: number
+  commit: { hash: string; message: string; files: string[] } | null
+}
+
+export interface InferenceSnapshot {
+  mode?: 'local' | 'byok'
+  status?: string
+  model?: string | null
+  port?: number | null
+  hardware?: string
+  download?: {
+    active?: boolean
+    percent?: number
+    downloadedMb?: number
+    totalMb?: number
+    speedMBs?: number
+  }
+  models?: InferenceModel[]
+  gpuPreference?: 'auto' | 'gpu' | 'off'
+  setupChoice?: string
+  error?: string
+  [key: string]: unknown
+}
+
+export interface InferenceModel {
+  id: string
+  name?: string
+  sizeGb?: number
+  quant?: string
+  vramGb?: number
+  suitability?: string[]
+  installed?: boolean
+  compatibility?: 'green' | 'yellow' | 'red' | string
+  [key: string]: unknown
+}
+
+export interface DocumentItem {
+  id: string
+  collection: 'projects' | 'notes' | 'documentation' | string
+  title: string
+  content: string
+  createdAt?: string
+}
+
+export interface PromptItem {
+  id: string
+  name: string
+  versions?: { version: number; body: string; createdAt?: string }[]
+  body?: string
+}
+
+export interface DictationCapability {
+  webSpeech: string
+  webSpeechNote?: string
+  local: {
+    engine?: string
+    ready: boolean
+    reason?: string
+    issue?: string
+  }
+}
+
+export interface PulseNewsResponse {
+  items: { id?: string; title?: string; body?: string; createdAt?: string; [key: string]: unknown }[]
+  status: { enabled?: boolean; [key: string]: unknown }
+}
+
+export interface WorkflowScheduleStatus {
+  dailyLimit: number
+  todayCount: number
+  schedules: {
+    workflowId: string
+    enabled?: boolean
+    scheduleEnabled?: boolean
+    interval?: string
+    dailyTime?: string
+    input?: string
+  }[]
+}
+
+export type SettingsCategory =
+  | 'general'
+  | 'appearance'
+  | 'agents'
+  | 'models'
+  | 'dictation'
+  | 'git'
+  | 'browser'
+  | 'rag'
+  | 'security'

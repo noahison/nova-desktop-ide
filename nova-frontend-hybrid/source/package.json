@@ -1,0 +1,40 @@
+{
+  "name": "nova-frontend-v2",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --pretty false",
+    "test": "node --experimental-strip-types --import ./scripts/register-alias.mjs --test scripts/unit-design.test.mjs scripts/unit-adapter.test.mjs",
+    "audit:demo": "node scripts/demo-audit.mjs",
+    "check:design": "node --experimental-strip-types scripts/responsive-design-check.mjs",
+    "screenshots:hybrid": "node scripts/capture-hybrid-screenshots.mjs",
+    "test:e2e-adapter": "node scripts/e2e-adapter.mjs",
+    "fake-backend": "node scripts/fake-desktop-backend.mjs"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "i18next": "^27.2.11",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "playwright": "^1.49.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "description": "Nova Desktop IDE frontend v2 (clean-sheet redesign)"
+}

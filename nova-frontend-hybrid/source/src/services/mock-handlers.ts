@@ -1,0 +1,785 @@
+/** In-memory mock REST handlers for browser demo mode. */
+import { ApiError } from '@/services/errors'
+
+const STORAGE_KEY = 'nova.demo.v1'
+
+type Msg = {
+  id: string
+  role: 'user' | 'assistant' | 'error'
+  text: string
+  agentName?: string
+  createdAt: string
+}
+
+type DemoState = {
+  workspace: string | null
+  chats: { id: string; name: string; createdAt: string; updatedAt: string }[]
+  messages: Record<string, Msg[]>
+  documents: { id: string; collection: string; title: string; content: string }[]
+  prompts: { id: string; name: string; versions: { version: number; body: string }[] }[]
+  ragEnabled: boolean
+  backgroundActive: boolean
+  indexState: 'idle' | 'indexing' | 'ready' | 'error'
+  indexProgress: number
+  settingsExtras: Record<string, string | number | boolean>
+  pulseItems: { id: string; title: string; body: string; createdAt: string }[]
+  schedules: {
+    dailyLimit: number
+    todayCount: number
+    schedules: { workflowId: string; enabled: boolean; interval: string; dailyTime: string; input: string }[]
+  }
+  gitFiles: { path: string; status: string; diff: string }[]
+  fileContents: Record<string, string>
+  inference: {
+    mode: 'local' | 'byok'
+    status: string
+    model: string | null
+    port: number | null
+    hardware: string
+    gpuPreference: 'auto' | 'gpu' | 'off'
+    download: {
+      active: boolean
+      percent: number
+      downloadedMb: number
+      totalMb: number
+      speedMBs: number
+      targetId?: string
+    }
+    models: {
+      id: string
+      name: string
+      sizeGb: number
+      quant: string
+      vramGb: number
+      suitability: string[]
+      installed: boolean
+      compatibility: string
+    }[]
+  }
+  config: {
+    hasApiKey: boolean
+    maskedApiKey: string
+    keySource: 'safeStorage' | 'environment' | 'none'
+    secureStorageAvailable: boolean
+    model: string
+    baseURL: string
+    dailyLimitUsd: number
+    inputPriceUsdPerMillion: number
+    outputPriceUsdPerMillion: number
+    allowUnknownModelPrices: boolean
+    monthlyLimitUsd: number
+    secretStorage: string
+  }
+  logs: string[]
+}
+
+function now() {
+  return new Date().toISOString()
+}
+
+function seed(): DemoState {
+  const created = now()
+  return {
+    workspace: '/Users/demo/nova-project',
+    chats: [
+      { id: 'chat-1', name: 'Willkommen', createdAt: created, updatedAt: created },
+      { id: 'chat-2', name: 'Refactor AppShell', createdAt: created, updatedAt: created },
+    ],
+    messages: {
+      'chat-1': [
+        {
+          id: 'm1',
+          role: 'assistant',
+          text: 'NOVA ist bereit. Starte eine Aufgabe oder öffne einen Arbeitsordner.',
+          agentName: 'NOVA',
+          createdAt: created,
+        },
+      ],
+      'chat-2': [
+        {
+          id: 'm2',
+          role: 'user',
+          text: 'Kannst du die Sidebar kompakter machen?',
+          createdAt: created,
+        },
+        {
+          id: 'm3',
+          role: 'assistant',
+          text: 'Ja. Ich würde die Labels bei schmaler Breite ausblenden und Icons behalten — soll ich das umsetzen?',
+          agentName: 'Coder',
+          createdAt: created,
+        },
+      ],
+    },
+    documents: [
+      {
+        id: 'doc-1',
+        collection: 'notes',
+        title: 'Architektur-Notizen',
+        content: 'Zinc theme, state tabs, command palette, demo mock API.',
+      },
+      {
+        id: 'doc-2',
+        collection: 'documentation',
+        title: 'API Vertrag',
+        content: 'REST under /${token}/api. Preload: window.novaDesktop.',
+      },
+    ],
+    prompts: [
+      {
+        id: 'prompt-1',
+        name: 'Code Reviewer',
+        versions: [{ version: 1, body: 'Review the diff for correctness and clarity.' }],
+      },
+    ],
+    ragEnabled: true,
+    backgroundActive: false,
+    indexState: 'ready',
+    indexProgress: 100,
+    settingsExtras: {},
+    pulseItems: [
+      {
+        id: 'p1',
+        title: 'Wochenbericht',
+        body: 'Lokale Modelle und Agenten-Workflows bleiben der Fokus.',
+        createdAt: created,
+      },
+    ],
+    schedules: {
+      dailyLimit: 10,
+      todayCount: 1,
+      schedules: [{ workflowId: 'wf-1', enabled: false, interval: 'daily', dailyTime: '09:00', input: '' }],
+    },
+    gitFiles: [
+      {
+        path: 'src/App.tsx',
+        status: 'M',
+        diff: '@@\n-export default function App() {}\n+export default function App() {\n+  return <Shell />\n+}\n',
+      },
+      {
+        path: 'src/index.css',
+        status: 'M',
+        diff: '@@\n+:root { --muted: #b8b8c2; }\n',
+      },
+    ],
+    fileContents: {
+      'src/App.tsx': `import { AppShell } from '@/components/shell/AppShell'\n\nexport default function App() {\n  return <AppShell />\n}\n`,
+      'src/main.tsx': `import { createRoot } from 'react-dom/client'\nimport App from './App'\n\ncreateRoot(document.getElementById('root')!).render(<App />)\n`,
+      'package.json': `{\n  "name": "nova-frontend-v2",\n  "private": true\n}\n`,
+      'README.md': `# NOVA Frontend v2\n\nInteractive browser demo.\n`,
+    },
+    inference: {
+      mode: 'local',
+      status: 'ready',
+      model: 'qwen2.5-3b-instruct-q4_k_m',
+      port: 3928,
+      hardware: 'CPU',
+      gpuPreference: 'auto',
+      download: { active: false, percent: 0, downloadedMb: 0, totalMb: 0, speedMBs: 0 },
+      models: [
+        {
+          id: 'qwen2.5-7b-instruct-q4_k_m',
+          name: 'Qwen2.5 7B Instruct',
+          sizeGb: 4.7,
+          quant: 'Q4_K_M',
+          vramGb: 6,
+          suitability: ['Coding', 'Allround'],
+          installed: false,
+          compatibility: 'yellow',
+        },
+        {
+          id: 'qwen2.5-3b-instruct-q4_k_m',
+          name: 'Qwen2.5 3B Instruct',
+          sizeGb: 2.1,
+          quant: 'Q4_K_M',
+          vramGb: 3,
+          suitability: ['Schnell', 'Allround'],
+          installed: true,
+          compatibility: 'green',
+        },
+        {
+          id: 'deepseek-coder-6.7b-q4',
+          name: 'DeepSeek Coder 6.7B',
+          sizeGb: 3.8,
+          quant: 'Q4_K_M',
+          vramGb: 5,
+          suitability: ['Coding'],
+          installed: false,
+          compatibility: 'yellow',
+        },
+      ],
+    },
+    config: {
+      hasApiKey: false,
+      maskedApiKey: '',
+      keySource: 'none',
+      secureStorageAvailable: false,
+      model: 'qwen2.5-3b-instruct-q4_k_m',
+      baseURL: '',
+      dailyLimitUsd: 5,
+      inputPriceUsdPerMillion: 0,
+      outputPriceUsdPerMillion: 0,
+      allowUnknownModelPrices: true,
+      monthlyLimitUsd: 25,
+      secretStorage: 'electron-safeStorage',
+    },
+    logs: ['Demo log: UI bootstrapped', 'Workspace indexed (48 chunks)'],
+  }
+}
+
+function loadDemo(): DemoState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return seed()
+    return { ...seed(), ...JSON.parse(raw) } as DemoState
+  } catch {
+    return seed()
+  }
+}
+
+let demo = typeof window !== 'undefined' ? loadDemo() : seed()
+let downloadTimer: number | null = null
+
+function persist() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(demo))
+  } catch {
+    /* ignore quota */
+  }
+}
+
+function log(line: string) {
+  demo.logs.unshift(line)
+  demo.logs = demo.logs.slice(0, 40)
+  persist()
+}
+
+/** Progressive typing helper for the chat UI in demo mode. */
+export async function streamDemoAssistant(
+  fullText: string,
+  onChunk: (text: string) => void,
+): Promise<string> {
+  let out = ''
+  const words = fullText.split(/(\s+)/)
+  for (const word of words) {
+    out += word
+    onChunk(out)
+    await new Promise((r) => setTimeout(r, 28 + Math.random() * 40))
+  }
+  return out
+}
+
+function startDownload(targetId?: string) {
+  const model = demo.inference.models.find((m) => m.id === targetId) ?? demo.inference.models.find((m) => !m.installed)
+  const totalMb = Math.round((model?.sizeGb ?? 2) * 1024)
+  demo.inference.download = {
+    active: true,
+    percent: 0,
+    downloadedMb: 0,
+    totalMb,
+    speedMBs: 18,
+    targetId: model?.id,
+  }
+  persist()
+  if (downloadTimer) window.clearInterval(downloadTimer)
+  downloadTimer = window.setInterval(() => {
+    if (!demo.inference.download.active) return
+    const next = Math.min(100, demo.inference.download.percent + 7 + Math.round(Math.random() * 5))
+    demo.inference.download.percent = next
+    demo.inference.download.downloadedMb = Math.round((next / 100) * totalMb)
+    demo.inference.download.speedMBs = 12 + Math.round(Math.random() * 10)
+    if (next >= 100) {
+      demo.inference.download.active = false
+      const id = demo.inference.download.targetId
+      const found = demo.inference.models.find((m) => m.id === id)
+      if (found) found.installed = true
+      log(`Modell ${found?.name ?? id} heruntergeladen`)
+      if (downloadTimer) window.clearInterval(downloadTimer)
+      downloadTimer = null
+    }
+    persist()
+    window.dispatchEvent(new CustomEvent('nova-demo-inference'))
+  }, 350)
+}
+
+function tree() {
+  return [
+    {
+      name: 'src',
+      path: 'src',
+      type: 'directory',
+      children: [
+        { name: 'App.tsx', path: 'src/App.tsx', type: 'file' },
+        { name: 'main.tsx', path: 'src/main.tsx', type: 'file' },
+        { name: 'index.css', path: 'src/index.css', type: 'file' },
+      ],
+    },
+    { name: 'package.json', path: 'package.json', type: 'file' },
+    { name: 'README.md', path: 'README.md', type: 'file' },
+  ]
+}
+
+export async function demoHandle<T>(method: string, path: string, body?: unknown): Promise<T> {
+  await new Promise((r) => setTimeout(r, 60 + Math.random() * 80))
+  const clean = path.split('?')[0]
+  const params = new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '')
+  const b = (body ?? {}) as Record<string, unknown>
+  const ok = <V>(value: V) => value as unknown as T
+
+  if (method === 'GET' && clean === '/status') {
+    return ok({
+      agent: 'stopped',
+      heartbeat: demo.backgroundActive ? 'running' : 'stopped',
+      autonomousAvailable: false,
+      heartbeatAvailable: true,
+      selfModificationAvailable: false,
+      reason: 'Demo mode — interactive mock',
+      monthlyEstimatedUsd: 0.42,
+      dailyEstimatedUsd: 0.08,
+      monthlyLimitUsd: demo.config.monthlyLimitUsd,
+      dailyLimitUsd: demo.config.dailyLimitUsd,
+      budgetState: 'ok',
+    })
+  }
+  if (method === 'GET' && clean === '/config') return ok(demo.config)
+  if (method === 'POST' && clean === '/config') {
+    demo.config = {
+      ...demo.config,
+      ...(typeof b.model === 'string' ? { model: b.model } : {}),
+      ...(typeof b.baseURL === 'string' ? { baseURL: b.baseURL } : {}),
+      ...(typeof b.dailyLimitUsd === 'number' ? { dailyLimitUsd: b.dailyLimitUsd } : {}),
+      ...(typeof b.monthlyLimitUsd === 'number' ? { monthlyLimitUsd: b.monthlyLimitUsd } : {}),
+      ...(typeof b.apiKey === 'string' && b.apiKey
+        ? { hasApiKey: true, maskedApiKey: `••••${String(b.apiKey).slice(-4)}`, keySource: 'safeStorage' as const }
+        : {}),
+    }
+    persist()
+    return ok(demo.config)
+  }
+  if (method === 'GET' && clean === '/chats') return ok(demo.chats)
+  if (method === 'POST' && clean === '/chats') {
+    const chat = {
+      id: `chat-${Date.now()}`,
+      name: typeof b.name === 'string' && b.name ? b.name : 'Neuer Chat',
+      createdAt: now(),
+      updatedAt: now(),
+    }
+    demo.chats.unshift(chat)
+    demo.messages[chat.id] = []
+    persist()
+    return ok(chat)
+  }
+  if (method === 'POST' && clean === '/chats/rename') {
+    const chat = demo.chats.find((c) => c.id === b.id)
+    if (chat && typeof b.name === 'string') {
+      chat.name = b.name
+      chat.updatedAt = now()
+    }
+    persist()
+    return ok({ saved: true })
+  }
+  if (method === 'DELETE' && clean === '/chats') {
+    demo.chats = demo.chats.filter((c) => c.id !== b.id)
+    delete demo.messages[String(b.id)]
+    persist()
+    return ok({ deleted: true })
+  }
+  if (method === 'GET' && clean === '/chats/messages') return ok(demo.messages[params.get('id') ?? ''] ?? [])
+  if (method === 'GET' && clean === '/chats/files') return ok([])
+  if (method === 'POST' && clean === '/chats/upload') {
+    return ok({ id: `file-${Date.now()}`, name: b.name, mime: b.mime })
+  }
+  if (method === 'GET' && clean === '/agents') {
+    return ok([
+      { id: 'coder', name: 'Coder', description: 'Implementiert und refactort Code' },
+      { id: 'planner', name: 'Planner', description: 'Erstellt strukturierte Pläne' },
+      { id: 'reviewer', name: 'Reviewer', description: 'Prüft Änderungen' },
+      { id: 'researcher', name: 'Researcher', description: 'Recherchiert Kontext' },
+    ])
+  }
+  if (method === 'POST' && clean === '/chat') {
+    const text = String(b.text ?? '')
+    const chatId = typeof b.chatId === 'string' ? b.chatId : undefined
+    const answer = buildAssistantReply(text, Boolean(b.automatic), typeof b.agentId === 'string' ? b.agentId : undefined)
+    if (chatId) {
+      demo.messages[chatId] ??= []
+      demo.messages[chatId].push({ id: `u-${Date.now()}`, role: 'user', text, createdAt: now() })
+      demo.messages[chatId].push({
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        text: answer,
+        agentName: typeof b.agentId === 'string' ? b.agentId : 'NOVA',
+        createdAt: now(),
+      })
+      const chat = demo.chats.find((c) => c.id === chatId)
+      if (chat) {
+        chat.updatedAt = now()
+        if (chat.name === 'Neuer Chat') chat.name = text.slice(0, 36) || chat.name
+      }
+      persist()
+    }
+    return ok({
+      answer,
+      agent: { id: typeof b.agentId === 'string' ? b.agentId : 'nova', name: typeof b.agentId === 'string' ? b.agentId : 'NOVA' },
+      automatic: Boolean(b.automatic),
+      estimatedMonthlySpendUsd: 0.42,
+      streamable: true,
+    })
+  }
+  if (method === 'GET' && clean === '/code/workspace') return ok({ root: demo.workspace })
+  if (method === 'POST' && clean === '/code/workspace') {
+    demo.workspace = typeof b.root === 'string' ? b.root : demo.workspace
+    demo.indexState = 'indexing'
+    demo.indexProgress = 10
+    persist()
+    window.setTimeout(() => {
+      demo.indexState = 'ready'
+      demo.indexProgress = 100
+      log('Workspace index ready')
+      persist()
+      window.dispatchEvent(new CustomEvent('nova-demo-index'))
+    }, 1200)
+    return ok({ root: demo.workspace })
+  }
+  if (method === 'GET' && clean === '/code/tree') {
+    if (!demo.workspace) throw new ApiError(400, { error: 'Bitte zuerst einen Arbeitsordner festlegen.' })
+    return ok(tree())
+  }
+  if (method === 'GET' && clean === '/code/file') {
+    const filePath = params.get('path') ?? ''
+    return ok({
+      path: filePath,
+      content: demo.fileContents[filePath] ?? `// demo content for ${filePath}\nexport {}\n`,
+    })
+  }
+  if (method === 'POST' && clean === '/code/file') {
+    const filePath = String(b.path ?? '')
+    if (b.action === 'create' || b.action === 'write') {
+      demo.fileContents[filePath] = String(b.content ?? '')
+      persist()
+      return ok({ path: filePath, bytes: demo.fileContents[filePath].length })
+    }
+    if (b.action === 'delete') {
+      delete demo.fileContents[filePath]
+      persist()
+      return ok({ deleted: true })
+    }
+    return ok({ path: filePath })
+  }
+  if (method === 'GET' && clean === '/code/git') {
+    if (!demo.workspace) throw new ApiError(400, { error: 'Kein Arbeitsordner.' })
+    return ok({
+      available: true,
+      branch: 'main',
+      files: demo.gitFiles.map(({ path: p, status }) => ({ path: p, status })),
+      commits: [
+        { hash: 'abc1234', subject: 'chore: bootstrap', date: now() },
+        { hash: 'def5678', subject: 'feat: chat layout', date: now() },
+      ],
+    })
+  }
+  if (method === 'GET' && clean === '/code/git/diff') {
+    const file = demo.gitFiles.find((f) => f.path === params.get('path'))
+    return ok({ path: params.get('path'), diff: file?.diff ?? '' })
+  }
+  if (method === 'POST' && clean === '/code/git/message') return ok({ message: 'chore: update app shell', source: 'draft' })
+  if (method === 'POST' && clean === '/code/git/commit') {
+    demo.gitFiles = []
+    persist()
+    return ok({ hash: `c${Date.now().toString(16).slice(-7)}`, message: b.message, files: [] })
+  }
+  if (method === 'POST' && clean === '/code/plan') {
+    const command = String(b.command ?? '')
+    const risk = /install|add/.test(command)
+      ? 'install'
+      : /build|tsc/.test(command)
+        ? 'build'
+        : /test/.test(command)
+          ? 'test'
+          : 'read'
+    return ok({ command, risk })
+  }
+  if (method === 'POST' && clean === '/code/exec') {
+    const command = String(b.command ?? '')
+    const stdout =
+      command.includes('test')
+        ? 'PASS src/App.test.tsx\n\nTests: 3 passed\n'
+        : command.includes('build')
+          ? 'vite v8 build\n✓ built in 210ms\n'
+          : command.includes('git')
+            ? 'On branch main\nnothing to commit\n'
+            : `$ ${command}\nDemo command completed.\n`
+    return ok({ command, exitCode: 0, stdout, stderr: '', risk: b.risk ?? 'read' })
+  }
+  if (method === 'POST' && clean === '/code/run') {
+    demo.gitFiles = [
+      {
+        path: 'src/App.tsx',
+        status: 'M',
+        diff: '@@\n+  // agent edit\n',
+      },
+      ...demo.gitFiles.filter((f) => f.path !== 'src/App.tsx'),
+    ]
+    persist()
+    return ok({
+      summary: `Aufgabe erledigt: ${String(b.task).slice(0, 80)}`,
+      finished: true,
+      steps: [
+        { action: 'plan', detail: 'Plan erstellt', ok: true },
+        { action: 'edit', detail: 'src/App.tsx aktualisiert', ok: true },
+        { action: 'test', detail: 'pnpm test — ok', ok: true },
+      ],
+      changes: [{ path: 'src/App.tsx', added: 3, removed: 1, preview: '+ // agent edit' }],
+      tests: [{ command: 'pnpm test', exitCode: 0, output: '3 passed' }],
+      corrections: 0,
+      commit: b.allowCommit ? { hash: 'a1b2c3d', message: 'chore: agent task', files: ['src/App.tsx'] } : null,
+    })
+  }
+  if (method === 'GET' && clean === '/code/rag') return ok({ enabled: demo.ragEnabled })
+  if (method === 'POST' && clean === '/code/rag') {
+    demo.ragEnabled = Boolean(b.enabled)
+    persist()
+    return ok({ enabled: demo.ragEnabled })
+  }
+  if (method === 'GET' && clean === '/code/index') {
+    return ok({
+      state: demo.indexState,
+      root: demo.workspace,
+      files: 12,
+      chunks: 48,
+      progress: demo.indexProgress,
+    })
+  }
+  if (method === 'GET' && clean === '/inference') return ok(demo.inference)
+  if (method === 'GET' && clean === '/inference/monitor') {
+    return ok({ cpu: 12 + Math.round(Math.random() * 8), ramMb: 420, gpu: demo.inference.hardware })
+  }
+  if (method === 'GET' && clean === '/inference/models/suggestions') return ok({ models: demo.inference.models })
+  if (method === 'GET' && clean === '/inference/models/search') {
+    const q = (params.get('q') ?? '').toLowerCase()
+    return ok({
+      models: demo.inference.models.filter((m) => `${m.id} ${m.name}`.toLowerCase().includes(q)),
+    })
+  }
+  if (method === 'POST' && clean === '/inference/model') {
+    demo.inference.model = String(b.id)
+    demo.inference.status = 'ready'
+    demo.inference.port = 3928
+    log(`Modell geladen: ${b.id}`)
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'POST' && clean === '/inference/setup') {
+    if (b.action === 'start') startDownload(typeof b.id === 'string' ? b.id : undefined)
+    else {
+      demo.inference.download.active = false
+      if (downloadTimer) window.clearInterval(downloadTimer)
+      downloadTimer = null
+    }
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'POST' && clean === '/inference/mode') {
+    demo.inference.mode = b.mode === 'byok' ? 'byok' : 'local'
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'POST' && clean === '/inference/gpu') {
+    demo.inference.gpuPreference = b.preference as 'auto' | 'gpu' | 'off'
+    demo.inference.hardware = b.preference === 'off' ? 'CPU' : b.preference === 'gpu' ? 'CUDA' : 'CPU'
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'POST' && clean === '/inference/byok') {
+    demo.inference.mode = 'byok'
+    demo.config.hasApiKey = Boolean(b.apiKey)
+    if (typeof b.apiKey === 'string' && b.apiKey) demo.config.maskedApiKey = `••••${b.apiKey.slice(-4)}`
+    if (typeof b.model === 'string') demo.config.model = b.model
+    if (typeof b.baseURL === 'string') demo.config.baseURL = b.baseURL
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'POST' && clean === '/inference/models/import') {
+    const model = demo.inference.models[0]
+    if (model) model.installed = true
+    persist()
+    return ok(demo.inference)
+  }
+  if (method === 'GET' && clean === '/dictation') {
+    return ok({
+      webSpeech: 'renderer',
+      webSpeechNote: 'Browser demo: simulated dictation overlay.',
+      local: { engine: 'whisper-cli', ready: true, reason: undefined },
+    })
+  }
+  if (method === 'POST' && clean === '/dictation/transcribe') {
+    return ok({ text: 'Dies ist eine Demo-Transkription aus dem Browser-Prototyp.' })
+  }
+  if (method === 'GET' && clean === '/documents') {
+    const q = (params.get('q') ?? '').toLowerCase()
+    return ok(
+      demo.documents.filter(
+        (d) => !q || d.title.toLowerCase().includes(q) || d.content.toLowerCase().includes(q),
+      ),
+    )
+  }
+  if (method === 'POST' && clean === '/documents') {
+    const doc = {
+      id: `doc-${Date.now()}`,
+      collection: String(b.collection ?? 'notes'),
+      title: String(b.title ?? 'Untitled'),
+      content: String(b.content ?? ''),
+    }
+    demo.documents.unshift(doc)
+    persist()
+    return ok(doc)
+  }
+  if (method === 'DELETE' && clean === '/documents') {
+    demo.documents = demo.documents.filter((d) => d.id !== b.id)
+    persist()
+    return ok({ deleted: true })
+  }
+  if (method === 'GET' && clean === '/memory') {
+    const q = (params.get('q') ?? '').toLowerCase()
+    const hits = demo.documents
+      .filter((d) => !q || `${d.title} ${d.content}`.toLowerCase().includes(q))
+      .map((d) => ({
+        kind: 'document',
+        id: d.id,
+        title: d.title,
+        content: d.content,
+        created_at: now(),
+        score: 0.82,
+      }))
+    return ok(hits)
+  }
+  if (method === 'GET' && clean === '/prompts') return ok(demo.prompts)
+  if (method === 'POST' && clean === '/prompts') {
+    const existing = demo.prompts.find((p) => p.name === b.name)
+    if (existing) {
+      existing.versions.push({ version: existing.versions.length + 1, body: String(b.body ?? '') })
+      persist()
+      return ok(existing)
+    }
+    const prompt = {
+      id: `prompt-${Date.now()}`,
+      name: String(b.name ?? 'Prompt'),
+      versions: [{ version: 1, body: String(b.body ?? '') }],
+    }
+    demo.prompts.unshift(prompt)
+    persist()
+    return ok(prompt)
+  }
+  if (method === 'POST' && clean === '/prompts/test') {
+    return ok({
+      answer: `Demo prompt output for version ${b.version}.`,
+      model: b.model,
+      durationMs: 320,
+      usage: null,
+      estimatedTokensCharged: 120,
+      estimatedMonthlySpendUsd: 0.42,
+    })
+  }
+  if (method === 'GET' && clean === '/approvals') {
+    return ok([{ id: 'ap-1', action: 'activate_skill', detail: 'Skill quarantine review', status: 'open' }])
+  }
+  if (method === 'POST' && clean === '/approvals/decision') {
+    return ok({ id: b.id, decision: b.decision })
+  }
+  if (method === 'GET' && clean === '/audit') {
+    return ok([
+      { id: 'au-1', action: 'terminal.exec', decision: 'approved', detail: 'pnpm test' },
+      { id: 'au-2', action: 'network', decision: 'denied', detail: 'external fetch blocked' },
+    ])
+  }
+  if (method === 'GET' && clean === '/skills/quarantine') {
+    return ok([{ id: 'skill-demo', name: 'demo-skill', status: 'quarantined' }])
+  }
+  if (method === 'GET' && clean === '/pulse/news') {
+    return ok({ items: demo.pulseItems, status: { enabled: true } })
+  }
+  if (method === 'POST' && clean === '/pulse/settings') return ok({ enabled: Boolean(b.enabled) })
+  if (method === 'POST' && clean === '/pulse/generate') {
+    const item = {
+      id: `p-${Date.now()}`,
+      title: 'NOVA Pulse',
+      body: `Bericht (${String(b.depth)}): Themen ${Array.isArray(b.topics) ? b.topics.join(', ') : ''}.\n\nHighlights:\n- Lokale Inferenzen stabil\n- Agenten-Routinen aktiv`,
+      createdAt: now(),
+    }
+    demo.pulseItems.unshift(item)
+    persist()
+    return ok(item)
+  }
+  if (method === 'GET' && clean === '/background') return ok({ active: demo.backgroundActive })
+  if (method === 'POST' && clean === '/background') {
+    demo.backgroundActive = Boolean(b.active)
+    persist()
+    return ok({ active: demo.backgroundActive })
+  }
+  if (method === 'GET' && clean === '/workflows') {
+    return ok([{ id: 'wf-1', name: 'Morgen-Briefing', graph: { nodes: [] } }])
+  }
+  if (method === 'GET' && clean === '/workflows/schedule') return ok(demo.schedules)
+  if (method === 'POST' && clean === '/workflows/schedule') {
+    const id = String(b.id ?? 'wf-1')
+    const row = demo.schedules.schedules.find((s) => s.workflowId === id)
+    if (row) {
+      row.enabled = Boolean(b.enabled)
+      if (typeof b.interval === 'string') row.interval = b.interval
+      if (typeof b.dailyTime === 'string') row.dailyTime = b.dailyTime
+    }
+    persist()
+    return ok(demo.schedules)
+  }
+  if (method === 'POST' && clean === '/workflows/schedule/limit') {
+    demo.schedules.dailyLimit = Number(b.limit) || 10
+    persist()
+    return ok(demo.schedules)
+  }
+  if (method === 'GET' && clean === '/tasks') {
+    return ok([
+      { id: 't1', title: 'Frontend v2', status: 'running' },
+      { id: 't2', title: 'Index workspace', status: 'done' },
+    ])
+  }
+  if (method === 'GET' && clean === '/logs') return ok(demo.logs)
+  if (method === 'GET' && clean === '/sidebar') return ok({ navigation: false, chat: false })
+  if (method === 'GET' && clean === '/mode') return ok({ mode: 'pro' })
+  if (method === 'POST' && clean === '/browser/task') {
+    return ok({
+      answer: `Inspected ${String((b as { task?: string }).task ?? '').slice(0, 80)} — demo page looks healthy.`,
+      steps: [
+        { action: 'navigate', detail: 'http://127.0.0.1:5174' },
+        { action: 'extract', detail: 'title=NOVA Desktop IDE' },
+      ],
+    })
+  }
+  if (method === 'GET' && clean === '/skills/suggestions') {
+    return ok({ suggestions: [{ id: 'review', label: 'Code review' }] })
+  }
+  if (method === 'POST' && clean === '/demo/settings') {
+    const patch: Record<string, string | number | boolean> = {}
+    for (const [key, value] of Object.entries(b)) {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        patch[key] = value
+      }
+    }
+    demo.settingsExtras = { ...demo.settingsExtras, ...patch }
+    persist()
+    return ok(demo.settingsExtras)
+  }
+  if (method === 'GET' && clean === '/demo/settings') return ok(demo.settingsExtras)
+
+  return ok({ ok: true, path: clean, method })
+}
+
+function buildAssistantReply(text: string, automatic: boolean, agentId?: string): string {
+  const who = agentId ?? (automatic ? 'NOVA Smart Router' : 'NOVA')
+  if (/git/i.test(text)) {
+    return `${who}: Aktuell liegen Demo-Änderungen in src/App.tsx und src/index.css. Soll ich eine Commit-Nachricht entwerfen?`
+  }
+  if (/erklär|explain/i.test(text)) {
+    return `${who}: Die App läuft als Browser-Prototyp mit Mock-API. Navigation, Chat, Code-Agent und Modelle sind vollständig klickbar.`
+  }
+  return `${who}: Verstanden — „${text.slice(0, 160)}“. Im Demo-Modus simuliere ich die Antwort und halte den Kontext in localStorage.`
+}

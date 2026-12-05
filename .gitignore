@@ -36,3 +36,10 @@ workspace/
 coverage/
 *.tsbuildinfo
 
+
+# Hybrid UI local rebuilds
+nova-frontend-hybrid/source/node_modules
+nova-frontend-hybrid/source/dist
+# Vendored hybrid build must be committed (root `dist` rule would ignore it)
+!nova-frontend-hybrid/dist/
+!nova-frontend-hybrid/dist/**

@@ -107,3 +107,20 @@ These are graceful in the hybrid UI („nicht verfügbar“ / demo-only), not bu
 2. Launch Electron with hybrid → titlebar **Verbunden**
 3. `?mock=1` → **Demo-Modus**
 4. Confirm `origin/main` SHA unchanged after push of `feat/v2-hybrid-ui`
+
+## Verification results (integrator run)
+
+| Check | Result |
+| --- | --- |
+| `pnpm run typecheck` | pass |
+| `vitest` `desktop-server.test.ts` | pass (4) |
+| Electron `--hybrid-verify` under xvfb | **Verbunden** + `hasBridge: true` (after CJS preload) |
+| Screenshot (Playwright vs real desktop HTTP API) | `media/nova-frontend-v2/hybrid-verbunden-real-backend.png` |
+| Screenshot (Electron capturePage) | `media/nova-frontend-v2/hybrid-verbunden-electron.png` |
+| `origin/main` | unchanged at `91592121858901250a077ab29a26985fe660dfea` |
+| Windows `.exe` on this Linux VM | **not produced** — no wine; `better-sqlite3` cannot cross-compile; use `.github/workflows/build-hybrid-windows.yml` on `windows-latest` (workflow_dispatch needs the file on default branch or Actions UI from this branch) |
+
+## Branch
+
+- https://github.com/noahison/nova-desktop-ide/tree/feat/v2-hybrid-ui
+- Tip (at doc write time): see `git log origin/feat/v2-hybrid-ui -1`

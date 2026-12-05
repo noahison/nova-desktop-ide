@@ -60,6 +60,20 @@ Exposes: `window.novaDesktop`, `window.electronAPI`, `window.__NOVA_BUILD_ID__`.
 - Git LFS: `LICENSE*` removed from LFS filter (remote LFS objects 404’d)
 - Inference: CI fetches real win-vulkan `llama-server` (rejects LFS pointer stubs)
 
+## Chat: Websuche + Titel (Backend-Vertrag)
+
+Contract for FE (bc-0fce): Project store `internal/web-search-contract.md`.
+
+| Feld / Mechanismus | Verhalten |
+| --- | --- |
+| `POST /api/chat` Body `webSearch?: boolean` | `true` → vor der Antwort schlanke DuckDuckGo-Suche + Seitenabruf (SSRF-geschützt); `false`/fehlt → kein Such-Netzzugriff |
+| Antwort `sources?: [{title,url}]` + `webSearch?: {attempted,used,error?}` | Quellen der verwendeten Treffer; Suchfehler → Chat läuft ohne Web-Kontext weiter (HTTP 200) |
+| `GET /api/inference` → `activity.phase` | `web_search` („Durchsuche das Internet…“), dann `generating`, danach `idle` |
+| Chat-Titel | Nach erster Assistant-Antwort: `assignChatTitle` (3–4 Wörter, nie Rohprompt 1:1); FE liest `GET /chats` |
+| Lokal GGUF | `repeat_penalty: 1.15` + Systemregel gegen fiktive Marken/Produkte |
+
+Implementierung: `src/infrastructure/web/web-search.ts`, Wiring in `src/desktop/routes/chat-routes.ts`.
+
 ## Packaging
 
 ```bash

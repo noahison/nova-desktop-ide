@@ -123,6 +123,36 @@ describe("shared local OpenAI-compatible provider", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("sets repeat_penalty for loopback llama-server requests only", async () => {
+    configureMockEnv();
+    const dir = makeScratch();
+    const create = vi.fn().mockResolvedValue(fakeCompletion());
+    const client = { chat: { completions: { create } } } as unknown as OpenAI;
+    const local = createLocalOpenRouterProvider({
+      client,
+      model: "local-gguf",
+      baseURL: "http://127.0.0.1:8080/v1",
+      inputPriceUsdPerMillion: 0,
+      outputPriceUsdPerMillion: 0,
+      zeroCost: true,
+      envPath: path.join(dir, "no-env"),
+      budgetPath: path.join(dir, "budget-local.json"),
+    });
+    await local.complete([{ role: "user", content: "hi" }], []);
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ repeat_penalty: 1.15 });
+
+    create.mockClear();
+    const cloud = createLocalOpenRouterProvider({
+      client,
+      model: "gpt-4o",
+      baseURL: "https://openrouter.ai/api/v1",
+      envPath: path.join(dir, "no-env"),
+      budgetPath: path.join(dir, "budget-cloud.json"),
+    });
+    await cloud.complete([{ role: "user", content: "hi" }], []);
+    expect(create.mock.calls[0]?.[0].repeat_penalty).toBeUndefined();
+  });
+
   it("fails closed when the local estimate reaches the $5 guard", async () => {
     configureMockEnv();
     const dir = makeScratch();

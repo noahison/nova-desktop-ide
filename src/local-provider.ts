@@ -127,13 +127,15 @@ export function createLocalOpenRouterProvider(options: {
         trustedFree,
       });
       // A failed request may still have been billed, so its reservation is intentionally retained.
-      const completion: ChatCompletion = await client.chat.completions.create({
+      // llama-server (loopback GGUF) accepts OpenAI-compat extras; repeat_penalty reduces loops.
+      const completion = await client.chat.completions.create({
         model,
         messages,
         tools,
         tool_choice: "auto",
         max_completion_tokens: reservation.maxOutputTokens,
-      }, requestOptions.signal ? { signal: requestOptions.signal } : undefined);
+        ...(isLoopbackEndpoint(baseURL) ? { repeat_penalty: 1.15 } : {}),
+      } as Parameters<OpenAI["chat"]["completions"]["create"]>[0], requestOptions.signal ? { signal: requestOptions.signal } : undefined) as ChatCompletion;
 
       const usage = completion.usage;
       let estimatedMonthlySpendUsd = readLedger(ledgerPath, reservation.reservation.month).spentUsd;

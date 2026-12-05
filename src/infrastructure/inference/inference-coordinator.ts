@@ -109,6 +109,8 @@ export interface InferenceSnapshot {
   runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null; detail?: string | null };
   engine: { missing: boolean; message: string | null };
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
+  /** Transient chat-pipeline activity for the hybrid working indicator (web search, etc.). */
+  activity?: { phase: "idle" | "web_search" | "generating" | null; detail?: string | null } | null;
 }
 
 export interface LocalMonitor {
@@ -228,6 +230,12 @@ export class InferenceCoordinator {
   private abort: AbortController | undefined;
   private cancelled = false;
   private runtime: InferenceSnapshot["runtime"] = { phase: "stopped", baseUrl: null };
+  private chatActivity: NonNullable<InferenceSnapshot["activity"]> = { phase: "idle", detail: null };
+
+  /** Updates the FE-visible chat activity phase (polled via GET /inference). */
+  setChatActivity(phase: "idle" | "web_search" | "generating" | null, detail?: string | null): void {
+    this.chatActivity = { phase: phase ?? "idle", detail: detail?.trim().slice(0, 160) || null };
+  }
   private samples: { at: number; bytes: number }[] = [];
   private silenced = false;
   private forcePrompt = false;
@@ -628,6 +636,7 @@ export class InferenceCoordinator {
             ? withInferenceDetail("runtime_unhealthy", runtime.detail).message
             : null,
       },
+      activity: this.chatActivity,
       byok,
     };
   }

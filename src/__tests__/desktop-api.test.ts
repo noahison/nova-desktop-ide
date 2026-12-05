@@ -164,7 +164,9 @@ describe("desktop command center APIs", () => {
     const complete = vi.fn().mockResolvedValue({ completion: { choices: [{ message: { content: "Mit Quellen" } }] }, estimatedMonthlySpendUsd: 0 });
     const webSearch = vi.fn().mockResolvedValue({
       sources: [{ title: "Nova Docs", url: "https://example.com/nova" }],
-      context: "Quelle: Nova Docs\nURL: https://example.com/nova\nAuszug: Nova Desktop IDE.",
+      context: "[1] Titel: Nova Docs\nURL: https://example.com/nova\nTextauszug: Nova Desktop IDE.",
+      hitCount: 1,
+      provider: "duckduckgo-html",
     });
     const { request } = await launch(undefined, {
       providerFactory: () => ({ model: "gpt-4o", complete, getMonthlyEstimate: () => 0 } as LocalProvider),
@@ -188,23 +190,25 @@ describe("desktop command center APIs", () => {
     expect(onBody).toMatchObject({
       answer: "Mit Quellen",
       sources: [{ title: "Nova Docs", url: "https://example.com/nova" }],
-      webSearch: { attempted: true, used: true },
+      webSearch: { attempted: true, used: true, provider: "duckduckgo-html" },
     });
     expect(webSearch).toHaveBeenCalledOnce();
     expect(JSON.stringify(answerCalls()[1][0])).toContain("Aktuelle Web-Recherche");
+    expect(JSON.stringify(answerCalls()[1][0])).toContain("AUSSCHLIESSLICH auf Basis");
     expect(JSON.stringify(answerCalls()[1][0])).toContain("https://example.com/nova");
-    expect(JSON.stringify(answerCalls()[1][0])).toContain("Websuche ist aktiv");
 
     const idle = await (await request("/inference")).json();
     expect(idle.activity?.phase).toBe("idle");
 
-    webSearch.mockResolvedValueOnce({ sources: [], context: "", error: "Keine Suchergebnisse gefunden." });
+    const completeBeforeFail = complete.mock.calls.length;
+    webSearch.mockResolvedValueOnce({ sources: [], context: "", error: "Keine Suchergebnisse gefunden.", hitCount: 0 });
     const fail = await request("/chat", "POST", { text: "aktuelles Produkt X", webSearch: true });
     expect(fail.status).toBe(200);
     const failBody = await fail.json();
     expect(failBody.sources).toEqual([]);
-    expect(failBody.webSearch).toMatchObject({ attempted: true, used: false, error: expect.stringMatching(/Keine Suchergebnisse|Websuche/) });
-    expect(failBody.answer).toContain("Keine Suchergebnisse");
+    expect(failBody.webSearch).toMatchObject({ attempted: true, used: false, error: expect.stringMatching(/Keine Suchergebnisse/) });
+    expect(failBody.answer).toMatch(/^Websuche konnte keine Ergebnisse abrufen:/);
+    expect(complete.mock.calls.length).toBe(completeBeforeFail);
 
     expect((await request("/chat", "POST", { text: "hi", webSearch: "yes" })).status).toBe(400);
   });

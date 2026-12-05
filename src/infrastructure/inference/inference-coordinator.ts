@@ -110,7 +110,12 @@ export interface InferenceSnapshot {
   engine: { missing: boolean; message: string | null };
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
   /** Transient chat-pipeline activity for the hybrid working indicator (web search, etc.). */
-  activity?: { phase: "idle" | "web_search" | "generating" | null; detail?: string | null } | null;
+  activity?: {
+    phase: "idle" | "web_search" | "generating" | null;
+    detail?: string | null;
+    /** Number of web hits found during an active web_search (contract: activity.webResults). */
+    webResults?: number | null;
+  } | null;
 }
 
 export interface LocalMonitor {
@@ -230,11 +235,22 @@ export class InferenceCoordinator {
   private abort: AbortController | undefined;
   private cancelled = false;
   private runtime: InferenceSnapshot["runtime"] = { phase: "stopped", baseUrl: null };
-  private chatActivity: NonNullable<InferenceSnapshot["activity"]> = { phase: "idle", detail: null };
+  private chatActivity: NonNullable<InferenceSnapshot["activity"]> = { phase: "idle", detail: null, webResults: null };
 
   /** Updates the FE-visible chat activity phase (polled via GET /inference). */
-  setChatActivity(phase: "idle" | "web_search" | "generating" | null, detail?: string | null): void {
-    this.chatActivity = { phase: phase ?? "idle", detail: detail?.trim().slice(0, 160) || null };
+  setChatActivity(
+    phase: "idle" | "web_search" | "generating" | null,
+    detail?: string | null,
+    webResults?: number | null,
+  ): void {
+    const count = typeof webResults === "number" && Number.isFinite(webResults) && webResults >= 0
+      ? Math.floor(webResults)
+      : null;
+    this.chatActivity = {
+      phase: phase ?? "idle",
+      detail: detail?.trim().slice(0, 160) || null,
+      webResults: phase === "idle" || phase == null ? null : count,
+    };
   }
   private samples: { at: number; bytes: number }[] = [];
   private silenced = false;

@@ -15,6 +15,8 @@ import { buildChatSystemMessage } from "../chat-prompt.js";
 import { assignChatTitle, CHAT_TITLE_SYSTEM_PROMPT, type ChatTitleHost } from "../chat-title.js";
 import type { DesktopServices } from "../services.js";
 import {
+  formatWebResultsDetail,
+  formatWebSearchFailureAnswer,
   formatWebSearchPromptBlock,
   searchWebForChat,
   WEB_SEARCH_OFF_RULE,
@@ -172,31 +174,41 @@ export function chatRoutes(s: DesktopServices): Route[] {
   ) {
     const session = s.session();
     let sources: WebSource[] = [];
-    let webMeta: { attempted: boolean; used: boolean; error?: string } = { attempted: webSearch, used: false };
+    let webMeta: { attempted: boolean; used: boolean; error?: string; provider?: string } = { attempted: webSearch, used: false };
     try {
       let webBlock = "";
       if (webSearch) {
-        s.runtime.setChatActivity("web_search", "Websuche");
+        s.runtime.setChatActivity("web_search", "Websuche", null);
         s.data.log("Chat: Websuche gestartet.");
         const search = await (s.options.webSearch ?? searchWebForChat)(text);
         sources = search.sources;
-        if (search.context) {
+        const hitCount = search.hitCount ?? search.sources.length;
+        if (search.context && hitCount > 0) {
+          s.runtime.setChatActivity("web_search", formatWebResultsDetail(hitCount), hitCount);
           webBlock = formatWebSearchPromptBlock(search.context);
-          webMeta = { attempted: true, used: true };
+          webMeta = { attempted: true, used: true, provider: search.provider };
         } else {
-          webMeta = { attempted: true, used: false, error: search.error || "Keine Web-Ergebnisse." };
+          const failure = formatWebSearchFailureAnswer(search.error || "Keine Web-Ergebnisse.");
+          webMeta = { attempted: true, used: false, error: search.error || "Keine Web-Ergebnisse.", provider: search.provider };
+          s.data.log(`Chat: Websuche ohne Treffer — ${webMeta.error}`);
+          if (chatId) chats().addMessage(chatId, "assistant", failure, agent?.name);
+          else history.push({ role: "user", content: text }, { role: "assistant", content: failure });
+          return {
+            answer: failure,
+            agent: agent ? { id: agent.id, name: agent.name } : null,
+            automatic,
+            sources: [],
+            webSearch: webMeta,
+          };
         }
       }
 
-      s.runtime.setChatActivity("generating", null);
+      s.runtime.setChatActivity("generating", null, webMeta.used ? sources.length : null);
       const provider = await session.open(agent?.model);
       const skillInstructions = agent ? s.data.selectedSkillInstructions(agent.skills) : "";
       const attachments = chatId ? chats().attachments(chatId, text) : [];
       let promptText = await withAssistantContext(s, text, ragEnabled);
       if (webBlock) promptText = `${promptText}\n\n${webBlock}`;
-      else if (webSearch && webMeta.error) {
-        promptText = `${promptText}\n\n[Hinweis: Websuche nicht verfügbar — ${webMeta.error}. Antworte ohne aktuelle Web-Quellen und erfinde keine Fakten.]`;
-      }
       const parts: ChatCompletionContentPart[] = [{ type: "text", text: promptText }];
       for (const file of attachments) {
         if (file.mime.startsWith("image/")) parts.push({ type: "image_url", image_url: { url: `data:${file.mime};base64,${file.content.toString("base64")}` } });
@@ -208,10 +220,7 @@ export function chatRoutes(s: DesktopServices): Route[] {
         { role: "user", content: attachments.length ? parts : promptText },
       ];
       const result = await provider.complete(messages, []);
-      let content = result.completion.choices[0]?.message.content || "Keine Textantwort erhalten.";
-      if (webSearch && webMeta.error && !content.includes(webMeta.error)) {
-        content = `${content}\n\n_Hinweis: ${webMeta.error}_`;
-      }
+      const content = result.completion.choices[0]?.message.content || "Keine Textantwort erhalten.";
       if (chatId) chats().addMessage(chatId, "assistant", content, agent?.name);
       else history.push({ role: "user", content: text }, { role: "assistant", content });
       s.data.log("Chat-Anfrage abgeschlossen.");
@@ -228,7 +237,7 @@ export function chatRoutes(s: DesktopServices): Route[] {
       if (chatId) chats().addMessage(chatId, "error", problem.message);
       return reply(500, problemBody(problem));
     } finally {
-      s.runtime.setChatActivity("idle", null);
+      s.runtime.setChatActivity("idle", null, null);
     }
   }
 

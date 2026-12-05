@@ -63,17 +63,18 @@ Exposes: `window.novaDesktop`, `window.electronAPI`, `window.__NOVA_BUILD_ID__`.
 
 ## Chat: Websuche + Titel (Backend-Vertrag)
 
-Contract for FE (bc-0fce): Project store `internal/web-search-contract.md`.
+Contract for FE (bc-0fce): Project store `internal/web-search-contract.md`. Live diagnosis: `internal/web-search-live-test.md`.
 
 | Feld / Mechanismus | Verhalten |
 | --- | --- |
-| `POST /api/chat` Body `webSearch?: boolean` | `true` → vor der Antwort schlanke DuckDuckGo-Suche + Seitenabruf (SSRF-geschützt); `false`/fehlt → kein Such-Netzzugriff |
-| Antwort `sources?: [{title,url}]` + `webSearch?: {attempted,used,error?}` | Quellen der verwendeten Treffer; Suchfehler → Chat läuft ohne Web-Kontext weiter (HTTP 200) |
-| `GET /api/inference` → `activity.phase` | `web_search` („Durchsuche das Internet…“), dann `generating`, danach `idle` |
-| Chat-Titel | Nach erster Assistant-Antwort: `assignChatTitle` (3–4 Wörter, nie Rohprompt 1:1); FE liest `GET /chats` |
-| Lokal GGUF | `repeat_penalty: 1.15` + Systemregel gegen fiktive Marken/Produkte |
+| `POST /api/chat` Body `webSearch?: boolean` | `true` → DDG HTML → Lite → Bing (+ optional Brave/Tavily/SearXNG); `false`/fehlt → kein Such-Netzzugriff |
+| Treffer | Grounding-Prompt + `sources`; `activity.webResults` / detail „N Webseiten gefunden…“ |
+| 0 Treffer / Block | **Kein** LLM; `answer` = `Websuche konnte keine Ergebnisse abrufen: …`; `sources: []` |
+| `GET /api/inference` → `activity` | `phase`, `detail`, **`webResults?: number`** |
+| Chat-Titel | `assignChatTitle` (3–4 Wörter); FE via `GET /chats` |
+| Lokal GGUF | `repeat_penalty: 1.15` |
 
-Implementierung: `src/infrastructure/web/web-search.ts`, Wiring in `src/desktop/routes/chat-routes.ts`.
+Live smoke: `NOVA_WEB_SEARCH_LIVE=1 pnpm exec tsx scripts/web-search-live-smoke.mjs`.
 
 ## Packaging
 

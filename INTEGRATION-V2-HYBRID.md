@@ -8,18 +8,17 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `84c2298f03c8d1349daa200c193eeaaa24cbf934` |
-| Prior vendored | `45a5936` → `de10100` |
-| Why `84c2298` | Black-screen fix: safe `/logs` coercion, ErrorBoundary, boot fallback, Hybrid Build badge |
-| Handoff | Project store `internal/hybrid-84c2298/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
-| Analysis | `internal/black-screen-analysis.md` |
+| **Artifact SHA** | `4754bacc6a04d0d177c13d29780d599c83688783` |
+| Prior vendored | `84c2298` → `45a5936` → `de10100` |
+| Why `4754bac` | Optimistic chat send, live working status (poll `/inference` + `/code/index`), error path with **Erneut senden** |
+| Handoff | Project store `internal/hybrid-4754bac/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `84c2298` (`index.html` + boot fallback, `assets/index-SaknEALK.js`, `assets/style-kxzr3P5Z.css`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `84c2298` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `4754bac` (`index.html`, `assets/index-2BLy7wTk.js`, `assets/style-CC4AEfvb.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `4754bac` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 
@@ -45,6 +44,7 @@ Window URL: `http://127.0.0.1:${port}/${token}/` (trailing slash). Hybrid probes
 2. Preload exposes `window.__NOVA_BUILD_ID__` via `contextBridge`
 3. Backend also stamps HTML via `NOVA_BUILD_ID` / `serveFrontend({ buildId })`
 4. Frontend reads: `window.__NOVA_BUILD_ID__` → `import.meta.env.VITE_NOVA_BUILD_ID` → `dev`
+5. Do **not** bake the frontend SHA into Electron builds — inject the **nova-desktop-ide** short hash
 
 ## Preload
 
@@ -58,6 +58,7 @@ Exposes: `window.novaDesktop`, `window.electronAPI`, `window.__NOVA_BUILD_ID__`.
 - CSP: `serveFrontend` injects script nonces so inline boot fallback runs
 - Windows scripts: no raw `cp` / `NOVA_UI=…` / `rm -rf` in packaging path
 - Git LFS: `LICENSE*` removed from LFS filter (remote LFS objects 404’d)
+- Inference: CI fetches real win-vulkan `llama-server` (rejects LFS pointer stubs)
 
 ## Packaging
 

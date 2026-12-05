@@ -138,6 +138,17 @@
     "askQuestion": "Frage stellen",
     "toggleList": "Chatliste ein-/ausblenden",
     "moreOptions": "Weitere Optionen",
+    "retrySend": "Erneut senden",
+    "restoreInput": "Text wiederherstellen",
+    "sendFailed": "Nachricht konnte nicht gesendet werden.",
+    "phase": {
+      "analyzing": "Anfrage wird analysiert…",
+      "preparingModel": "Modell wird vorbereitet…",
+      "preparingModelNamed": "Modell {{name}} wird vorbereitet…",
+      "searchingKnowledge": "Durchsuche Wissen / Smart RAG…",
+      "generating": "Antwort wird generiert…",
+      "stepsToggle": "Schritte"
+    },
     "chips": {
       "explain": "Erklären",
       "git": "Git-Status",

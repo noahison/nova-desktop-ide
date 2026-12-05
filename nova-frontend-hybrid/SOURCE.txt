@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: 84c2298f03c8d1349daa200c193eeaaa24cbf934
-prior_sha: 45a59369631bcff03f69cc1d5d327a88e0aea2a7
-handoff: Project store internal/hybrid-84c2298/
-notes: Black-screen fix (GET /logs object children), ErrorBoundary, boot fallback, Hybrid Build badge
+artifact_sha: 4754bacc6a04d0d177c13d29780d599c83688783
+prior_sha: 84c2298f03c8d1349daa200c193eeaaa24cbf934
+handoff: Project store internal/hybrid-4754bac/
+notes: Optimistic chat send, live working status (/inference + /code/index), Erneut senden; build id via window.__NOVA_BUILD_ID__

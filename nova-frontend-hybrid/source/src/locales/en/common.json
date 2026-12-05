@@ -138,6 +138,17 @@
     "askQuestion": "Ask a question",
     "toggleList": "Toggle chat list",
     "moreOptions": "More options",
+    "retrySend": "Send again",
+    "restoreInput": "Restore input",
+    "sendFailed": "Message could not be sent.",
+    "phase": {
+      "analyzing": "Analyzing request…",
+      "preparingModel": "Preparing model…",
+      "preparingModelNamed": "Preparing model {{name}}…",
+      "searchingKnowledge": "Searching knowledge / Smart RAG…",
+      "generating": "Generating reply…",
+      "stepsToggle": "Steps"
+    },
     "chips": {
       "explain": "Explain",
       "git": "Git status",

@@ -74,6 +74,12 @@ export interface ChatMessage {
   text: string
   agentName?: string | null
   createdAt: string
+  /** Client-only local id for optimistic bubbles / reconciliation. */
+  localId?: string
+  /** True while waiting for the backend to echo this user message. */
+  optimistic?: boolean
+  /** True when the last send for this optimistic user bubble failed. */
+  failed?: boolean
 }
 
 export interface AgentInfo {

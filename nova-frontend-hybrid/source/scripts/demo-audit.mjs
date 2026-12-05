@@ -74,7 +74,8 @@ async function main() {
       await page.waitForTimeout(250)
       await page.locator('#nova-chat-input').fill('Erklär den Demo-Modus')
       await page.getByRole('button', { name: 'Senden' }).first().click()
-      await page.waitForTimeout(1400)
+      // Optimistic user bubble + working phases (~1.7s mock latency) then streamed answer
+      await page.waitForTimeout(2800)
       await saveShot(page, 'chat-streaming')
     }
 

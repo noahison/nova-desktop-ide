@@ -1,18 +1,73 @@
 import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
-import { apiDelete, apiGet, apiPost, apiUpload, getNovaApi, isDemoApi, runApi } from '@/lib/api'
+import {
+  ApiError,
+  apiDelete,
+  apiGet,
+  apiPost,
+  apiUpload,
+  errorMessage,
+  getNovaApi,
+  isDemoApi,
+  runApi,
+} from '@/lib/api'
+import {
+  formatPhaseLabel,
+  phaseTrail,
+  prefersReducedMotion,
+  reconcileChatMessages,
+  resolveActivePhase,
+  type ChatPhaseId,
+  type PhasePollHints,
+} from '@/lib/chat-phases'
 import { cn } from '@/lib/cn'
 import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
-import type { AgentInfo, ChatMessage, ChatSummary } from '@/types/nova'
+import type { AgentInfo, ChatMessage, ChatSummary, InferenceSnapshot } from '@/types/nova'
 
 type ChatTab = 'chat' | 'browser'
+
+type UiChatMessage = ChatMessage
+
+interface SendFailure {
+  localId: string
+  text: string
+  message: string
+  detail?: string
+}
+
+interface CompletedSteps {
+  /** Match against the echoed user bubble after reconciliation. */
+  userText: string
+  steps: { id: ChatPhaseId; label: string }[]
+}
+
+function newLocalId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function errorDetail(err: unknown): string | undefined {
+  if (!(err instanceof ApiError)) return undefined
+  if (!err.body || typeof err.body !== 'object') return undefined
+  const body = err.body as Record<string, unknown>
+  const parts: string[] = []
+  if (typeof body.code === 'string' && body.code) parts.push(`code=${body.code}`)
+  if (typeof body.reason === 'string' && body.reason) parts.push(body.reason)
+  if (err.status) parts.push(`HTTP ${err.status}`)
+  return parts.length ? parts.join(' · ') : undefined
+}
+
+function modelLabelFromInference(snap: InferenceSnapshot | null | undefined): string | null {
+  if (!snap) return null
+  return snap.modelLabel || snap.model || snap.byok?.model || null
+}
 
 export function ChatView() {
   const { t } = useTranslation()
@@ -25,11 +80,12 @@ export function ChatView() {
     harnessMode,
     setHarnessMode,
     setView,
+    inference,
   } = useAppStore()
   const [tab, setTab] = useState<ChatTab>('chat')
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [messages, setMessages] = useState<UiChatMessage[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentMode, setAgentMode] = useState('automatic')
   const [rag, setRag] = useState(true)
@@ -39,12 +95,96 @@ export function ChatView() {
   const [browserResult, setBrowserResult] = useState('')
   const [listOpen, setListOpen] = useState(true)
   const [optionsOpen, setOptionsOpen] = useState(false)
+  const [phaseId, setPhaseId] = useState<ChatPhaseId | null>(null)
+  const [phaseSteps, setPhaseSteps] = useState<{ id: ChatPhaseId; label: string }[]>([])
+  const [statusLabel, setStatusLabel] = useState('')
+  const [sendFailure, setSendFailure] = useState<SendFailure | null>(null)
+  const [completedSteps, setCompletedSteps] = useState<CompletedSteps | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const optionsRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const sendingRef = useRef(false)
+  const optimisticUserRef = useRef<UiChatMessage | null>(null)
+  const phaseHintsRef = useRef<PhasePollHints>({})
+  const pollTimerRef = useRef<number | null>(null)
+  const tickTimerRef = useRef<number | null>(null)
+  const sendStartedAtRef = useRef(0)
 
   const activeChat = useMemo(() => chats.find((c) => c.id === activeId) ?? null, [activeId, chats])
-  const isEmptyThread = messages.length === 0 || (messages.length === 1 && messages[0]?.role === 'assistant')
+  const isEmptyThread =
+    messages.length === 0 || (messages.length === 1 && messages[0]?.role === 'assistant' && !messages[0]?.optimistic)
+
+  function stopPhaseTimers() {
+    if (pollTimerRef.current != null) {
+      window.clearInterval(pollTimerRef.current)
+      pollTimerRef.current = null
+    }
+    if (tickTimerRef.current != null) {
+      window.clearInterval(tickTimerRef.current)
+      tickTimerRef.current = null
+    }
+  }
+
+  function applyPhaseUi(elapsedMs: number) {
+    const hints = phaseHintsRef.current
+    const ragOn = Boolean(hints.ragEnabled)
+    const active = resolveActivePhase(elapsedMs, ragOn, hints)
+    const translate = (key: string, opts?: Record<string, string>) =>
+      opts ? String(t(key, opts)) : String(t(key))
+    const trail = phaseTrail(elapsedMs, ragOn, hints, translate)
+    setPhaseId(active)
+    setPhaseSteps(trail)
+    setStatusLabel(formatPhaseLabel(active, translate, hints.modelName))
+  }
+
+  async function refreshPhaseHints() {
+    const [snap, index] = await Promise.all([
+      apiGet<InferenceSnapshot>('/inference').catch(() => null),
+      rag
+        ? apiGet<{ state?: string }>('/code/index').catch(() => null)
+        : Promise.resolve(null),
+    ])
+    phaseHintsRef.current = {
+      ...phaseHintsRef.current,
+      modelName: modelLabelFromInference(snap) ?? phaseHintsRef.current.modelName,
+      modelPhase: snap?.modelPhase ?? null,
+      runtimePhase: snap?.runtimePhase ?? null,
+      status: snap?.status ?? null,
+      downloadActive: Boolean(snap?.download?.active) || snap?.status === 'downloading',
+      indexState: index?.state ?? null,
+      ragEnabled: rag,
+    }
+    applyPhaseUi(Date.now() - sendStartedAtRef.current)
+  }
+
+  function startWorkingPhases(modelName: string | null) {
+    stopPhaseTimers()
+    sendStartedAtRef.current = Date.now()
+    phaseHintsRef.current = {
+      modelName,
+      ragEnabled: rag,
+      downloadActive: Boolean(inference?.download?.active) || inference?.status === 'downloading',
+      modelPhase: inference?.modelPhase ?? null,
+      runtimePhase: inference?.runtimePhase ?? null,
+      status: inference?.status ?? null,
+    }
+    applyPhaseUi(0)
+    tickTimerRef.current = window.setInterval(() => {
+      applyPhaseUi(Date.now() - sendStartedAtRef.current)
+    }, 200)
+    pollTimerRef.current = window.setInterval(() => {
+      void refreshPhaseHints()
+    }, 900)
+    void refreshPhaseHints()
+  }
+
+  function finishWorkingPhases() {
+    stopPhaseTimers()
+    setPhaseId(null)
+    setStatusLabel('')
+    setPhaseSteps([])
+  }
 
   async function loadChats(preferId?: string | null) {
     const list = await apiGet<ChatSummary[]>('/chats')
@@ -53,10 +193,18 @@ export function ChatView() {
     setActiveId(next)
   }
 
-  async function loadMessages(id: string) {
+  async function loadMessages(id: string, optimisticUser: UiChatMessage | null = optimisticUserRef.current) {
     const list = await apiGet<ChatMessage[]>(`/chats/messages?id=${encodeURIComponent(id)}`)
-    setMessages(list)
+    setMessages(reconcileChatMessages(list, optimisticUser))
   }
+
+  useEffect(() => {
+    setReducedMotion(prefersReducedMotion())
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReducedMotion(mq.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
 
   useEffect(() => {
     void (async () => {
@@ -72,15 +220,17 @@ export function ChatView() {
 
   useEffect(() => {
     if (!activeId) {
-      setMessages([])
+      if (!sendingRef.current) setMessages([])
       return
     }
-    void loadMessages(activeId)
+    if (sendingRef.current) return
+    void loadMessages(activeId, null)
   }, [activeId])
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages, busy])
+    const behavior = reducedMotion ? 'auto' : 'smooth'
+    messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' })
+  }, [messages, busy, phaseId, sendFailure, statusLabel, reducedMotion])
 
   useEffect(() => {
     if (!optionsOpen) return
@@ -90,6 +240,8 @@ export function ChatView() {
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
   }, [optionsOpen])
+
+  useEffect(() => () => stopPhaseTimers(), [])
 
   async function createChat() {
     const chat = await apiPost<ChatSummary>('/chats', {})
@@ -109,36 +261,89 @@ export function ChatView() {
     await loadChats(null)
   }
 
-  async function send(text = input) {
-    if (!text.trim() || busy) return
-    let chatId = activeId
-    if (!chatId) {
-      const chat = await runApi(
-        () => apiPost<ChatSummary>('/chats', { name: text.slice(0, 40) }),
-        toastError,
-      )
-      if (!chat) return
-      chatId = chat.id
-      await loadChats(chatId)
-    }
-    setBusy(true)
+  async function send(text = input, opts?: { retryLocalId?: string }) {
+    const trimmed = text.trim()
+    if (!trimmed || busy) return
+
+    const retryLocalId = opts?.retryLocalId
+    const localId = retryLocalId ?? newLocalId('local-u')
+    const createdAt = new Date().toISOString()
+
+    // Optimistic UI first (0 ms) — before any backend request.
     setInput('')
     setDraftChatPrompt('')
-    const body: Record<string, unknown> = {
-      text: text.trim(),
-      chatId,
-      rag,
+    setSendFailure(null)
+    setCompletedSteps(null)
+    setBusy(true)
+    sendingRef.current = true
+
+    const optimisticUser: UiChatMessage = {
+      id: localId,
+      localId,
+      role: 'user',
+      text: trimmed,
+      createdAt,
+      optimistic: true,
+      failed: false,
     }
-    if (agentMode === 'automatic') body.automatic = true
-    else body.agentId = agentMode
-    const result = await runApi(
-      () => apiPost<{ answer: string; streamable?: boolean; agent?: { name?: string } }>('/chat', body),
-      toastError,
-    )
-    if (result) {
-      await loadMessages(chatId)
+    optimisticUserRef.current = optimisticUser
+
+    if (retryLocalId) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.localId === retryLocalId || m.id === retryLocalId
+            ? { ...m, failed: false, optimistic: true, text: trimmed }
+            : m,
+        ),
+      )
+    } else {
+      setMessages((prev) => [...prev, optimisticUser])
+    }
+
+    startWorkingPhases(modelLabelFromInference(inference))
+
+    let chatId = activeId
+    try {
+      if (!chatId) {
+        const chat = await apiPost<ChatSummary>('/chats', { name: trimmed.slice(0, 40) })
+        chatId = chat.id
+        setActiveId(chatId)
+        const list = await apiGet<ChatSummary[]>('/chats')
+        setChats(list)
+      }
+
+      const body: Record<string, unknown> = {
+        text: trimmed,
+        chatId,
+        rag,
+      }
+      if (agentMode === 'automatic') body.automatic = true
+      else body.agentId = agentMode
+
+      const result = await apiPost<{ answer: string; streamable?: boolean; agent?: { name?: string } }>(
+        '/chat',
+        body,
+      )
+
+      const translate = (key: string, opts?: Record<string, string>) =>
+        opts ? String(t(key, opts)) : String(t(key))
+      const finalTrail = phaseTrail(
+        Date.now() - sendStartedAtRef.current,
+        rag,
+        phaseHintsRef.current,
+        translate,
+      )
+      finishWorkingPhases()
+      setCompletedSteps({ userText: trimmed, steps: finalTrail })
+
+      const serverMessages = await apiGet<ChatMessage[]>(
+        `/chats/messages?id=${encodeURIComponent(chatId)}`,
+      )
+      // Drop local optimistic bubble once server echoed the user text.
+      optimisticUserRef.current = null
+      setMessages(reconcileChatMessages(serverMessages, null))
       await loadChats(chatId)
-      // Real backend: single JSON response (no SSE). Demo: client-side typing simulation.
+
       if (isDemoApi() && result.streamable && result.answer) {
         const full = result.answer
         const agentName = result.agent?.name
@@ -159,9 +364,35 @@ export function ChatView() {
           })
         })
       }
+    } catch (err) {
+      finishWorkingPhases()
+      const message = errorMessage(err, t('chat.sendFailed'))
+      const detail = errorDetail(err)
+      setSendFailure({ localId, text: trimmed, message, detail })
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.localId === localId || m.id === localId ? { ...m, failed: true, optimistic: true } : m,
+        ),
+      )
+      optimisticUserRef.current = {
+        ...optimisticUser,
+        failed: true,
+      }
+      toastError(message)
+    } finally {
+      sendingRef.current = false
+      setBusy(false)
     }
-    setBusy(false)
   }
+
+  const lastMatchingUserIdx = useMemo(() => {
+    if (!completedSteps) return -1
+    let idx = -1
+    messages.forEach((m, i) => {
+      if (m.role === 'user' && m.text === completedSteps.userText) idx = i
+    })
+    return idx
+  }, [completedSteps, messages])
 
   async function onUpload(file: File) {
     if (!activeId) {
@@ -179,6 +410,8 @@ export function ChatView() {
     const el = document.getElementById('nova-chat-input') as HTMLTextAreaElement | null
     el?.focus()
   }
+
+  const showWorking = busy && phaseId !== null && !sendFailure
 
   return (
     <div className="chat-workspace relative fade-in" data-list-open={listOpen ? 'true' : 'false'}>
@@ -325,7 +558,7 @@ export function ChatView() {
         {tab === 'chat' ? (
           <>
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-4 sm:px-4">
-              {isEmptyThread ? (
+              {isEmptyThread && !showWorking && !sendFailure ? (
                 <div className="flex h-full min-h-48 flex-col items-center justify-center gap-4 px-4 text-center">
                   <p className="max-w-md text-sm leading-relaxed text-[var(--muted-strong)]">
                     {t('chat.emptyStart')}
@@ -346,26 +579,62 @@ export function ChatView() {
                 </div>
               ) : (
                 <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-                  {messages.map((message) => (
-                    <div
-                      key={message.id}
-                      className={cn(
-                        'rounded-lg border border-[var(--border)] px-3 py-2 text-sm',
-                        message.role === 'user'
-                          ? 'ml-auto bg-[var(--accent-soft)]'
-                          : message.role === 'error'
-                            ? 'bg-red-500/10 text-red-200'
-                            : 'bg-[var(--panel)]',
-                      )}
-                    >
-                      {message.agentName ? (
-                        <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--muted-strong)]">
-                          {message.agentName}
-                        </div>
+                  {messages.map((message, index) => (
+                    <div key={message.id} className="flex flex-col gap-1">
+                      <div
+                        className={cn(
+                          'rounded-lg border border-[var(--border)] px-3 py-2 text-sm',
+                          message.role === 'user'
+                            ? 'ml-auto bg-[var(--accent-soft)]'
+                            : message.role === 'error'
+                              ? 'bg-red-500/10 text-red-200'
+                              : 'bg-[var(--panel)]',
+                          message.failed ? 'border-red-500/40' : '',
+                        )}
+                        data-optimistic={message.optimistic ? 'true' : undefined}
+                        data-failed={message.failed ? 'true' : undefined}
+                      >
+                        {message.agentName ? (
+                          <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--muted-strong)]">
+                            {message.agentName}
+                          </div>
+                        ) : null}
+                        <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                      </div>
+                      {completedSteps &&
+                      !showWorking &&
+                      !sendFailure &&
+                      index === lastMatchingUserIdx ? (
+                        <WorkingIndicator
+                          statusLabel=""
+                          steps={completedSteps.steps}
+                          collapsed
+                          reducedMotion={reducedMotion}
+                        />
                       ) : null}
-                      <div className="whitespace-pre-wrap break-words">{message.text}</div>
                     </div>
                   ))}
+
+                  {showWorking ? (
+                    <WorkingIndicator
+                      statusLabel={statusLabel}
+                      steps={phaseSteps}
+                      reducedMotion={reducedMotion}
+                    />
+                  ) : null}
+
+                  {sendFailure ? (
+                    <SendErrorBanner
+                      message={sendFailure.message || t('chat.sendFailed')}
+                      detail={sendFailure.detail}
+                      onRetry={() => void send(sendFailure.text, { retryLocalId: sendFailure.localId })}
+                      onRestoreInput={() => {
+                        setInput(sendFailure.text)
+                        focusComposer()
+                      }}
+                    />
+                  ) : null}
+
                   <div ref={messagesEndRef} />
                 </div>
               )}

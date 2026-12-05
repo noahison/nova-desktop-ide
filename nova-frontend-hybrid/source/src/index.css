@@ -142,6 +142,25 @@ select {
   animation: pulse-soft 1.6s var(--ease-nova) infinite;
 }
 
+.nova-work-pulse {
+  animation: pulse-soft 1.2s var(--ease-nova) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .animate-pulse-soft,
+  .nova-work-pulse,
+  .wave-bar,
+  .magnetic-hover {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .magnetic-hover:hover {
+    transform: none;
+  }
+}
+
 @keyframes wave {
   0%,
   100% {

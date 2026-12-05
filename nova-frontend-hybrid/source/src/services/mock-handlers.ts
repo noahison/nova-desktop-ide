@@ -400,6 +400,22 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
   if (method === 'POST' && clean === '/chat') {
     const text = String(b.text ?? '')
     const chatId = typeof b.chatId === 'string' ? b.chatId : undefined
+    const ragOn = Boolean(b.rag)
+    // Simulate pollable phase sources while the request is in flight (client polls /inference + /code/index).
+    const prevRuntime = demo.inference.status
+    demo.inference.status = 'starting'
+    if (ragOn) {
+      demo.indexState = 'indexing'
+      demo.indexProgress = Math.max(demo.indexProgress, 35)
+    }
+    persist()
+    await new Promise((resolve) => window.setTimeout(resolve, 1700))
+    demo.inference.status = prevRuntime === 'ready' ? 'ready' : 'ready'
+    if (ragOn) {
+      demo.indexState = 'ready'
+      demo.indexProgress = 100
+    }
+    persist()
     const answer = buildAssistantReply(text, Boolean(b.automatic), typeof b.agentId === 'string' ? b.agentId : undefined)
     if (chatId) {
       demo.messages[chatId] ??= []

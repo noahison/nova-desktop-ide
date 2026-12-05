@@ -7,6 +7,7 @@ import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiDelete, apiGet, apiPost, apiUpload, getNovaApi, isDemoApi, runApi } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { AgentInfo, ChatMessage, ChatSummary } from '@/types/nova'
@@ -59,7 +60,7 @@ export function ChatView() {
 
   useEffect(() => {
     void (async () => {
-      const agentList = await apiGet<AgentInfo[]>('/agents').catch(() => [])
+      const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
       setAgents(agentList)
       const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: true }))
       setRag(ragState.enabled)

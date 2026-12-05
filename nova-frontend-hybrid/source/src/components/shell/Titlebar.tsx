@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { pickDirectory, tryOpenAgentsWindow, tryWindowControl } from '@/lib/electron-bridge'
 import { apiPost, runApi } from '@/lib/api'
+import { getNovaBuildId } from '@/lib/build-id'
 import { folderName, shortenPath } from '@/lib/paths'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
@@ -13,6 +14,7 @@ export function Titlebar() {
   const { workspaceRoot, setWorkspaceRoot, inference, setView, setCommandOpen, apiMode } = useAppStore()
   const modelLabel = inference?.modelLabel || inference?.model || t('titlebar.model')
   const hardware = String(inference?.hardware ?? 'CPU')
+  const buildId = getNovaBuildId()
 
   async function openFolder() {
     const path = await pickDirectory()
@@ -69,6 +71,14 @@ export function Titlebar() {
       </button>
 
       <div className="flex-1" />
+
+      <span
+        className="app-region-no-drag hidden rounded-md border border-[var(--border)] px-2 py-1 font-mono text-[10px] text-[var(--muted-strong)] lg:inline"
+        data-testid="hybrid-build-id"
+        title={`Hybrid Build ${buildId}`}
+      >
+        Hybrid Build {buildId}
+      </span>
 
       <span
         className="app-region-no-drag hidden rounded-md border border-[var(--border)] px-2 py-1 text-[10px] text-[var(--muted-strong)] md:inline"

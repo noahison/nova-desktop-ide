@@ -250,4 +250,30 @@ describe('electron adapter against mocked fetch', () => {
       return true
     })
   })
+
+  it('keeps /logs as safe array of entries (objects allowed)', async () => {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { time: '2026-12-05T18:00:00.000Z', message: 'Desktop ready' },
+        'plain string log',
+      ],
+    })
+    const api = createElectronApi()
+    const logs = await api.get('/logs')
+    assert.ok(Array.isArray(logs))
+    assert.equal(typeof logs[0], 'object')
+    assert.equal(logs[1], 'plain string log')
+  })
+})
+
+describe('safe log rendering helpers', () => {
+  it('logLineText formats object logs', async () => {
+    const { logLineText, asArray } = await import('../src/lib/safe.ts')
+    assert.match(logLineText({ time: 't', message: 'm' }), /t m/)
+    assert.equal(logLineText('plain'), 'plain')
+    assert.deepEqual(asArray(null), [])
+    assert.deepEqual(asArray([1]), [1])
+  })
 })

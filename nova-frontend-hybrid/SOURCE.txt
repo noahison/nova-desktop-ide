@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: 45a59369631bcff03f69cc1d5d327a88e0aea2a7
-prior_sha: de10100345ae977a4e90463ab45e9254ce189316
-handoff: Project store internal/hybrid-45a5936/
-notes: Live-test fixes from endpoint-audit-v2 (inference setup, code tree nodes/kind, ApiError, soft-fail gaps)
+artifact_sha: 84c2298f03c8d1349daa200c193eeaaa24cbf934
+prior_sha: 45a59369631bcff03f69cc1d5d327a88e0aea2a7
+handoff: Project store internal/hybrid-84c2298/
+notes: Black-screen fix (GET /logs object children), ErrorBoundary, boot fallback, Hybrid Build badge

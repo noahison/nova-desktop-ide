@@ -3,54 +3,49 @@ cursor:
   subagentId: "bc-0fce24ff-aa96-5e9b-bcbc-4569f02c9384"
 ---
 
-# Handoff: v2-hybrid live-test fixes
+# Handoff: black-screen / boot-hardening
 
-## Exact SHA
+## SHA
 
-| Item | Value |
+| | |
 | --- | --- |
-| **Artifacts built from** | `45a59369631bcff03f69cc1d5d327a88e0aea2a7` (`v2-hybrid`) |
-| Short folder | `hybrid-45a5936` |
-| Prior | `de10100` / `769d9a4` |
-| Branch | `v2-hybrid` @ `noahison/nova-frontend-v2` |
-| `main` | Untouched |
+| **Artifacts** | `84c2298f03c8d1349daa200c193eeaaa24cbf934` (`v2-hybrid`) |
+| Folder | `hybrid-84c2298` |
+| Prior | `45a5936` |
+| Node | **v22.23.5** |
 
-Artifacts:
+## Black-screen root cause (frontend)
 
-- `src.tar.gz` — `git archive` of this SHA (source + lockfile, no `node_modules`)
-- `dist.tar.gz` — clean `npm ci && npm run build`
-- `HANDOFF.md` — this file
+After first paint (~0.5s), Dashboard fetched `GET /logs`. The **real desktop backend** returns `{ time, message }[]`, but the UI treated entries as strings and put the **objects into React children** → `Objects are not valid as a React child` → uncaught render crash → empty/#root black screen (no ErrorBoundary before this change).
+
+Secondary hardening: `news?.items.map` without optional `items`, non-array list responses, Windows path truncation `C:C:\`.
+
+## Fixes
+
+1. Safe log/array coercion (`src/lib/safe.ts` + normalize `/logs`)
+2. React `ErrorBoundary` + `window.onerror` / `unhandledrejection` → light recovery UI (reload / demo)
+3. Inline `index.html` boot fallback (timeout + script error) — never pure black
+4. Titlebar `Hybrid Build <id>` via `window.__NOVA_BUILD_ID__` → `VITE_NOVA_API`/`VITE_NOVA_BUILD_ID` → `dev`
+5. Fake backend serves **real** InferenceSnapshot / `{nodes}` / log objects / `C:\\…` workspace; `npm run test:e2e-blackscreen`
 
 ## Build
 
 ```bash
 npm ci
-npm run build
+VITE_NOVA_BUILD_ID=84c2298 npm run build   # stamped in this dist.tar.gz
 ```
 
-| | |
-| --- | --- |
-| Node | **v22.23.5** |
-| Dist verified | Playwright `file://` → Demo-Modus, no console errors |
-
-## What changed (Windows live-test + endpoint-audit-v2)
-
-1. **Models download:** `POST /inference/model` `{ id }` then `POST /inference/setup` `{ action: "start" }` only (no extra fields). Cancel = `{ action: "cancel" }`.
-2. **Installed status:** adapter normalizes desktop `InferenceSnapshot` (`model.phase === "ready"`) → UI `installed` / Bereit·Aktivieren vs Herunterladen; polls while download active.
-3. **Engine:** Load / Restart / GPU auto·gpu·off go through NovaApi with loading spinners + active GPU state.
-4. **Code tree:** unwrap `{ nodes }`, map `kind: file|dir` → `type: file|directory`; refresh tree immediately after folder pick (Windows roots OK).
-5. **ApiError:** `runApi` / `toastError` — no uncaught promise toasts; inline banner on Models.
-6. **Other audit FIX/GAP:** soft-fail `/code/git/diff`; index UI without required `progress`; prompts test uses real model id; re-index uses workspace/picker (not hardcoded demo path); `/demo/settings` only in demo mode.
-
-## Verbunden
-
-Load `http://127.0.0.1:${port}/${token}/` with preload `window.novaDesktop`. `file://` stays Demo-Modus.
+Electron may inject `window.__NOVA_BUILD_ID__` before load (preferred).
 
 ## Dist files
 
 ```
-assets/index-s2Q2p9ua.js
-assets/style-CngPSIN5.css
+assets/index-CStCHjBz.js
+assets/style-kxzr3P5Z.css
 favicon.svg
 index.html
 ```
+
+## Verify
+
+- typecheck / test (22) / build / audit:demo / file:// / e2e-blackscreen green

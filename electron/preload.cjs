@@ -2,6 +2,9 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
+/** Replaced at copy time by scripts/copy-preload.mjs with `git rev-parse --short HEAD`. */
+const NOVA_BUILD_ID = "__NOVA_BUILD_ID_PLACEHOLDER__";
+
 const novaDesktop = {
   setLocale(locale) {
     if (locale === "de" || locale === "en") ipcRenderer.send("nova-locale", locale);
@@ -34,7 +37,12 @@ const novaDesktop = {
     if (phase !== "listening" && phase !== "active" && phase !== "transcribing" && phase !== "done" && phase !== "error") return;
     ipcRenderer.send("nova-dictation-report", payload);
   },
+  getBuildId() {
+    return NOVA_BUILD_ID;
+  },
 };
 
 contextBridge.exposeInMainWorld("novaDesktop", novaDesktop);
 contextBridge.exposeInMainWorld("electronAPI", novaDesktop);
+// Preferred contract for hybrid Titlebar / ErrorBoundary (takes precedence over VITE_NOVA_BUILD_ID).
+contextBridge.exposeInMainWorld("__NOVA_BUILD_ID__", NOVA_BUILD_ID);

@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
-import { apiGet, apiPost } from '@/lib/api'
+import { apiGet, apiPost, runApi } from '@/lib/api'
+import { asArray } from '@/lib/safe'
+import { useToast } from '@/lib/toast'
 import type { PulseNewsResponse, WorkflowScheduleStatus } from '@/types/nova'
 
 type PulseTab = 'briefing' | 'background'
@@ -16,6 +18,7 @@ const TOPICS = [
 
 export function PulseView() {
   const { t } = useTranslation()
+  const { toastError } = useToast()
   const [tab, setTab] = useState<PulseTab>('briefing')
   const [topics, setTopics] = useState<string[]>(['models', 'agents'])
   const [depth, setDepth] = useState<'simple' | 'detailed'>('simple')
@@ -28,14 +31,14 @@ export function PulseView() {
 
   async function reload() {
     const [pulse, background, schedules] = await Promise.all([
-      apiGet<PulseNewsResponse>('/pulse/news'),
-      apiGet<{ active: boolean }>('/background'),
-      apiGet<WorkflowScheduleStatus>('/workflows/schedule'),
+      runApi(() => apiGet<PulseNewsResponse>('/pulse/news'), toastError),
+      runApi(() => apiGet<{ active: boolean }>('/background'), toastError),
+      runApi(() => apiGet<WorkflowScheduleStatus>('/workflows/schedule'), toastError),
     ])
     setNews(pulse)
-    setBackgroundActive(Boolean(background.active))
+    setBackgroundActive(Boolean(background?.active))
     setSchedule(schedules)
-    setLimit(schedules.dailyLimit)
+    if (typeof schedules?.dailyLimit === 'number') setLimit(schedules.dailyLimit)
   }
 
   useEffect(() => {
@@ -120,7 +123,9 @@ export function PulseView() {
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <pre className="whitespace-pre-wrap text-sm text-[var(--muted)]">
                 {briefing ||
-                  news?.items.map((item) => `${item.title ?? ''}\n${item.body ?? ''}`).join('\n\n') ||
+                  asArray<{ title?: string; body?: string }>(news?.items)
+                    .map((item) => `${item.title ?? ''}\n${item.body ?? ''}`)
+                    .join('\n\n') ||
                   '—'}
               </pre>
             </div>

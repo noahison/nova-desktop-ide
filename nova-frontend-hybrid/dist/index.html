@@ -11,10 +11,81 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Sora:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <script defer src="./assets/index-s2Q2p9ua.js"></script>
-    <link rel="stylesheet" href="./assets/style-CngPSIN5.css">
+    <style>html,body{color:#18181b;background:#f4f4f5;height:100%;margin:0;font-family:system-ui,sans-serif}#root{min-height:100%}#nova-boot-fallback{box-sizing:border-box;color:#18181b;background:#f4f4f5;justify-content:center;align-items:center;min-height:100%;padding:2rem;display:flex}#nova-boot-fallback[hidden]{display:none!important}#nova-boot-fallback .card{background:#fff;border:1px solid #d4d4d8;border-radius:12px;width:min(36rem,100%);padding:1.5rem;box-shadow:0 10px 30px #00000014}#nova-boot-fallback h1{margin:0 0 .75rem;font-size:1.25rem}#nova-boot-fallback p{color:#3f3f46;margin:0 0 1rem;line-height:1.5}#nova-boot-fallback button{color:#fff;cursor:pointer;background:#0369a1;border:1px solid #d4d4d8;border-radius:8px;height:2.25rem;padding:0 1rem;font-weight:600}#nova-boot-fallback button.secondary{color:#18181b;background:#fafafa;margin-left:.5rem}</style>
+    <script defer src="./assets/index-SaknEALK.js"></script>
+    <link rel="stylesheet" href="./assets/style-kxzr3P5Z.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="nova-boot-fallback" data-testid="boot-fallback">
+        <div class="card">
+          <h1>NOVA startet…</h1>
+          <p id="nova-boot-message">
+            Die Oberfläche wird geladen. Wenn dieser Hinweis bleibt, konnte das Bundle nicht
+            ausgeführt werden.
+          </p>
+          <div id="nova-boot-actions" hidden>
+            <button type="button" id="nova-boot-reload">Neu laden</button>
+            <button type="button" class="secondary" id="nova-boot-demo">Im Demo-Modus öffnen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var fallback = document.getElementById('nova-boot-fallback')
+        var message = document.getElementById('nova-boot-message')
+        var actions = document.getElementById('nova-boot-actions')
+        var shown = false
+        function show(text) {
+          if (!fallback || !message || !actions) return
+          shown = true
+          message.textContent = text
+          actions.hidden = false
+          fallback.hidden = false
+        }
+        function goDemo() {
+          try {
+            localStorage.setItem('nova.api.mode', 'demo')
+          } catch (e) {}
+          var url = new URL(window.location.href)
+          url.searchParams.set('mock', '1')
+          if (/^\/[a-f0-9]{64}\/?$/.test(url.pathname)) url.pathname = '/'
+          window.location.href = url.toString()
+        }
+        var reloadBtn = document.getElementById('nova-boot-reload')
+        var demoBtn = document.getElementById('nova-boot-demo')
+        if (reloadBtn) reloadBtn.onclick = function () { window.location.reload() }
+        if (demoBtn) demoBtn.onclick = goDemo
+        window.__NOVA_SHOW_BOOT_ERROR__ = show
+        function attachScriptErrors() {
+          var scripts = document.querySelectorAll('script[src]')
+          for (var i = 0; i < scripts.length; i++) {
+            scripts[i].addEventListener('error', function () {
+              show(
+                'Das Script-Bundle konnte nicht geladen werden (script onerror). Prüfe relative Asset-Pfade und file:// / Electron-Serving.',
+              )
+            })
+          }
+        }
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', attachScriptErrors)
+        } else {
+          attachScriptErrors()
+        }
+        // If the bundle never marks itself loaded, surface a recoverable screen.
+        setTimeout(function () {
+          if (window.__NOVA_BUNDLE_LOADED__ || document.documentElement.dataset.novaBoot === 'bundle') {
+            if (fallback) fallback.setAttribute('hidden', '')
+            return
+          }
+          if (!shown) {
+            show(
+              'Das Frontend-Bundle hat nicht rechtzeitig geladen (Timeout). Neu laden oder Demo-Modus verwenden.',
+            )
+          }
+        }, 8000)
+      })()
+    </script>
   </body>
 </html>

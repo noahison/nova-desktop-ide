@@ -249,9 +249,26 @@ const INFERENCE_SNAPSHOT_PATHS = new Set([
   '/inference/models/import',
 ])
 
+function normalizeLogs(raw: unknown): unknown[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((entry) => {
+    if (typeof entry === 'string') return entry
+    if (entry && typeof entry === 'object') return entry
+    return String(entry ?? '')
+  })
+}
+
+function ensureArray(raw: unknown): unknown[] {
+  return Array.isArray(raw) ? raw : []
+}
+
 export function mapApiResponse(method: string, path: string, raw: unknown): unknown {
   const clean = path.split('?')[0] ?? path
   if (method === 'GET' && clean === '/code/tree') return normalizeCodeTree(raw)
+  if (method === 'GET' && clean === '/logs') return normalizeLogs(raw)
+  if (method === 'GET' && (clean === '/agents' || clean === '/documents' || clean === '/tasks' || clean === '/chats' || clean === '/audit')) {
+    return ensureArray(raw)
+  }
   if (INFERENCE_SNAPSHOT_PATHS.has(clean) && (method === 'GET' || method === 'POST')) {
     return normalizeInferenceSnapshot(raw)
   }

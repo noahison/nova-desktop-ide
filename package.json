@@ -37,7 +37,7 @@
   "packageManager": "pnpm@10.28.1",
   "scripts": {
     "build": "tsc && npm --prefix packages/cli run build",
-    "build:electron": "tsc -p tsconfig.electron.json && cp electron/preload.cjs desktop-dist/preload.cjs",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/copy-preload.mjs",
     "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
     "build:desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
     "build:desktop:win": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win nsis",
@@ -46,7 +46,7 @@
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
     "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron desktop-dist/main.js",
-    "desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && NOVA_UI=hybrid electron desktop-dist/main.js",
+    "desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && node scripts/run-desktop-hybrid.mjs",
     "start": "node dist/local-cli.js",
     "autonomous:local": "node dist/autonomous-local-cli.js",
     "economy:cli": "node dist/local-economy-cli.js",
@@ -60,7 +60,7 @@
     "test:security": "vitest run --grep 'security|injection|policy'",
     "test:financial": "vitest run --grep 'financial|spend|treasury'",
     "test:ci": "vitest run --reporter=verbose",
-    "clean": "rm -rf dist && pnpm -r clean"
+    "clean": "node scripts/clean-dist.mjs && pnpm -r clean"
   },
   "dependencies": {
     "@types/better-sqlite3": "^7.6.0",

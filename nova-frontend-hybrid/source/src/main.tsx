@@ -3,9 +3,29 @@ import { createRoot } from 'react-dom/client'
 import '@/lib/i18n'
 import '@/index.css'
 import App from '@/App.tsx'
+import { ErrorBoundary, installGlobalErrorHandlers } from '@/components/ErrorBoundary'
 
-createRoot(document.getElementById('root')!).render(
+installGlobalErrorHandlers()
+
+const rootEl = document.getElementById('root')
+if (!rootEl) {
+  throw new Error('Missing #root mount node')
+}
+
+// Signal to the inline boot watchdog that the bundle executed.
+try {
+  ;(window as Window & { __NOVA_BUNDLE_LOADED__?: boolean }).__NOVA_BUNDLE_LOADED__ = true
+  document.documentElement.dataset.novaBoot = 'bundle'
+  const boot = document.getElementById('nova-boot-fallback')
+  if (boot) boot.setAttribute('hidden', '')
+} catch {
+  /* ignore */
+}
+
+createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

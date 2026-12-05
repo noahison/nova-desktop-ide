@@ -14,6 +14,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Binaries stay LFS; LICENSE* are plain text on this branch (see .gitattributes).
+          lfs: true
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.1
@@ -25,6 +28,9 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           npm_config_msvs_version: "2022"
+      - name: Set short build id
+        shell: bash
+        run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
       - name: Build Windows NSIS (hybrid UI)
         run: pnpm run build:desktop:win:hybrid
         env:
@@ -39,8 +45,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nova-hybrid-windows-installer
-          path: |
-            release-final/**/*.exe
-            release-final/*hybrid*.exe
+          # NSIS only — avoid shipping win-unpacked helper .exe blobs as the artifact.
+          path: release-final/*hybrid*-win-*.exe
           if-no-files-found: error
           retention-days: 14

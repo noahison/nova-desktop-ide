@@ -12,9 +12,10 @@ import { pasteIntoForeground } from "./dictation-paste.js";
 import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 // BEGIN_STDIO_GUARD
 // Register before any application startup or safeStorage calls.
@@ -189,9 +190,36 @@ const vaultStorage: SafeStorageLike = {
   decryptString: (value) => safeStorage.decryptString(value),
 };
 
+function resolveDesktopBuildId(appRoot: string): string {
+  const fromEnv = (process.env.NOVA_BUILD_ID || "").trim();
+  if (fromEnv) return fromEnv.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32);
+  try {
+    const fromFile = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "build-id.txt"), "utf8").trim();
+    if (fromFile) return fromFile.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32);
+  } catch { /* missing in older builds */ }
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: appRoot, encoding: "utf8" }).trim().slice(0, 32);
+  } catch {
+    return "dev";
+  }
+}
+
+function rendererErrorPage(title: string, detail: string): string {
+  const safeTitle = title.replace(/[<>&]/g, "");
+  const safeDetail = detail.replace(/[<>&]/g, "").slice(0, 2000);
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title>
+<style>html,body{margin:0;height:100%;font-family:system-ui,sans-serif;background:#f4f4f5;color:#18181b}
+main{box-sizing:border-box;min-height:100%;display:flex;align-items:center;justify-content:center;padding:2rem}
+.card{max-width:36rem;background:#fff;border:1px solid #d4d4d8;border-radius:12px;padding:1.5rem;box-shadow:0 10px 30px #00000014}
+h1{margin:0 0 .75rem;font-size:1.25rem}p{margin:0;line-height:1.5;color:#3f3f46;white-space:pre-wrap}</style></head>
+<body><main><div class="card"><h1>${safeTitle}</h1><p>${safeDetail}</p></div></main></body></html>`)}`;
+}
+
 async function launchBackend(): Promise<number> {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const userData = app.getPath("userData");
+  const buildId = resolveDesktopBuildId(appRoot);
+  process.env.NOVA_BUILD_ID = buildId;
   configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
@@ -210,12 +238,45 @@ async function launchBackend(): Promise<number> {
 
 async function start(): Promise<void> {
   const port = await launchBackend();
-  const url = `http://127.0.0.1:${port}/${token}`;
+  // Trailing slash so relative asset URLs and SPA routing resolve under /{token}/.
+  const url = `http://127.0.0.1:${port}/${token}/`;
   // CommonJS preload (.cjs): ESM preload.js fails under Electron sandbox ("Cannot use import statement outside a module").
   const preloadPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.cjs");
-  window = new BrowserWindow({ width: 1200, height: 800, minWidth: 760, minHeight: 550, title: "Local Agent Command Center", autoHideMenuBar: true, webPreferences: { preload: preloadPath, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true } });
+  window = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 760,
+    minHeight: 550,
+    title: "Local Agent Command Center",
+    autoHideMenuBar: true,
+    backgroundColor: "#f4f4f5",
+    webPreferences: { preload: preloadPath, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true },
+  });
   window.webContents.on("preload-error", (_event, preload, error) => {
     console.error("preload-error", preload, error);
+  });
+  window.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    console.error("did-fail-load", { errorCode, errorDescription, validatedURL, isMainFrame });
+    if (!isMainFrame || smokeTest || hybridVerify) return;
+    void window?.loadURL(rendererErrorPage(
+      "Oberfläche konnte nicht geladen werden",
+      `Fehler ${errorCode}: ${errorDescription}\nURL: ${validatedURL}\nBitte die App neu starten. Wenn das Problem bleibt, DevTools (Ctrl+Shift+I) prüfen.`,
+    ));
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
+    console.error("render-process-gone", details);
+    if (smokeTest || hybridVerify) return;
+    void window?.loadURL(rendererErrorPage(
+      "Renderer abgestürzt",
+      `Grund: ${details.reason} (exit ${details.exitCode}). Die Oberfläche wird neu geladen…`,
+    ));
+    setTimeout(() => { if (window && !window.isDestroyed()) void window.loadURL(url); }, 800);
+  });
+  window.webContents.on("unresponsive", () => {
+    console.error("webContents unresponsive");
+  });
+  window.webContents.on("responsive", () => {
+    console.error("webContents responsive again");
   });
   if (!smokeTest && !hybridVerify) {
     const icon = app.isPackaged ? path.join(process.resourcesPath, "tray", process.platform === "win32" ? "icon.ico" : "icon.png") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -233,7 +294,10 @@ async function start(): Promise<void> {
   });
   if (!smokeTest && (process.env.AUTOMATON_DEVTOOLS === "1" || process.argv.includes("--devtools"))) window.webContents.openDevTools({ mode: "detach" });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event, target) => { if (target !== url) event.preventDefault(); });
+  window.webContents.on("will-navigate", (event, target) => {
+    const allowed = new Set([url, url.replace(/\/$/, ""), `${url.replace(/\/$/, "")}/`]);
+    if (!allowed.has(target)) event.preventDefault();
+  });
   licensePath = app.isPackaged ? path.join(process.resourcesPath, "licenses", "THIRD_PARTY_LICENSES.txt") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "THIRD_PARTY_LICENSES.txt");
   setAppMenu();
   await window.loadURL(url);

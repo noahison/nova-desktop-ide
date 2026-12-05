@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Panel } from '@/components/ui/Panel'
-import { apiGet, apiPost } from '@/lib/api'
+import { apiGet, apiPost, runApi } from '@/lib/api'
 import { pickDirectory } from '@/lib/electron-bridge'
+import { asArray, displayText, logLineText } from '@/lib/safe'
 import { statusI18nKey } from '@/lib/status-label'
+import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { AgentInfo, ChatSummary, DocumentItem, InferenceSnapshot } from '@/types/nova'
 
@@ -19,6 +21,7 @@ interface ActivityItem {
 
 export function DashboardView() {
   const { t } = useTranslation()
+  const { toastError } = useToast()
   const {
     status,
     setView,
@@ -47,36 +50,44 @@ export function DashboardView() {
         apiGet<DocumentItem[]>('/documents').catch(() => []),
         apiGet<{ id?: string; title?: string; status?: string }[]>('/tasks').catch(() => []),
         apiGet<ChatSummary[]>('/chats').catch(() => []),
-        apiGet<string[]>('/logs').catch(() => []),
+        // Desktop returns `{ time, message }[]` — never treat as React children.
+        apiGet<unknown[]>('/logs').catch(() => []),
         apiGet<InferenceSnapshot>('/inference').catch(() => null),
       ])
-      setAgents(agentList.length)
-      setDocs(documents.length)
-      setTasks(taskList.length)
-      setModelLabel(String(snap?.model ?? inference?.model ?? '—'))
+      const safeAgents = asArray<AgentInfo>(agentList)
+      const safeDocs = asArray<DocumentItem>(documents)
+      const safeTasks = asArray<{ id?: string; title?: string; status?: string }>(taskList)
+      const safeChats = asArray<ChatSummary>(chats)
+      const safeLogs = asArray<unknown>(logs)
+
+      setAgents(safeAgents.length)
+      setDocs(safeDocs.length)
+      setTasks(safeTasks.length)
+      setModelLabel(displayText(snap?.modelLabel ?? snap?.model ?? inference?.modelLabel ?? inference?.model))
 
       const items: ActivityItem[] = []
-      for (const chat of chats.slice(0, 3)) {
+      for (const chat of safeChats.slice(0, 3)) {
         items.push({
           id: `chat-${chat.id}`,
-          title: chat.name,
+          title: displayText(chat.name, t('dashboard.activityChat')),
           detail: t('dashboard.activityChat'),
-          time: new Date(chat.updatedAt).toLocaleString(),
+          time: chat.updatedAt ? new Date(chat.updatedAt).toLocaleString() : '',
         })
       }
-      for (const task of taskList.slice(0, 2)) {
+      for (const task of safeTasks.slice(0, 2)) {
         const statusKey = statusI18nKey(task.status)
         items.push({
-          id: `task-${task.id ?? task.title}`,
-          title: task.title ?? t('dashboard.activityTask'),
-          detail: statusKey ? t(statusKey) : task.status ?? t('dashboard.activityTask'),
+          id: `task-${task.id ?? task.title ?? items.length}`,
+          title: displayText(task.title, t('dashboard.activityTask')),
+          detail: statusKey ? t(statusKey) : displayText(task.status, t('dashboard.activityTask')),
           time: '',
         })
       }
-      for (const line of logs.slice(0, 3)) {
+      for (const [index, line] of safeLogs.slice(0, 3).entries()) {
+        const text = logLineText(line)
         items.push({
-          id: `log-${line}`,
-          title: line,
+          id: `log-${index}-${text.slice(0, 24)}`,
+          title: text,
           detail: t('dashboard.activityLog'),
           time: '',
         })
@@ -92,11 +103,15 @@ export function DashboardView() {
       setActivity(items.slice(0, 6))
       await refreshStatus()
     })()
-  }, [inference?.model, refreshStatus, t])
+  }, [inference?.model, inference?.modelLabel, refreshStatus, t])
 
   async function prepareChat() {
     if (!prompt.trim()) return
-    const chat = await apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined })
+    const chat = await runApi(
+      () => apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined }),
+      toastError,
+    )
+    if (!chat) return
     setDraftChatPrompt(prompt)
     setPendingChatId(chat.id)
     setView('chat')
@@ -105,15 +120,22 @@ export function DashboardView() {
   async function startTask() {
     if (!prompt.trim()) return
     setBusy(true)
-    try {
-      const chat = await apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined })
-      await apiPost('/chat', { text: prompt.trim(), chatId: chat.id, automatic: true })
-      setDraftChatPrompt('')
-      setPendingChatId(chat.id)
-      setView('chat')
-    } finally {
-      setBusy(false)
+    const chat = await runApi(
+      () => apiPost<ChatSummary>('/chats', { name: prompt.slice(0, 40) || undefined }),
+      toastError,
+    )
+    if (chat) {
+      const sent = await runApi(
+        () => apiPost('/chat', { text: prompt.trim(), chatId: chat.id, automatic: true }),
+        toastError,
+      )
+      if (sent !== null) {
+        setDraftChatPrompt('')
+        setPendingChatId(chat.id)
+        setView('chat')
+      }
     }
+    setBusy(false)
   }
 
   async function openFolder() {
@@ -122,7 +144,11 @@ export function DashboardView() {
       setView('code')
       return
     }
-    const saved = await apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true })
+    const saved = await runApi(
+      () => apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true }),
+      toastError,
+    )
+    if (!saved) return
     setWorkspaceRoot(saved.root)
     setView('code')
   }

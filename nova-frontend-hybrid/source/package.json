@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && VITE_NOVA_BUILD_ID=${VITE_NOVA_BUILD_ID:-$(git rev-parse --short HEAD 2>/dev/null || echo dev)} vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
@@ -14,6 +14,7 @@
     "check:design": "node --experimental-strip-types scripts/responsive-design-check.mjs",
     "screenshots:hybrid": "node scripts/capture-hybrid-screenshots.mjs",
     "test:e2e-adapter": "node scripts/e2e-adapter.mjs",
+    "test:e2e-blackscreen": "node scripts/e2e-blackscreen.mjs",
     "fake-backend": "node scripts/fake-desktop-backend.mjs"
   },
   "dependencies": {

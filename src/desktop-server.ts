@@ -30,6 +30,13 @@ export function resolveFrontendDir(root = path.resolve(path.dirname(fileURLToPat
   return path.join(root, "nova-frontend-hybrid", "dist");
 }
 
+/** Short desktop build id for hybrid Titlebar (env from Electron main / CI). */
+export function resolveNovaBuildId(): string {
+  const raw = (process.env.NOVA_BUILD_ID || process.env.VITE_NOVA_BUILD_ID || "").trim();
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32);
+  return cleaned || "dev";
+}
+
 function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
   if (res.headersSent) return;
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -74,7 +81,7 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
     applySecurityHeaders(res, nonce);
     const url = new URL(req.url || "/", origin);
     if (!isTrustedRequest(req, url.pathname, token, port)) { res.writeHead(404).end(); return; }
-    if (serveFrontend(req, res, url.pathname, token, resolveFrontendDir())) return;
+    if (serveFrontend(req, res, url.pathname, token, resolveFrontendDir(), { nonce, buildId: resolveNovaBuildId() })) return;
     const routePath = apiRoute(url.pathname, token);
     if (routePath === null) { sendJson(res, 404, { error: "Nicht gefunden." }); return; }
 

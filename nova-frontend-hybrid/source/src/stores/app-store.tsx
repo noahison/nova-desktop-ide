@@ -214,9 +214,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await refreshStatus()
         await refreshInference()
         const ws = await apiGet<{ root: string | null }>('/code/workspace')
-        setWorkspaceRoot(ws.root)
+        setWorkspaceRoot(ws?.root ?? null)
       } catch {
-        if (getApiMode() === 'desktop') setConnectionState('unreachable')
+        // Keep shell visible; mark unreachable only when desktop probe already failed paths.
+        if (getApiMode() === 'desktop') {
+          /* non-fatal: views show empty states / toasts */
+        }
       }
     })()
   }, [refreshInference, refreshStatus])

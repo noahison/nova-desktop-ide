@@ -40,8 +40,9 @@
     "build:electron": "tsc -p tsconfig.electron.json && cp electron/preload.cjs desktop-dist/preload.cjs",
     "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
     "build:desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
-    "build:desktop:win": "pnpm run build:desktop -- --win nsis",
-    "build:desktop:win:hybrid": "pnpm run build:desktop:hybrid -- --win nsis",
+    "build:desktop:win": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win nsis",
+    "build:desktop:win:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win nsis",
+    "build:desktop:win:hybrid:zip": "tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win zip",
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
     "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron desktop-dist/main.js",
@@ -94,6 +95,7 @@
       "output": "release-final"
     },
     "artifactName": "${productName}-hybrid-${version}-${os}-${arch}.${ext}",
+    "executableName": "NovaDesktopIDE-hybrid",
     "extraMetadata": {
       "main": "desktop-dist/main.js"
     },

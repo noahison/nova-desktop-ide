@@ -15,8 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Binaries stay LFS; LICENSE* are plain text on this branch (see .gitattributes).
-          lfs: true
+          # Remote LFS objects for llama binaries currently 404; smudge would fail the job.
+          # Pointer files are enough for electron-builder (same as prior green runs).
+          # LICENSE* are plain text on this branch (see .gitattributes).
+          lfs: false
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.1

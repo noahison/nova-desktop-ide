@@ -30,8 +30,6 @@ export function resolveFrontendDir(root = path.resolve(path.dirname(fileURLToPat
   return path.join(root, "nova-frontend-hybrid", "dist");
 }
 
-const FRONTEND_DIR = resolveFrontendDir();
-
 function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
   if (res.headersSent) return;
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -76,7 +74,7 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
     applySecurityHeaders(res, nonce);
     const url = new URL(req.url || "/", origin);
     if (!isTrustedRequest(req, url.pathname, token, port)) { res.writeHead(404).end(); return; }
-    if (serveFrontend(req, res, url.pathname, token, FRONTEND_DIR)) return;
+    if (serveFrontend(req, res, url.pathname, token, resolveFrontendDir())) return;
     const routePath = apiRoute(url.pathname, token);
     if (routePath === null) { sendJson(res, 404, { error: "Nicht gefunden." }); return; }
 

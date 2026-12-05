@@ -91,6 +91,7 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
               ? activity.phase
               : null,
           detail: asString(activity.detail) ?? null,
+          webResults: asNumber(activity.webResults) ?? null,
         }
       : null,
     models,
@@ -216,6 +217,7 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
             ? activity.phase
             : null,
         detail: asString(activity.detail) ?? null,
+        webResults: asNumber(activity.webResults) ?? null,
       }
     })(),
     byok: byok

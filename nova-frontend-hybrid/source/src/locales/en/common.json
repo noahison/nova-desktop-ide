@@ -151,6 +151,7 @@
       "preparingModel": "Preparing model…",
       "preparingModelNamed": "Preparing model {{name}}…",
       "searchingWeb": "Searching the internet for current information…",
+      "webResultsFound": "{{count}} web pages found, evaluating results…",
       "searchingKnowledge": "Searching knowledge / Smart RAG…",
       "generating": "Generating reply…",
       "stepsToggle": "Steps"

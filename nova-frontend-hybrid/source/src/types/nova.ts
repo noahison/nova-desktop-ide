@@ -142,6 +142,8 @@ export interface CodingRun {
 export interface InferenceActivity {
   phase?: 'idle' | 'web_search' | 'generating' | null
   detail?: string | null
+  /** Number of web pages found while phase is web_search (contract / FE poll). */
+  webResults?: number | null
 }
 
 export interface InferenceSnapshot {

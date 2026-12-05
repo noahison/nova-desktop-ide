@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: cbf95452de2823d86ba37ec1232f1cda3bb5f9d5
-prior_sha: 4754bacc6a04d0d177c13d29780d599c83688783
-handoff: Project store internal/hybrid-cbf9545/
-notes: Web search toggle, dashboard→chat handoff, chat titles via GET /chats; build id via window.__NOVA_BUILD_ID__
+artifact_sha: 502803d7c438a6132b506e6ca96e8fa0b0d23eb4
+prior_sha: cbf95452de2823d86ba37ec1232f1cda3bb5f9d5
+handoff: Project store internal/hybrid-502803d/
+notes: Dashboard+Chat Web toggle (default on), activity.webResults status, hard-fail bubble; build id via window.__NOVA_BUILD_ID__

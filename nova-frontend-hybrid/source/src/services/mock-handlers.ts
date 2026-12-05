@@ -41,7 +41,11 @@ type DemoState = {
     port: number | null
     hardware: string
     gpuPreference: 'auto' | 'gpu' | 'off'
-    activity?: { phase: 'idle' | 'web_search' | 'generating' | null; detail?: string | null } | null
+    activity?: {
+      phase: 'idle' | 'web_search' | 'generating' | null
+      detail?: string | null
+      webResults?: number | null
+    } | null
     download: {
       active: boolean
       percent: number
@@ -416,7 +420,8 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     const chatId = typeof b.chatId === 'string' ? b.chatId : undefined
     const ragOn = Boolean(b.rag)
     const webOn = b.webSearch === true
-    // Simulate pollable phase sources while the request is in flight (client polls /inference + /code/index + /status).
+    const forceWebFail = webOn && /web\s*fail|websuche\s*fehl|force_web_fail/i.test(text)
+    // Simulate pollable phase sources while the request is in flight (client polls /inference + /code/index).
     demo.inference.status = 'starting'
     if (ragOn) {
       demo.indexState = 'indexing'
@@ -424,38 +429,58 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     }
     if (webOn) {
       demo.webSearchActive = true
-      demo.inference.activity = { phase: 'web_search', detail: 'Websuche' }
+      demo.inference.activity = { phase: 'web_search', detail: 'Websuche', webResults: 0 }
     } else {
-      demo.inference.activity = { phase: 'generating', detail: null }
+      demo.inference.activity = { phase: 'generating', detail: null, webResults: null }
     }
     persist()
-    await new Promise((resolve) => window.setTimeout(resolve, webOn ? 1100 : 600))
-    if (webOn) {
-      demo.inference.activity = { phase: 'generating', detail: null }
+    await new Promise((resolve) => window.setTimeout(resolve, webOn ? 700 : 600))
+    if (webOn && !forceWebFail) {
+      demo.inference.activity = {
+        phase: 'web_search',
+        detail: '3 Webseiten gefunden, werte Ergebnisse aus…',
+        webResults: 3,
+      }
       persist()
-      await new Promise((resolve) => window.setTimeout(resolve, 900))
+      await new Promise((resolve) => window.setTimeout(resolve, 600))
+      demo.inference.activity = { phase: 'generating', detail: null, webResults: 3 }
+      persist()
+      await new Promise((resolve) => window.setTimeout(resolve, 700))
+    } else if (webOn && forceWebFail) {
+      // Hard-fail: no generating phase / no LLM — return soft error answer.
+      await new Promise((resolve) => window.setTimeout(resolve, 700))
     } else {
       await new Promise((resolve) => window.setTimeout(resolve, 1100))
     }
     demo.inference.status = 'ready'
     demo.webSearchActive = false
-    demo.inference.activity = { phase: 'idle', detail: null }
+    demo.inference.activity = { phase: 'idle', detail: null, webResults: null }
     if (ragOn) {
       demo.indexState = 'ready'
       demo.indexProgress = 100
     }
     persist()
-    const sources = webOn
-      ? [
-          { title: 'Aktuelle Übersicht', url: 'https://example.com/aktuell' },
-          { title: 'Hintergrund & Tipps', url: 'https://docs.example.org/guide' },
-        ]
-      : []
+
     const title = summarizeChatTitle(text)
+    let sources: { title: string; url: string }[] = []
     let answer = buildAssistantReply(text, Boolean(b.automatic), typeof b.agentId === 'string' ? b.agentId : undefined)
-    if (webOn) {
+    let webMeta: { attempted: boolean; used: boolean; error?: string } | undefined
+
+    if (webOn && forceWebFail) {
+      const err = 'Netzwerk-Timeout bei der Demo-Websuche'
+      answer = `Websuche konnte keine Ergebnisse abrufen: ${err}`
+      sources = []
+      webMeta = { attempted: true, used: false, error: err }
+    } else if (webOn) {
+      sources = [
+        { title: 'Aktuelle Übersicht', url: 'https://example.com/aktuell' },
+        { title: 'Hintergrund & Tipps', url: 'https://docs.example.org/guide' },
+        { title: 'Weitere Quellen', url: 'https://news.example.net/story' },
+      ]
       answer += `\n\n(Web-Suche Demo: ${sources.length} Quellen berücksichtigt.)`
+      webMeta = { attempted: true, used: true }
     }
+
     if (chatId) {
       demo.messages[chatId] ??= []
       demo.messages[chatId].push({ id: `u-${Date.now()}`, role: 'user', text, createdAt: now() })
@@ -486,13 +511,9 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
       agent: { id: typeof b.agentId === 'string' ? b.agentId : 'nova', name: typeof b.agentId === 'string' ? b.agentId : 'NOVA' },
       automatic: Boolean(b.automatic),
       estimatedMonthlySpendUsd: 0.42,
-      streamable: true,
-      ...(webOn
-        ? {
-            sources,
-            webSearch: { attempted: true, used: sources.length > 0, error: undefined as string | undefined },
-          }
-        : {}),
+      // Soft web failures stay streamable:false so the warning bubble is shown in full.
+      streamable: !(webOn && forceWebFail),
+      ...(webOn ? { sources, webSearch: webMeta } : {}),
     })
   }
   if (method === 'GET' && clean === '/code/workspace') return ok({ root: demo.workspace })

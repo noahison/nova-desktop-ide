@@ -1,6 +1,7 @@
 import { BookOpen, FolderOpen, MessageSquarePlus, Mic, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
 import { Button } from '@/components/ui/Button'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Panel } from '@/components/ui/Panel'
@@ -33,6 +34,8 @@ export function DashboardView() {
     setWorkspaceRoot,
     inference,
     apiMode,
+    webSearchEnabled,
+    setWebSearchEnabled,
   } = useAppStore()
   const [prompt, setPrompt] = useState('')
   const [agents, setAgents] = useState(0)
@@ -227,6 +230,13 @@ export function DashboardView() {
             className="w-full resize-none bg-transparent text-base leading-relaxed text-[var(--fg)] outline-none placeholder:text-[var(--meta)]"
             aria-label={t('dashboard.prompt')}
           />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <WebSearchToggle
+              enabled={webSearchEnabled}
+              onChange={setWebSearchEnabled}
+              testId="dashboard-web-toggle"
+            />
+          </div>
           <div className="mt-4 flex flex-wrap items-start gap-3">
             <div className="flex min-w-0 flex-col gap-1">
               <Button

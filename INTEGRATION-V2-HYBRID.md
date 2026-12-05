@@ -8,18 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `cbf95452de2823d86ba37ec1232f1cda3bb5f9d5` |
-| Prior vendored | `84c2298` → `45a5936` → `de10100` → `4754bac` |
-| Why `cbf9545` | Web-toggle (`webSearch`), dashboard→chat handoff, chat titles via `GET /chats`, sources UI |
-| Handoff | Project store `internal/hybrid-cbf9545/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
-| FE notes | `internal/web-search-fe-assumptions.md` (aligned with backend contract) |
+| **Artifact SHA** | `502803d7c438a6132b506e6ca96e8fa0b0d23eb4` |
+| Prior vendored | `84c2298` → `45a5936` → `de10100` → `4754bac` → `cbf9545` |
+| Why `502803d` | Dashboard+Chat Web toggle (default on), `activity.webResults` status, hard-fail bubble |
+| Handoff | Project store `internal/hybrid-502803d/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| FE notes | `internal/web-search-fe-assumptions.md` (aligned with updated backend contract) |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `cbf9545` (`index.html`, `assets/index-C0zkStQk.js`, `assets/style-DDkc8dd-.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `cbf9545` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `502803d` (`index.html`, `assets/index-ERapShop.js`, `assets/style-BwUtWS2X.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `502803d` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

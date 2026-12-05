@@ -4,13 +4,16 @@ import { describe, it, beforeEach } from 'node:test'
 const {
   readWebSearchEnabled,
   writeWebSearchEnabled,
+  hasStoredWebSearchPreference,
   chatRequestWebSearchFlag,
   normalizeChatSources,
   sourceDomain,
+  activityWebResultsCount,
+  isWebSearchFailureAnswer,
   WEB_SEARCH_STORAGE_KEY,
 } = await import('../src/lib/web-search.ts')
 const { summarizeChatTitle, isPlaceholderChatName } = await import('../src/lib/chat-title.ts')
-const { plannedPhases, resolveActivePhase } = await import('../src/lib/chat-phases.ts')
+const { plannedPhases, resolveActivePhase, formatPhaseLabel } = await import('../src/lib/chat-phases.ts')
 
 function memoryStorage(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -23,20 +26,30 @@ function memoryStorage(seed = {}) {
 }
 
 describe('web search toggle persistence', () => {
-  it('defaults to off and persists on/off', () => {
+  it('defaults to true when unset, preserves explicit false', () => {
     const store = memoryStorage()
-    assert.equal(readWebSearchEnabled(store), false)
-    writeWebSearchEnabled(true, store)
-    assert.equal(store.getItem(WEB_SEARCH_STORAGE_KEY), '1')
+    assert.equal(hasStoredWebSearchPreference(store), false)
     assert.equal(readWebSearchEnabled(store), true)
     writeWebSearchEnabled(false, store)
     assert.equal(store.getItem(WEB_SEARCH_STORAGE_KEY), '0')
+    assert.equal(hasStoredWebSearchPreference(store), true)
     assert.equal(readWebSearchEnabled(store), false)
+    writeWebSearchEnabled(true, store)
+    assert.equal(readWebSearchEnabled(store), true)
   })
 
   it('only adds webSearch:true when enabled', () => {
     assert.deepEqual(chatRequestWebSearchFlag(true), { webSearch: true })
     assert.deepEqual(chatRequestWebSearchFlag(false), {})
+  })
+
+  it('dashboard and chat share the same storage key (sync contract)', () => {
+    const store = memoryStorage()
+    writeWebSearchEnabled(true, store)
+    // Both surfaces call readWebSearchEnabled / writeWebSearchEnabled with the same key.
+    assert.equal(store.getItem(WEB_SEARCH_STORAGE_KEY), '1')
+    writeWebSearchEnabled(false, store)
+    assert.equal(readWebSearchEnabled(store), false)
   })
 })
 
@@ -67,7 +80,7 @@ describe('chat title summary', () => {
   })
 })
 
-describe('web search phases', () => {
+describe('web search phases + page count', () => {
   it('includes searching_web only when web is enabled', () => {
     const withWeb = plannedPhases({ ragEnabled: false, webSearchEnabled: true }).map((s) => s.id)
     const without = plannedPhases({ ragEnabled: true, webSearchEnabled: false }).map((s) => s.id)
@@ -82,6 +95,39 @@ describe('web search phases', () => {
       'searching_web',
     )
   })
+
+  it('formats status line with found page count', () => {
+    const t = (key, opts = {}) => {
+      if (key === 'chat.phase.webResultsFound') return `${opts.count} Webseiten gefunden, werte Ergebnisse aus…`
+      if (key === 'chat.phase.searchingWeb') return 'Durchsuche das Internet nach aktuellen Informationen…'
+      return key
+    }
+    assert.match(formatPhaseLabel('searching_web', t, null, 3), /3 Webseiten gefunden/)
+    assert.match(
+      formatPhaseLabel('searching_web', t, null, 2, '2 Webseiten gefunden, werte Ergebnisse aus…'),
+      /^2 Webseiten gefunden/,
+    )
+    assert.match(formatPhaseLabel('searching_web', t, null, 0), /Durchsuche das Internet/)
+    assert.match(formatPhaseLabel('searching_web', t, null, null), /Durchsuche das Internet/)
+  })
+
+  it('parses activity.webResults and detail counts', () => {
+    assert.equal(activityWebResultsCount({ phase: 'web_search', webResults: 4 }), 4)
+    assert.equal(activityWebResultsCount({ phase: 'web_search', detail: '3 Treffer' }), 3)
+    assert.equal(activityWebResultsCount({ phase: 'idle' }), null)
+  })
+
+  it('detects soft web-search failure answers', () => {
+    assert.equal(
+      isWebSearchFailureAnswer('Websuche konnte keine Ergebnisse abrufen: Timeout'),
+      true,
+    )
+    assert.equal(
+      isWebSearchFailureAnswer('Alles gut', { attempted: true, used: false, error: 'Timeout' }),
+      true,
+    )
+    assert.equal(isWebSearchFailureAnswer('Normale Antwort mit Quellen.'), false)
+  })
 })
 
 describe('dashboard → chat handoff order', () => {
@@ -92,7 +138,6 @@ describe('dashboard → chat handoff order', () => {
   it('navigates before any backend work (ordering contract)', () => {
     const steps = []
     const prompt = 'Plattenspieler Beratung bitte'
-    // Mirror DashboardView.startTask without awaiting APIs.
     steps.push('capture-prompt')
     const text = prompt.trim()
     steps.push('set-draft')
@@ -100,6 +145,8 @@ describe('dashboard → chat handoff order', () => {
     steps.push('clear-pending-chat-id')
     steps.push('clear-prompt')
     steps.push('set-view-chat')
+    // webSearchEnabled comes from shared store — already applied by ChatView send body.
+    steps.push('shared-web-flag-via-store')
     assert.deepEqual(steps, [
       'capture-prompt',
       'set-draft',
@@ -107,9 +154,9 @@ describe('dashboard → chat handoff order', () => {
       'clear-pending-chat-id',
       'clear-prompt',
       'set-view-chat',
+      'shared-web-flag-via-store',
     ])
     assert.equal(text, 'Plattenspieler Beratung bitte')
-    // No apiPost in this sequence — thread create happens later in ChatView.
     assert.equal(steps.includes('api-post-chat'), false)
   })
 })

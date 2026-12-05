@@ -37,6 +37,10 @@ export interface PhasePollHints {
   webSearchActive?: boolean
   /** From GET /inference → activity.phase === "generating". */
   generatingActive?: boolean
+  /** Pages found during web_search (activity.webResults). */
+  webResults?: number | null
+  /** Raw activity.detail from inference (may already be the German status string). */
+  webSearchDetail?: string | null
 }
 
 type TranslateFn = (key: string, opts?: Record<string, string>) => string
@@ -55,9 +59,20 @@ export function formatPhaseLabel(
   id: ChatPhaseId,
   t: TranslateFn,
   modelName?: string | null,
+  webResults?: number | null,
+  webSearchDetail?: string | null,
 ): string {
   if (id === 'preparing_model' && modelName) {
     return t('chat.phase.preparingModelNamed', { name: modelName })
+  }
+  if (id === 'searching_web') {
+    // Prefer backend-authored detail when it already carries the count string (contract §3).
+    if (webSearchDetail && /Webseiten gefunden|web pages found/i.test(webSearchDetail)) {
+      return webSearchDetail
+    }
+    if (typeof webResults === 'number' && webResults >= 1) {
+      return t('chat.phase.webResultsFound', { count: String(webResults) })
+    }
   }
   const keys: Record<ChatPhaseId, string> = {
     analyzing: 'chat.phase.analyzing',
@@ -147,11 +162,13 @@ export function phaseTrail(
   const order = plan.map((s) => s.id)
   const activeIdx = order.indexOf(active)
   const modelName = hints.modelName
+  const webResults = hints.webResults
+  const webSearchDetail = hints.webSearchDetail
   return plan
     .filter((_, idx) => idx <= activeIdx)
     .map((step) => ({
       id: step.id,
-      label: formatPhaseLabel(step.id, t, modelName),
+      label: formatPhaseLabel(step.id, t, modelName, webResults, webSearchDetail),
     }))
 }
 

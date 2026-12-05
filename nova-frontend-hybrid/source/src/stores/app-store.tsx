@@ -10,6 +10,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { apiGet, forceApiMode, getApiMode, resetNovaApi, type ApiMode, type ConnectionState } from '@/lib/api'
 import { setDesktopLocale } from '@/lib/electron-bridge'
+import { readWebSearchEnabled, writeWebSearchEnabled } from '@/lib/web-search'
 import { getNovaApi } from '@/services/nova-api'
 import { hasDesktopSessionPath } from '@/services/mode'
 import type {
@@ -60,6 +61,9 @@ interface AppState {
   /** When true, ChatView auto-sends `draftChatPrompt` immediately (dashboard → chat). */
   pendingAutoSend: boolean
   setPendingAutoSend: (value: boolean) => void
+  /** Shared Web search toggle (Dashboard + Chat); persisted in localStorage. */
+  webSearchEnabled: boolean
+  setWebSearchEnabled: (value: boolean) => void
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -90,6 +94,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [harnessMode, setHarnessMode] = useState('Orchestrator')
   const [pendingChatId, setPendingChatId] = useState<string | null>(null)
   const [pendingAutoSend, setPendingAutoSend] = useState(false)
+  const [webSearchEnabled, setWebSearchEnabledState] = useState(() => readWebSearchEnabled())
+  const setWebSearchEnabled = useCallback((value: boolean) => {
+    setWebSearchEnabledState(value)
+    writeWebSearchEnabled(value)
+  }, [])
   const [apiMode, setApiMode] = useState<ApiMode>(() => getApiMode())
   const [connectionState, setConnectionState] = useState<ConnectionState>(() =>
     getApiMode() === 'demo' ? 'demo' : 'checking',
@@ -280,6 +289,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPendingChatId,
       pendingAutoSend,
       setPendingAutoSend,
+      webSearchEnabled,
+      setWebSearchEnabled,
     }),
     [
       view,
@@ -309,6 +320,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       retryConnection,
       pendingChatId,
       pendingAutoSend,
+      webSearchEnabled,
+      setWebSearchEnabled,
     ],
   )
 

@@ -1,7 +1,8 @@
-import { FolderOpen, Globe, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
+import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChatSources } from '@/components/chat/ChatSources'
+import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
 import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -32,10 +33,10 @@ import { cn } from '@/lib/cn'
 import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
 import {
+  activityWebResultsCount,
   chatRequestWebSearchFlag,
+  isWebSearchFailureAnswer,
   normalizeChatSources,
-  readWebSearchEnabled,
-  writeWebSearchEnabled,
 } from '@/lib/web-search'
 import { useAppStore } from '@/stores/app-store'
 import type { AgentInfo, ChatMessage, ChatSource, ChatSummary, InferenceSnapshot } from '@/types/nova'
@@ -91,6 +92,8 @@ export function ChatView() {
     setHarnessMode,
     setView,
     inference,
+    webSearchEnabled,
+    setWebSearchEnabled,
   } = useAppStore()
   const [tab, setTab] = useState<ChatTab>('chat')
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -99,7 +102,6 @@ export function ChatView() {
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentMode, setAgentMode] = useState('automatic')
   const [rag, setRag] = useState(true)
-  const [webSearchEnabled, setWebSearchEnabled] = useState(() => readWebSearchEnabled())
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [browserUrl, setBrowserUrl] = useState('http://127.0.0.1:5174')
@@ -138,11 +140,6 @@ export function ChatView() {
     return name
   }
 
-  function setWebSearch(next: boolean) {
-    setWebSearchEnabled(next)
-    writeWebSearchEnabled(next)
-  }
-
   function stopPhaseTimers() {
     if (pollTimerRef.current != null) {
       window.clearInterval(pollTimerRef.current)
@@ -166,7 +163,9 @@ export function ChatView() {
     const trail = phaseTrail(elapsedMs, phaseOpts, hints, translate)
     setPhaseId(active)
     setPhaseSteps(trail)
-    setStatusLabel(formatPhaseLabel(active, translate, hints.modelName))
+    setStatusLabel(
+      formatPhaseLabel(active, translate, hints.modelName, hints.webResults, hints.webSearchDetail),
+    )
   }
 
   async function refreshPhaseHints() {
@@ -177,6 +176,7 @@ export function ChatView() {
       ragOn ? apiGet<{ state?: string }>('/code/index').catch(() => null) : Promise.resolve(null),
     ])
     const activityPhase = snap?.activity?.phase ?? null
+    const webResults = activityWebResultsCount(snap?.activity)
     phaseHintsRef.current = {
       ...phaseHintsRef.current,
       modelName: modelLabelFromInference(snap) ?? phaseHintsRef.current.modelName,
@@ -189,6 +189,8 @@ export function ChatView() {
       webSearchEnabled: webOn,
       webSearchActive: webOn && activityPhase === 'web_search',
       generatingActive: activityPhase === 'generating',
+      webResults,
+      webSearchDetail: snap?.activity?.detail ?? null,
     }
     applyPhaseUi(Date.now() - sendStartedAtRef.current)
   }
@@ -402,7 +404,11 @@ export function ChatView() {
       finishWorkingPhases()
       setCompletedSteps({ userText: trimmed, steps: finalTrail })
 
-      if (result.webSearch?.error) {
+      // Hard-fail: answer bubble is the primary warning; keep a short hint only if text lacks the prefix.
+      if (
+        result.webSearch?.error &&
+        !isWebSearchFailureAnswer(result.answer ?? '', result.webSearch)
+      ) {
         setWebSearchHint(result.webSearch.error)
       }
 
@@ -624,33 +630,12 @@ export function ChatView() {
             <InfoPopover label={t('chat.rag')}>{t('info.rag')}</InfoPopover>
           </label>
 
-          <div className="hidden items-center gap-1 sm:inline-flex">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={webSearchEnabled}
-              aria-label={t('chat.web')}
-              title={t('chat.webInfo')}
-              data-testid="chat-web-toggle"
-              onClick={() => setWebSearch(!webSearchEnabled)}
-              onKeyDown={(event) => {
-                if (event.key === ' ' || event.key === 'Enter') {
-                  event.preventDefault()
-                  setWebSearch(!webSearchEnabled)
-                }
-              }}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
-                webSearchEnabled
-                  ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--fg)]'
-                  : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--fg)]',
-              )}
-            >
-              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('chat.web')}</span>
-            </button>
-            <InfoPopover label={t('chat.web')}>{t('info.web')}</InfoPopover>
-          </div>
+          <WebSearchToggle
+            className="hidden sm:inline-flex"
+            enabled={webSearchEnabled}
+            onChange={setWebSearchEnabled}
+            testId="chat-web-toggle"
+          />
 
           <div className="relative sm:hidden" ref={optionsRef}>
             <Button className="h-8 px-2" variant="ghost" aria-label={t('chat.moreOptions')} onClick={() => setOptionsOpen((v) => !v)}>
@@ -671,24 +656,14 @@ export function ChatView() {
                   {t('chat.rag')}
                 </label>
                 <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">{t('info.rag')}</p>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={webSearchEnabled}
-                  aria-label={t('chat.web')}
-                  title={t('chat.webInfo')}
-                  data-testid="chat-web-toggle-mobile"
-                  onClick={() => setWebSearch(!webSearchEnabled)}
-                  className={cn(
-                    'mt-3 inline-flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs',
-                    webSearchEnabled
-                      ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--fg)]'
-                      : 'border-[var(--border)] text-[var(--muted-strong)]',
-                  )}
-                >
-                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t('chat.web')}
-                </button>
+                <WebSearchToggle
+                  className="mt-3 w-full"
+                  enabled={webSearchEnabled}
+                  onChange={setWebSearchEnabled}
+                  showInfo={false}
+                  compact
+                  testId="chat-web-toggle-mobile"
+                />
                 <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">{t('info.web')}</p>
               </div>
             ) : null}
@@ -740,11 +715,18 @@ export function ChatView() {
                             ? 'ml-auto bg-[var(--accent-soft)]'
                             : message.role === 'error'
                               ? 'bg-red-500/10 text-red-200'
-                              : 'bg-[var(--panel)]',
+                              : isWebSearchFailureAnswer(message.text)
+                                ? 'border-amber-500/45 bg-amber-500/10 text-amber-50'
+                                : 'bg-[var(--panel)]',
                           message.failed ? 'border-red-500/40' : '',
                         )}
                         data-optimistic={message.optimistic ? 'true' : undefined}
                         data-failed={message.failed ? 'true' : undefined}
+                        data-web-search-warning={
+                          message.role === 'assistant' && isWebSearchFailureAnswer(message.text)
+                            ? 'true'
+                            : undefined
+                        }
                       >
                         {message.agentName ? (
                           <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--muted-strong)]">

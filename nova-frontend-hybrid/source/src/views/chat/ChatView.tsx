@@ -1,6 +1,7 @@
 import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ChatMarkdown } from '@/components/chat/ChatMarkdown'
 import { ChatSources } from '@/components/chat/ChatSources'
 import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
 import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
@@ -756,7 +757,11 @@ export function ChatView() {
                             {message.agentName}
                           </div>
                         ) : null}
-                        <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                        {message.role === 'assistant' && !isWebSearchFailureAnswer(message.text) ? (
+                          <ChatMarkdown text={message.text} />
+                        ) : (
+                          <div className="whitespace-pre-wrap break-words">{message.text}</div>
+                        )}
                         {message.role === 'assistant' && message.sources?.length ? (
                           <ChatSources sources={message.sources} />
                         ) : null}

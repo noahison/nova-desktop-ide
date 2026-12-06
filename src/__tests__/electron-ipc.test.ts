@@ -32,7 +32,7 @@ describe("backend IPC protocol", () => {
       { type: "vault-request", id: "../../x" }, { type: "shell-exec", command: "rm" },
       { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: -1 },
       { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1.5 },
-      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 300 }]) {
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1000 }]) {
       expect(parseBackendMessage(message)).toBeNull();
     }
   });

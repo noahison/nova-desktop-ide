@@ -97,7 +97,7 @@ export function parseBackendMessage(value: unknown): BackendMessage | null {
       }
       let gpuLayers: number | undefined;
       if (message.gpuLayers !== undefined) {
-        if (typeof message.gpuLayers !== "number" || !Number.isInteger(message.gpuLayers) || message.gpuLayers < 0 || message.gpuLayers > 256) return null;
+        if (typeof message.gpuLayers !== "number" || !Number.isInteger(message.gpuLayers) || message.gpuLayers < 0 || message.gpuLayers > 999) return null;
         gpuLayers = message.gpuLayers;
       }
       return { type: "runtime-request", id: message.id, operation, modelPath, contextTokens, ...(gpuLayers !== undefined ? { gpuLayers } : {}) };

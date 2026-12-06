@@ -291,7 +291,7 @@ export function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-const GPU_LAYER_LIMIT = 256;
+const GPU_LAYER_LIMIT = 999;
 
 /** `-ngl 0` keeps every layer on the CPU. Larger counts are capped so a bad value cannot request an unbounded offload. */
 export function gpuLayerCount(value: number | undefined): number {

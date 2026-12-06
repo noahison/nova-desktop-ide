@@ -141,7 +141,7 @@ describe("inference setup and monitor API", () => {
     const first = await (await request("/inference")).json() as { setup: { choice: string; prompt: boolean }; hardware: { cpuModel: string; gpuName: string; cpuCores: number; avx2: boolean; cuda: boolean; gpuBackend: string }; gpu: { backend: string; preference: string; layers: number; capacity: number } };
     expect(first.setup).toEqual({ choice: "pending", prompt: true });
     expect(first.hardware).toMatchObject({ cpuModel: "Test CPU", gpuName: "Test GPU", cpuCores: 8, avx2: true, cuda: true, gpuBackend: "cuda" });
-    expect(first.gpu).toEqual({ backend: "cuda", preference: "auto", layers: 24, capacity: 24 });
+    expect(first.gpu).toEqual({ backend: "cuda", preference: "auto", layers: 999, capacity: 24 });
     const listed = first as { models?: { id: string; fits: boolean }[] };
     expect(listed.models?.map((model) => model.id)).toEqual(["tiny-tool"]);
     expect((await request("/inference/model", "POST", { id: "missing-model" })).status).toBe(400);
@@ -149,7 +149,7 @@ describe("inference setup and monitor API", () => {
     expect((await request("/inference/gpu", "POST", { preference: "gpu" })).status).toBe(200);
     const chosen = await (await request("/inference")).json() as { model: { id: string } | null; gpu: { preference: string; layers: number } };
     expect(chosen.model?.id).toBe("tiny-tool");
-    expect(chosen.gpu).toMatchObject({ preference: "gpu", layers: 24 });
+    expect(chosen.gpu).toMatchObject({ preference: "gpu", layers: 999 });
     expect(downloads()).toBe(0);
     expect((await request("/inference/setup-choice", "POST", { choice: "later" })).status).toBe(200);
     const later = await (await request("/inference")).json() as { setup: { choice: string; prompt: boolean }; mode: string };

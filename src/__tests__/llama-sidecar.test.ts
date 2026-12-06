@@ -118,7 +118,7 @@ describe("llama sidecar", () => {
     expect(spawned).toBe(2);
     expect(seen[1]?.at(-1)).toBe("0");
     expect(await sidecar.start(model, 8192, 999)).toMatchObject({ phase: "ready" });
-    expect(seen[2]?.at(-1)).toBe("256");
+    expect(seen[2]?.at(-1)).toBe("999");
   });
 
   it("does not spawn when the binary or the model path is missing", async () => {

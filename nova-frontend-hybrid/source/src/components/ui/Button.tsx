@@ -27,20 +27,33 @@ export function Button({
   loading?: boolean
 }) {
   const { magneticHover } = useAppStore()
+  const gum = magnetic ?? magneticHover
   return (
     <button
       type="button"
       className={cn(
-        'inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium transition-all duration-150 disabled:cursor-not-allowed',
+        'inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium disabled:cursor-not-allowed',
         variant !== 'primary' && 'disabled:opacity-40',
         styles[variant],
-        (magnetic ?? magneticHover) && variant === 'primary' ? 'magnetic-hover' : null,
+        gum ? 'magnetic-hover nova-gum' : null,
         className,
       )}
+      {...props}
+      onMouseMove={(event) => {
+        props.onMouseMove?.(event)
+        if (!gum || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+        const box = event.currentTarget.getBoundingClientRect()
+        const dx = ((event.clientX - box.left) / box.width - 0.5) * 8
+        const dy = ((event.clientY - box.top) / box.height - 0.5) * 6 - 3
+        event.currentTarget.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+      }}
+      onMouseLeave={(event) => {
+        props.onMouseLeave?.(event)
+        event.currentTarget.style.transform = ''
+      }}
       data-variant={variant}
       data-loading={loading ? 'true' : undefined}
       disabled={disabled || loading}
-      {...props}
     >
       {loading ? (
         <span

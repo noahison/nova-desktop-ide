@@ -369,8 +369,8 @@ const MIN_GPU_OFFLOAD_BYTES = GB;
 export const FULL_GPU_LAYERS = 999;
 
 function acceleratorMemory(backend: GpuBackend, vramBytes: number | null, ramBytes: number | null): number | null {
-  if (backend === "cuda") return vramBytes !== null && vramBytes > 0 ? vramBytes : null;
-  if (backend === "metal") return vramBytes !== null && vramBytes > 0 ? vramBytes : ramBytes !== null && ramBytes > 0 ? ramBytes : null;
+  if (vramBytes !== null && vramBytes > 0) return vramBytes;
+  if (backend === "metal" && ramBytes !== null && ramBytes > 0) return ramBytes;
   return null;
 }
 
@@ -379,10 +379,12 @@ function gpuHeadroom(pool: number): number {
 }
 
 /**
- * Layer count for `llama-server -ngl`.
- * `off` and a missing accelerator stay at 0. `gpu` asks for every layer (`999`).
- * `auto` does the same when 95% of VRAM can hold the file, otherwise a share of
- * the layers, and nothing when the remaining pool is too small to be stable.
+ * Signal for the llama-server launch. `0` stays on the CPU (`--fit off`).
+ * Any positive count tells the sidecar to fill the GPU with `--fit on` and a
+ * 5% `--fit-target`. A measured VRAM pool counts as a GPU even when the probe
+ * could not classify CUDA or Metal (the Windows package is Vulkan).
+ * `off` and a machine with no accelerator stay at 0. `gpu` asks for every layer.
+ * `auto` does the same when 95% of the pool can hold the file.
  */
 export function recommendGpuLayers(input: {
   backend: GpuBackend;
@@ -392,11 +394,12 @@ export function recommendGpuLayers(input: {
   preference?: GpuPreference;
 }): number {
   const preference = input.preference ?? "auto";
-  if (input.backend === "none" || preference === "off") return 0;
+  if (preference === "off") return 0;
+  const pool = acceleratorMemory(input.backend, input.vramBytes, input.ramBytes ?? null);
+  if (input.backend === "none" && pool === null) return 0;
   if (preference === "gpu") return FULL_GPU_LAYERS;
   const capacity = nominalGpuLayers(input.modelBytes);
   if (capacity === 0) return 0;
-  const pool = acceleratorMemory(input.backend, input.vramBytes, input.ramBytes ?? null);
   if (pool === null) return input.backend === "metal" ? FULL_GPU_LAYERS : 0;
   const usable = pool - gpuHeadroom(pool);
   if (usable < MIN_GPU_OFFLOAD_BYTES) return 0;

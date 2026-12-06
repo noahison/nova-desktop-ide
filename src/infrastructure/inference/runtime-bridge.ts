@@ -18,7 +18,7 @@ export function parseRuntimeStatus(value: unknown): LocalRuntimeStatus | null {
   return detail === undefined ? { phase, port, baseUrl } : { phase, port, baseUrl, detail };
 }
 
-function ask(operation: "start" | "stop" | "status" | "inspect", timeoutMs: number, modelPath?: string, contextTokens?: number, gpuLayers?: number): Promise<LocalRuntimeStatus> {
+function ask(operation: "start" | "stop" | "status" | "inspect", timeoutMs: number, modelPath?: string, contextTokens?: number, gpuLayers?: number, vramBytes?: number | null): Promise<LocalRuntimeStatus> {
   return new Promise((resolve, reject) => {
     const id = randomBytes(16).toString("hex");
     const timer = setTimeout(() => finish(new InferenceRuntimeError("runtime_unavailable")), timeoutMs);
@@ -41,7 +41,7 @@ function ask(operation: "start" | "stop" | "status" | "inspect", timeoutMs: numb
       finish(new InferenceRuntimeError("runtime_unavailable"));
       return;
     }
-    const request = { type: "runtime-request", id, operation, modelPath, contextTokens, ...(typeof gpuLayers === "number" ? { gpuLayers } : {}) };
+    const request = { type: "runtime-request", id, operation, modelPath, contextTokens, ...(typeof gpuLayers === "number" ? { gpuLayers } : {}), ...(typeof vramBytes === "number" && Number.isInteger(vramBytes) && vramBytes > 0 ? { vramBytes } : {}) };
     process.send(request, (error) => {
       if (error) finish(new InferenceRuntimeError("runtime_unavailable"));
     });
@@ -80,7 +80,7 @@ function askMetrics(): Promise<RuntimeMetrics> {
 /** Talks to the Electron main process, which is the only place that may spawn llama-server. */
 export function createProcessRuntimeController(): LocalRuntimeController {
   return {
-    start: (modelPath, contextTokens, gpuLayers) => ask("start", 120_000, modelPath, contextTokens, gpuLayers),
+    start: (modelPath, contextTokens, gpuLayers, vramBytes) => ask("start", 120_000, modelPath, contextTokens, gpuLayers, vramBytes),
     stop: () => ask("stop", 10_000),
     status: () => ask("status", 2_000),
     inspect: () => ask("inspect", 2_000),

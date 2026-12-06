@@ -59,7 +59,7 @@ export interface RuntimeMetrics {
 }
 
 export interface LocalRuntimeController {
-  start(modelPath: string, contextTokens: number, gpuLayers?: number): Promise<LocalRuntimeStatus>;
+  start(modelPath: string, contextTokens: number, gpuLayers?: number, vramBytes?: number | null): Promise<LocalRuntimeStatus>;
   stop(): Promise<LocalRuntimeStatus>;
   status(): Promise<LocalRuntimeStatus>;
   metrics?(): Promise<RuntimeMetrics>;
@@ -551,7 +551,7 @@ export class InferenceCoordinator {
     if (!this.controller) throw new InferenceRuntimeError("runtime_unavailable");
     let status: LocalRuntimeStatus;
     try {
-      status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes));
+      status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes), this.hardware?.vramBytes ?? undefined);
     } catch (error) {
       if (error instanceof InferenceRuntimeError) throw error;
       throw new InferenceRuntimeError("runtime_unavailable");
@@ -576,7 +576,7 @@ export class InferenceCoordinator {
     const paths = installedPaths(this.modelsDir, selection.model);
     if (!readVerified(paths.finalPath, paths.markerPath, selection.model)) return;
     try {
-      const status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes));
+      const status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes), this.hardware?.vramBytes ?? undefined);
       if (status.phase === "ready" && status.baseUrl && isLoopbackBaseUrl(status.baseUrl)) {
         this.runtime = { phase: "ready", baseUrl: status.baseUrl };
         return;

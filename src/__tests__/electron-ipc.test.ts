@@ -20,6 +20,7 @@ describe("backend IPC protocol", () => {
     expect(parseBackendMessage({ type: "vault-request", id: "a".repeat(32), operation: "available" })).toMatchObject({ type: "vault-request", id: "a".repeat(32) });
     expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", contextTokens: 8192 })).toMatchObject({ type: "runtime-request", operation: "start", contextTokens: 8192 });
     expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 33 })).toMatchObject({ operation: "start", gpuLayers: 33 });
+    expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 999, vramBytes: 8 * 1024 * 1024 * 1024 })).toMatchObject({ gpuLayers: 999, vramBytes: 8 * 1024 * 1024 * 1024 });
     expect(parseBackendMessage({ type: "runtime-request", id: "b".repeat(32), operation: "status" })).toMatchObject({ type: "runtime-request", operation: "status" });
     expect(parseBackendMessage({ type: "runtime-request", id: "d".repeat(32), operation: "inspect" })).toMatchObject({ type: "runtime-request", operation: "inspect" });
     expect(parseBackendMessage({ type: "browser-request", id: "c".repeat(32), operation: "navigate", url: "https://example.com" })).toMatchObject({ type: "browser-request", operation: "navigate" });
@@ -32,7 +33,9 @@ describe("backend IPC protocol", () => {
       { type: "vault-request", id: "../../x" }, { type: "shell-exec", command: "rm" },
       { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: -1 },
       { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1.5 },
-      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1000 }]) {
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", gpuLayers: 1000 },
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", vramBytes: 0 },
+      { type: "runtime-request", id: "b".repeat(32), operation: "start", modelPath: "C:/models/a.gguf", vramBytes: 1.5 }]) {
       expect(parseBackendMessage(message)).toBeNull();
     }
   });

@@ -7,7 +7,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
   let index = 0
   for (const match of text.matchAll(pattern)) {
     const start = match.index ?? 0
-    if (start > last) nodes.push(text.slice(last, start))
+    if (start > last) nodes.push(plain(text.slice(last, start)))
     const token = match[0]
     const key = `${keyPrefix}-${index}`
     index += 1
@@ -31,8 +31,13 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     }
     last = start + token.length
   }
-  if (last < text.length) nodes.push(text.slice(last))
+  if (last < text.length) nodes.push(plain(text.slice(last)))
   return nodes
+}
+
+/** Drops leftover hash and asterisk markers that were not a real bold, code, or link token. */
+function plain(text: string): string {
+  return text.replace(/[#*]{1,}/g, '')
 }
 
 /** Renders a small, safe markdown subset. Raw # and * markers never stay visible. */
@@ -90,7 +95,7 @@ export function ChatMarkdown({ text }: { text: string }) {
       code = []
       continue
     }
-    const heading = line.match(/^(#{1,3})\s+(.+)$/)
+    const heading = line.match(/^(#{1,6})\s*(.+)$/)
     const bullet = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/)
     if (heading) {
       flushParagraph()

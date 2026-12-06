@@ -72,7 +72,8 @@ describe("local model selection", () => {
     expect(recommendGpuLayers({ backend: "cuda", vramBytes: GB, modelBytes: sevenB })).toBe(0);
     expect(recommendGpuLayers({ backend: "cuda", vramBytes: 2 * GB, modelBytes: sevenB })).toBe(14);
     expect(recommendGpuLayers({ backend: "cuda", vramBytes: 8 * GB, modelBytes: sevenB, preference: "off" })).toBe(0);
-    expect(recommendGpuLayers({ backend: "none", vramBytes: 8 * GB, modelBytes: sevenB, preference: "gpu" })).toBe(0);
+    expect(recommendGpuLayers({ backend: "none", vramBytes: null, modelBytes: sevenB, preference: "gpu" })).toBe(0);
+    expect(recommendGpuLayers({ backend: "none", vramBytes: 8 * GB, modelBytes: sevenB, preference: "gpu" })).toBe(999);
     expect(recommendGpuLayers({ backend: "cuda", vramBytes: GB, modelBytes: sevenB, preference: "gpu" })).toBe(999);
     expect(resolveLocalSelection(comfortable, LOCAL_MODEL_CATALOG, "qwen2.5-3b-instruct").model?.id).toBe("qwen2.5-3b-instruct");
     expect(resolveLocalSelection({ ...comfortable, ramBytes: 8 * GB, cpuCores: 4, vramBytes: null }, LOCAL_MODEL_CATALOG, "qwen2.5-7b-instruct").model).toBeNull();

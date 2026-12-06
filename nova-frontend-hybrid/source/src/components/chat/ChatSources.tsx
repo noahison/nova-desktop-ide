@@ -17,7 +17,7 @@ export function ChatSources({ sources }: { sources: ChatSource[] }) {
     >
       <button
         type="button"
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--elevated)]/70 px-2.5 py-1 text-[11px] text-[var(--muted-strong)] transition hover:border-[var(--accent)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        className="nova-gum inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--elevated)]/70 px-2.5 py-1 text-[11px] text-[var(--muted-strong)] transition hover:border-[var(--accent)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         aria-expanded={open}
         data-testid="chat-sources"
         onClick={() => setOpen((value) => !value)}

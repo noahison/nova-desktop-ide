@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessLlamaBackend, engineBinaryIssue, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, modelRoots, readExtraModelRoots, resolveLlamaBinary, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+import { assessLlamaBackend, engineBinaryIssue, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, llamaLaunchArgs, modelRoots, readExtraModelRoots, resolveLlamaBinary, vramFitTargetMiB, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -65,7 +65,7 @@ describe("llama sidecar", () => {
     });
     const status = await sidecar.start(model, 8192);
     expect(status).toMatchObject({ phase: "ready", port: 18181, baseUrl: "http://127.0.0.1:18181/v1" });
-    expect(args).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "-ngl", "0"]);
+    expect(args).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "--fit", "off", "--n-gpu-layers", "0"]);
     expect(env.PATH).toBe("keep");
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(isAllowedModelFile(path.join(tempDir(), "other.gguf"), [dir])).toBe(false);
@@ -111,14 +111,17 @@ describe("llama sidecar", () => {
       log: () => {},
     });
     expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
-    expect(seen[0]).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "-ngl", "33"]);
+    expect(seen[0]).toEqual(["--host", "127.0.0.1", "--port", "18181", "-m", model, "-c", "8192", "--jinja", "--fit", "on", "--fit-target", "256"]);
+    expect(seen[0]).not.toContain("--n-gpu-layers");
     expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
     expect(spawned).toBe(1);
     expect(await sidecar.start(model, 8192, 0)).toMatchObject({ phase: "ready" });
     expect(spawned).toBe(2);
-    expect(seen[1]?.at(-1)).toBe("0");
-    expect(await sidecar.start(model, 8192, 999)).toMatchObject({ phase: "ready" });
-    expect(seen[2]?.at(-1)).toBe("999");
+    expect(seen[1]?.slice(-4)).toEqual(["--fit", "off", "--n-gpu-layers", "0"]);
+    const eightGiB = 8 * 1024 * 1024 * 1024;
+    expect(await sidecar.start(model, 8192, 999, eightGiB)).toMatchObject({ phase: "ready" });
+    expect(seen[2]?.slice(-4)).toEqual(["--fit", "on", "--fit-target", String(vramFitTargetMiB(eightGiB))]);
+    expect(vramFitTargetMiB(eightGiB)).toBe(410);
   });
 
   it("does not spawn when the binary or the model path is missing", async () => {
@@ -339,7 +342,7 @@ describe("llama sidecar", () => {
       log: (report) => { logs.push(report.message); },
     });
     expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
-    expect(seen[0]?.slice(-2)).toEqual(["-ngl", "0"]);
+    expect(seen[0]?.slice(-4)).toEqual(["--fit", "off", "--n-gpu-layers", "0"]);
     expect(logs[0]).toContain("mode=cpu-fallback -ngl 0");
     expect(logs[0]).toContain("inference stays on the CPU with -ngl 0");
     expect(logs[0]).toContain("ggml-cuda.dll");
@@ -349,7 +352,7 @@ describe("llama sidecar", () => {
     await sidecar.stop();
     for (const name of WINDOWS_CUDA_RUNTIME_DLLS) fs.writeFileSync(path.join(dir, name), "dll");
     expect(await sidecar.start(model, 8192, 33)).toMatchObject({ phase: "ready" });
-    expect(seen.at(-1)?.slice(-2)).toEqual(["-ngl", "33"]);
+    expect(seen.at(-1)?.slice(-4)).toEqual(["--fit", "on", "--fit-target", "256"]);
     expect(logs.at(-1)).toContain("mode=cuda -ngl 33");
   });
 
@@ -378,7 +381,7 @@ describe("llama sidecar", () => {
       log: (report) => { logs.push(report.message); },
     });
     expect(await sidecar.start(model, 8192, 36)).toMatchObject({ phase: "ready" });
-    expect(args.slice(-2)).toEqual(["-ngl", "36"]);
+    expect(args.slice(-4)).toEqual(["--fit", "on", "--fit-target", "256"]);
     expect(logs[0]).toContain("mode=metal -ngl 36");
   });
 

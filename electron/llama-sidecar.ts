@@ -378,9 +378,23 @@ export function defaultLlamaLog(report: LlamaBackendReport): void {
   else console.info(report.message);
 }
 
-export function llamaLaunchArgs(port: number, modelPath: string, contextTokens: number, gpuLayers?: number): string[] {
+/**
+ * MiB that `llama-server --fit` must leave free on the GPU.
+ * The upstream default is 1024 MiB, which is a large idle buffer on an 8 GiB card.
+ * Five percent of the measured pool is the small margin; unknown pools keep 256 MiB.
+ * `--n-gpu-layers` must stay unset while fitting: llama.cpp aborts layer fitting
+ * when that argument was set by the caller.
+ */
+export function vramFitTargetMiB(vramBytes: number | null | undefined): number {
+  if (typeof vramBytes !== "number" || !Number.isFinite(vramBytes) || vramBytes < 512 * 1024 * 1024) return 256;
+  return Math.max(128, Math.round((vramBytes * 0.05) / (1024 * 1024)));
+}
+
+export function llamaLaunchArgs(port: number, modelPath: string, contextTokens: number, gpuLayers?: number, vramBytes?: number | null): string[] {
   const context = Math.max(512, Math.min(32768, contextTokens));
-  return ["--host", "127.0.0.1", "--port", String(port), "-m", modelPath, "-c", String(context), "--jinja", "-ngl", String(gpuLayerCount(gpuLayers))];
+  const base = ["--host", "127.0.0.1", "--port", String(port), "-m", modelPath, "-c", String(context), "--jinja"];
+  if (gpuLayerCount(gpuLayers) <= 0) return [...base, "--fit", "off", "--n-gpu-layers", "0"];
+  return [...base, "--fit", "on", "--fit-target", String(vramFitTargetMiB(vramBytes))];
 }
 
 function scrubbedEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -429,6 +443,7 @@ export class LlamaSidecar {
   private status: SidecarStatus = { phase: "stopped", port: null, baseUrl: null, detail: null };
   private loadedPath = "";
   private loadedLayers = 0;
+  private loadedFitMiB = 0;
   private cpuMark: { at: number; cpuSeconds: number } | null = null;
   private metricsAt = 0;
   private metricsValue: { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } = { cpuPercent: null, rssBytes: null, vramBytes: null };
@@ -485,7 +500,7 @@ export class LlamaSidecar {
     return this.metricsValue;
   }
 
-  async start(modelPath: string, contextTokens: number, gpuLayers?: number): Promise<SidecarStatus> {
+  async start(modelPath: string, contextTokens: number, gpuLayers?: number, vramBytes?: number | null): Promise<SidecarStatus> {
     const layers = gpuLayerCount(gpuLayers);
     if (!this.deps.allowed(modelPath)) {
       const detail = `Modellpfad nicht freigegeben: ${modelPath}`;
@@ -508,7 +523,8 @@ export class LlamaSidecar {
     }
     const report = assessLlamaBackend({ binaryPath: binary, platform: this.deps.platform ?? process.platform, requestedLayers: layers });
     const launchLayers = report.mode === "cpu-fallback" ? 0 : report.layers;
-    if (this.child && this.loadedPath === modelPath && this.loadedLayers === launchLayers && this.status.phase === "ready" && this.status.baseUrl) {
+    const fitMiB = launchLayers > 0 ? vramFitTargetMiB(vramBytes) : 0;
+    if (this.child && this.loadedPath === modelPath && this.loadedLayers === launchLayers && this.loadedFitMiB === fitMiB && this.status.phase === "ready" && this.status.baseUrl) {
       if (await this.healthy(this.status.port ?? 0)) return this.current();
     }
     await this.stop();
@@ -521,7 +537,7 @@ export class LlamaSidecar {
     this.lastStderr = "";
     this.lastExitCode = null;
     (this.deps.log ?? defaultLlamaLog)(report);
-    const args = llamaLaunchArgs(port, modelPath, contextTokens, launchLayers);
+    const args = llamaLaunchArgs(port, modelPath, contextTokens, launchLayers, vramBytes);
     const child = this.deps.spawn(binary, args, {
       cwd: path.dirname(binary),
       env: scrubbedEnv(this.deps.env),
@@ -531,6 +547,7 @@ export class LlamaSidecar {
     this.child = child;
     this.loadedPath = modelPath;
     this.loadedLayers = launchLayers;
+    this.loadedFitMiB = fitMiB;
     let exited = false;
     const stderrChunks: Buffer[] = [];
     child.stderr?.on("data", (chunk: Buffer | string) => {
@@ -667,14 +684,14 @@ export async function stopActiveSidecar(): Promise<void> {
   if (shared) await shared.stop();
 }
 
-export async function dispatchRuntimeRequest(operation: "start" | "stop" | "status" | "metrics" | "inspect", modelPath?: string, contextTokens?: number, gpuLayers?: number): Promise<{ ok: boolean; result: SidecarStatus | { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } }> {
+export async function dispatchRuntimeRequest(operation: "start" | "stop" | "status" | "metrics" | "inspect", modelPath?: string, contextTokens?: number, gpuLayers?: number, vramBytes?: number | null): Promise<{ ok: boolean; result: SidecarStatus | { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } }> {
   const sidecar = sharedSidecar();
   try {
     if (operation === "metrics") return { ok: true, result: await sidecar.metrics() };
     if (operation === "inspect") return { ok: true, result: sidecar.inspect() };
     if (operation === "status") return { ok: true, result: sidecar.current() };
     if (operation === "stop") return { ok: true, result: await sidecar.stop() };
-    const status = await sidecar.start(modelPath ?? "", contextTokens ?? 8192, gpuLayers);
+    const status = await sidecar.start(modelPath ?? "", contextTokens ?? 8192, gpuLayers, vramBytes);
     return { ok: status.phase === "ready", result: status };
   } catch {
     return { ok: false, result: { phase: "unhealthy", port: null, baseUrl: null } };

@@ -18,10 +18,7 @@ export function Titlebar() {
 
   async function openFolder() {
     const path = await pickDirectory()
-    if (!path) {
-      toast(t('app.demoBanner'))
-      return
-    }
+    if (!path) return
     const saved = await runApi(
       () => apiPost<{ root: string }>('/code/workspace', { root: path, confirmed: true }),
       toastError,

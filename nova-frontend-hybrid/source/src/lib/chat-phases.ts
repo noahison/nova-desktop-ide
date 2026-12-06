@@ -65,12 +65,12 @@ export function formatPhaseLabel(
   if (id === 'preparing_model' && modelName) {
     return t('chat.phase.preparingModelNamed', { name: modelName })
   }
-  if (id === 'searching_web') {
+  if (id === 'searching_web' || id === 'generating') {
     // Prefer backend-authored detail when it already carries the count string (contract §3).
     if (webSearchDetail && /Webseiten gefunden|web pages found/i.test(webSearchDetail)) {
-      return webSearchDetail
+      return id === 'generating' ? `${webSearchDetail} · ${t('chat.phase.generating')}` : webSearchDetail
     }
-    if (typeof webResults === 'number' && webResults >= 1) {
+    if (id === 'searching_web' && typeof webResults === 'number' && webResults >= 1) {
       return t('chat.phase.webResultsFound', { count: String(webResults) })
     }
   }

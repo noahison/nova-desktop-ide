@@ -13,7 +13,7 @@ export type DictationCopy = {
 
 export type DictationReport =
   | { phase: "listening" | "active" | "transcribing" }
-  | { phase: "done"; text: string }
+  | { phase: "done"; text: string; paste?: false }
   | { phase: "error"; message: string };
 
 export function dictationCopy(locale: "de" | "en"): DictationCopy {
@@ -56,7 +56,8 @@ export function parseDictationReport(value: unknown): DictationReport | null {
   if (phase === "done") {
     const raw = (value as { text?: unknown }).text;
     if (typeof raw !== "string") return null;
-    return { phase: "done", text: plainLine(raw) };
+    const text = plainLine(raw);
+    return (value as { paste?: unknown }).paste === false ? { phase: "done", text, paste: false } : { phase: "done", text };
   }
   return null;
 }
@@ -161,6 +162,10 @@ export class DictationHotkey {
       this.host.writeClipboard(text);
     } catch {
       this.settle(copy.error);
+      return;
+    }
+    if (report.paste === false) {
+      this.settle(copy.copied);
       return;
     }
     try {

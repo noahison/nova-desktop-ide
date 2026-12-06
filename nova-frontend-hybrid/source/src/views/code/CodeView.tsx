@@ -25,7 +25,7 @@ function flattenFiles(nodes: FileNode[], query: string): FileNode[] {
 
 export function CodeView() {
   const { t } = useTranslation()
-  const { toastError } = useToast()
+  const { toast, toastError } = useToast()
   const { workspaceRoot, setWorkspaceRoot } = useAppStore()
   const [tab, setTab] = useState<CodeTab>('files')
   const [tree, setTree] = useState<FileNode[]>([])
@@ -34,6 +34,7 @@ export function CodeView() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [openTabs, setOpenTabs] = useState<string[]>([])
   const [fileContent, setFileContent] = useState('')
+  const [dirty, setDirty] = useState(false)
   const [task, setTask] = useState('')
   const [allowCommit, setAllowCommit] = useState(false)
   const [running, setRunning] = useState(false)
@@ -115,7 +116,10 @@ export function CodeView() {
         toastError(message)
       },
     )
-    if (file) setFileContent(file.content)
+    if (file) {
+      setFileContent(file.content)
+      setDirty(false)
+    }
   }
 
   function closeTab(path: string) {
@@ -161,6 +165,21 @@ export function CodeView() {
     if (created === null) return
     setNewFile('')
     await refreshTree()
+  }
+
+  async function saveFile() {
+    if (!selectedPath || !dirty) return
+    const saved = await runApi(
+      () => apiPost('/code/file', { action: 'write', path: selectedPath, content: fileContent, confirmed: true }),
+      (message) => {
+        setError(message)
+        toastError(message)
+      },
+    )
+    if (saved === null) return
+    setDirty(false)
+    toast(selectedPath)
+    await refreshGit()
   }
 
   async function runTask() {
@@ -332,7 +351,24 @@ export function CodeView() {
                   ))}
                 </div>
               ) : null}
-              <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs text-[var(--muted)]">{fileContent || '—'}</pre>
+              <div className="flex shrink-0 items-center justify-end gap-2 border-b border-[var(--border)] px-2 py-1">
+                <Button
+                  variant="primary"
+                  disabled={!selectedPath || !dirty}
+                  onClick={() => void saveFile()}
+                >
+                  {t('code.save', { defaultValue: 'Speichern' })}
+                </Button>
+              </div>
+              <textarea
+                value={fileContent}
+                onChange={(event) => {
+                  setFileContent(event.target.value)
+                  setDirty(true)
+                }}
+                spellCheck={false}
+                className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-xs text-[var(--fg)] outline-none"
+              />
             </div>
           </div>
         ) : null}
@@ -355,9 +391,6 @@ export function CodeView() {
                 <Button variant="primary" disabled={running || !task.trim()} onClick={() => void runTask()}>
                   {t('code.run')}
                 </Button>
-                <Button disabled={!running} onClick={() => setRunning(false)}>
-                  {t('code.cancel')}
-                </Button>
               </div>
             </div>
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3">
@@ -369,6 +402,12 @@ export function CodeView() {
                     [{step.ok ? 'ok' : 'err'}] {step.action}: {step.detail}
                   </div>
                 )) ?? '—'}
+                {runResult?.changes?.map((change) => (
+                  <pre key={change.path} className="whitespace-pre-wrap pt-2 text-[var(--fg)]">
+                    {change.path} +{change.added} -{change.removed}
+                    {change.preview ? `\n${change.preview}` : ''}
+                  </pre>
+                ))}
                 {runResult?.summary ? <div className="pt-2 text-[var(--fg)]">{runResult.summary}</div> : null}
               </div>
             </div>
@@ -452,7 +491,7 @@ export function CodeView() {
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {['pnpm test', 'pnpm build', 'git status', 'npm install'].map((preset) => (
+              {['pnpm test', 'pnpm run build', 'git status', 'npm install'].map((preset) => (
                 <Button
                   key={preset}
                   variant="subtle"

@@ -12,7 +12,7 @@ import { collectProjectContext, PROJECT_CONTEXT_TOKEN_BUDGET } from "../../codin
 import { openWorkspace } from "../../coding/workspace.js";
 import { retrieveWorkspaceContext } from "../../memory/retrieval.js";
 import { buildChatSystemMessage } from "../chat-prompt.js";
-import { assignChatTitle, CHAT_TITLE_SYSTEM_PROMPT, type ChatTitleHost } from "../chat-title.js";
+import { assignChatTitle, CHAT_TITLE_SYSTEM_PROMPT, fallbackChatTitle, type ChatTitleHost } from "../chat-title.js";
 import type { DesktopServices } from "../services.js";
 import {
   formatWebResultsDetail,
@@ -203,7 +203,11 @@ export function chatRoutes(s: DesktopServices): Route[] {
         }
       }
 
-      s.runtime.setChatActivity("generating", null, webMeta.used ? sources.length : null);
+      s.runtime.setChatActivity(
+        "generating",
+        webMeta.used ? formatWebResultsDetail(sources.length) : null,
+        webMeta.used ? sources.length : null,
+      );
       const provider = await session.open(agent?.model);
       const skillInstructions = agent ? s.data.selectedSkillInstructions(agent.skills) : "";
       const attachments = chatId ? chats().attachments(chatId, text) : [];
@@ -375,7 +379,13 @@ export function chatRoutes(s: DesktopServices): Route[] {
             try {
               if (chats().isFirstAnswer(chatId)) {
                 const source = chats().messages(chatId).find((message) => message.role === "user")?.text ?? text;
-                scheduleChatTitle(s, chatId, source);
+                const web = result && typeof result === "object" && "webSearch" in result
+                  ? (result as { webSearch?: { used?: boolean } }).webSearch
+                  : undefined;
+                if (web?.used === false) {
+                  const title = fallbackChatTitle(source);
+                  if (title) chats().applyAutoTitle(chatId, title);
+                } else scheduleChatTitle(s, chatId, source);
               }
             } catch { /* the answer is already stored */ }
           }

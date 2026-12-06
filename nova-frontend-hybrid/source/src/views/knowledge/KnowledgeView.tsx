@@ -74,14 +74,19 @@ export function KnowledgeView() {
   }
 
   async function runSearch() {
-    const hits = await runApi(
-      () =>
-        apiGet<{ title: string; content: string; kind: string }[]>(
-          `/memory?q=${encodeURIComponent(search)}`,
-        ),
-      (message) => toastError(message),
-    )
-    setMemoryHits(hits ?? [])
+    const query = encodeURIComponent(search)
+    const [documents, memory] = await Promise.all([
+      runApi(
+        () => apiGet<{ title: string; content: string }[]>(`/documents?q=${query}`),
+        (message) => toastError(message),
+      ),
+      runApi(
+        () => apiGet<{ title: string; content: string; kind: string }[]>(`/memory?q=${query}`),
+        (message) => toastError(message),
+      ),
+    ])
+    const docHits = (documents ?? []).map((item) => ({ ...item, kind: 'document' }))
+    setMemoryHits([...docHits, ...(memory ?? [])])
   }
 
   async function savePrompt() {

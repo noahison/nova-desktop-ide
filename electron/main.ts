@@ -76,6 +76,24 @@ ipcMain.handle("nova-pick-model", async (event) => {
   if (result.canceled || !file || file.length > 1024 || file.includes("\0") || !file.toLowerCase().endsWith(".gguf")) return null;
   return file;
 });
+ipcMain.on("nova-window-minimize", (event) => {
+  if (!window || event.sender !== window.webContents) return;
+  window.minimize();
+});
+ipcMain.on("nova-window-maximize", (event) => {
+  if (!window || event.sender !== window.webContents) return;
+  if (window.isMaximized()) window.unmaximize();
+  else window.maximize();
+});
+ipcMain.on("nova-window-close", (event) => {
+  if (!window || event.sender !== window.webContents) return;
+  window.close();
+});
+ipcMain.on("nova-open-external", (event, value: unknown) => {
+  if (!window || event.sender !== window.webContents) return;
+  if (typeof value !== "string" || value.length > 2048 || !/^https?:\/\//i.test(value)) return;
+  void shell.openExternal(value);
+});
 ipcMain.on("nova-locale", (event, value) => {
   if (!window || event.sender !== window.webContents) return;
   const next = menuLocale(value);

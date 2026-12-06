@@ -35,7 +35,17 @@ const novaDesktop = {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
     const phase = payload.phase;
     if (phase !== "listening" && phase !== "active" && phase !== "transcribing" && phase !== "done" && phase !== "error") return;
-    ipcRenderer.send("nova-dictation-report", payload);
+    const message = { phase };
+    if (phase === "done" && typeof payload.text === "string") message.text = payload.text;
+    if (phase === "done" && payload.paste === false) message.paste = false;
+    if (phase === "error" && typeof payload.message === "string") message.message = payload.message;
+    ipcRenderer.send("nova-dictation-report", message);
+  },
+  minimize() { ipcRenderer.send("nova-window-minimize"); },
+  maximize() { ipcRenderer.send("nova-window-maximize"); },
+  close() { ipcRenderer.send("nova-window-close"); },
+  openExternal(url) {
+    if (typeof url === "string") ipcRenderer.send("nova-open-external", url);
   },
   getBuildId() {
     return NOVA_BUILD_ID;

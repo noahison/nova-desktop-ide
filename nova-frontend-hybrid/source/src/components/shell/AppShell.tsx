@@ -2,6 +2,7 @@ import { Titlebar } from '@/components/shell/Titlebar'
 import { Sidebar } from '@/components/shell/Sidebar'
 import { Statusbar } from '@/components/shell/Statusbar'
 import { CommandPalette } from '@/components/shell/CommandPalette'
+import { ShellDictation } from '@/components/shell/ShellDictation'
 import { ConnectionBanner } from '@/components/shell/ConnectionBanner'
 import { useAppStore } from '@/stores/app-store'
 import { DashboardView } from '@/views/dashboard/DashboardView'
@@ -41,6 +42,7 @@ export function AppShell() {
       </div>
       <Statusbar />
       <CommandPalette />
+      <ShellDictation />
     </div>
   )
 }

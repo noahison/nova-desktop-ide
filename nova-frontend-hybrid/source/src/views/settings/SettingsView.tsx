@@ -212,10 +212,6 @@ export function SettingsView() {
               onClick={() =>
                 void runApi(
                   async () => {
-                    await apiPost('/config', {
-                      dailyLimitUsd: config?.dailyLimitUsd ?? 5,
-                      monthlyLimitUsd: config?.monthlyLimitUsd ?? 25,
-                    })
                     return apiGet<PublicConfig>('/config')
                   },
                   toastError,

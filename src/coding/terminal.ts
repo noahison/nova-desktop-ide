@@ -118,13 +118,19 @@ export function captureProcess(file: string, args: string[], cwd: string, timeou
       reject(error);
       return;
     }
+    const env = extraEnv ? { ...process.env, ...extraEnv } : undefined;
+    if (env && extraEnv) {
+      for (const [key, value] of Object.entries(extraEnv)) {
+        if (value === undefined) delete env[key];
+      }
+    }
     const child = spawn(command, commandArgs, {
       cwd,
       shell: false,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
       windowsVerbatimArguments: command !== file,
-      env: extraEnv ? { ...process.env, ...extraEnv } : undefined,
+      env,
     });
     let stdout = "";
     let stderr = "";

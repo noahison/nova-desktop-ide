@@ -13,7 +13,7 @@ export type AppView =
 export type DictationToggle = 'start' | 'stop'
 export type DictationReport =
   | { phase: 'listening' | 'active' | 'transcribing' }
-  | { phase: 'done'; text: string }
+  | { phase: 'done'; text: string; paste?: boolean }
   | { phase: 'error'; message?: string }
 
 export interface NovaDesktopApi {

@@ -151,6 +151,12 @@ export function ModelsView() {
     )
     if (result) {
       setSnapshot(result)
+      const importedId = typeof result.model === 'string' ? result.model : null
+      if (importedId) {
+        await apiPost('/inference/model', { id: importedId }).catch(() => null)
+        const local = await apiPost<InferenceSnapshot>('/inference/mode', { mode: 'local' }).catch(() => null)
+        if (local) setSnapshot(local)
+      }
       await refreshInference()
       toast(t('models.imported'))
     }
@@ -371,7 +377,20 @@ export function ModelsView() {
           <div className="mx-auto max-w-xl space-y-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
             <select
               value={provider}
-              onChange={(event) => setProvider(event.target.value as typeof provider)}
+              onChange={(event) => {
+                const next = event.target.value as typeof provider
+                setProvider(next)
+                const presets = {
+                  openai: { baseURL: 'https://api.openai.com/v1', model: 'gpt-4o' },
+                  anthropic: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet-latest' },
+                  openrouter: { baseURL: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
+                } as const
+                const preset = next === 'custom' ? null : presets[next]
+                if (preset) {
+                  setBaseURL(preset.baseURL)
+                  setModelId(preset.model)
+                }
+              }}
               className="w-full rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2 text-sm outline-none"
             >
               <option value="openai">OpenAI</option>

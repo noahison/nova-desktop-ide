@@ -28,7 +28,7 @@ import {
   type ChatPhaseId,
   type PhasePollHints,
 } from '@/lib/chat-phases'
-import { isPlaceholderChatName, summarizeChatTitle } from '@/lib/chat-title'
+import { isPlaceholderChatName } from '@/lib/chat-title'
 import { cn } from '@/lib/cn'
 import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
@@ -101,7 +101,7 @@ export function ChatView() {
   const [messages, setMessages] = useState<UiChatMessage[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentMode, setAgentMode] = useState('automatic')
-  const [rag, setRag] = useState(true)
+  const [rag, setRag] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [browserUrl, setBrowserUrl] = useState('http://127.0.0.1:5174')
@@ -249,27 +249,25 @@ export function ChatView() {
     if (bootHandledRef.current) return
     bootHandledRef.current = true
     void (async () => {
-      const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
-      setAgents(agentList)
-      const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: true }))
-      setRag(ragState.enabled)
       const preferId = pendingChatId
       const autoText = pendingAutoSend ? draftChatPrompt : ''
       const draftOnly = !pendingAutoSend ? draftChatPrompt : ''
       setPendingChatId(null)
       setPendingAutoSend(false)
-      if (!autoText) setDraftChatPrompt('')
-      await loadChats(preferId)
       if (autoText.trim()) {
-        // Dashboard hand-off: new thread + optimistic send (no backend wait before UI).
+        // Paint the user bubble before any boot fetch. send() is optimistic on the first tick.
         setActiveId(null)
-        setMessages([])
         void send(autoText, { forceNewChat: true })
         setDraftChatPrompt('')
       } else if (draftOnly) {
         setInput(draftOnly)
         setDraftChatPrompt('')
       }
+      const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
+      setAgents(agentList)
+      const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: false }))
+      setRag(ragState.enabled)
+      if (!autoText.trim()) await loadChats(preferId)
     })()
     // Intentionally one-shot on mount for pending dashboard hand-off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,7 +299,7 @@ export function ChatView() {
   useEffect(() => () => stopPhaseTimers(), [])
 
   async function createChat() {
-    const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
+    const chat = await apiPost<ChatSummary>('/chats', {})
     await loadChats(chat.id)
     setListOpen(true)
   }
@@ -365,7 +363,7 @@ export function ChatView() {
     let chatId = opts?.forceNewChat ? null : activeId
     try {
       if (!chatId) {
-        const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
+        const chat = await apiPost<ChatSummary>('/chats', {})
         chatId = chat.id
         setActiveId(chatId)
         const list = await apiGet<ChatSummary[]>('/chats')
@@ -378,7 +376,7 @@ export function ChatView() {
         rag: ragRef.current,
         ...chatRequestWebSearchFlag(webSearchRef.current),
       }
-      if (agentMode === 'automatic') body.automatic = true
+      if (agentMode === 'automatic' || agentMode === 'plan-ui' || agentMode === 'consensus-ui') body.automatic = true
       else body.agentId = agentMode
 
       const result = await apiPost<{
@@ -431,23 +429,14 @@ export function ChatView() {
       }
       setMessages(merged)
 
-      // Title: backend assignChatTitle is async — refresh GET /chats; heuristic rename only if still placeholder.
+      // Title: the server names the thread. Poll only — a client rename would lock custom_title.
       await loadChats(chatId)
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        await new Promise((r) => window.setTimeout(r, 120))
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await new Promise((r) => window.setTimeout(r, 200))
         const list = await apiGet<ChatSummary[]>('/chats').catch(() => [] as ChatSummary[])
         const current = list.find((c) => c.id === chatId)
-        if (current && !isPlaceholderChatName(current.name, trimmed)) {
-          setChats(list)
-          break
-        }
-        if (attempt === 3 && current && isPlaceholderChatName(current.name, trimmed)) {
-          const fallback = summarizeChatTitle(trimmed)
-          if (fallback) {
-            await apiPost('/chats/rename', { id: chatId, name: fallback }).catch(() => null)
-            await loadChats(chatId)
-          }
-        }
+        if (list.length) setChats(list)
+        if (current && !isPlaceholderChatName(current.name, trimmed)) break
       }
 
       if (isDemoApi() && result.streamable && result.answer) {
@@ -510,11 +499,45 @@ export function ChatView() {
       toast(t('chat.new'))
       return
     }
+    const mime = uploadMime(file)
+    if (!mime) {
+      toastError(t('chat.attach'))
+      return
+    }
     const uploaded = await runApi(
-      () => apiUpload(activeId, file, file.type || 'application/octet-stream'),
+      () => apiUpload(activeId, file, mime),
       toastError,
     )
     if (uploaded !== null) toast(file.name)
+  }
+
+  function uploadMime(file: File): string | null {
+    const allowed = new Set([
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+      'application/json',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ])
+    if (allowed.has(file.type)) return file.type
+    const ext = file.name.split('.').pop()?.toLowerCase()
+    const byExt: Record<string, string> = {
+      txt: 'text/plain',
+      md: 'text/markdown',
+      csv: 'text/csv',
+      json: 'application/json',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      pdf: 'application/pdf',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    }
+    return ext ? byExt[ext] ?? null : null
   }
 
   function focusComposer() {
@@ -599,8 +622,8 @@ export function ChatView() {
             onChange={(event) => {
               const value = event.target.value
               setAgentMode(value)
-              if (value === 'planner') setHarnessMode('Plan Mode')
-              else if (value === 'reviewer') setHarnessMode('Consensus')
+              if (value === 'plan-ui') setHarnessMode('Plan Mode')
+              else if (value === 'consensus-ui') setHarnessMode('Consensus')
               else setHarnessMode('Orchestrator')
             }}
             className="min-w-0 max-w-full flex-1 basis-[12rem] truncate rounded-md border border-[var(--border)] bg-[var(--elevated)] px-2 py-1.5 text-sm text-[var(--fg)] outline-none sm:max-w-[min(100%,22rem)] sm:flex-none"

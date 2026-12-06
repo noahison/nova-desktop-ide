@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { summarizeFailure } from "../coding/agent-loop.js";
 import { classifyDevCommand, CodingCommandError, guardGitArgs } from "../coding/command-policy.js";
-import { assertCommitMessage, CodingGitError, commitGitWorkspace, draftCommitMessage, parseGitLog, parseGitStatus, readGitWorkspace } from "../coding/git-workspace.js";
+import { assertCommitMessage, CodingGitError, commitGitWorkspace, draftCommitMessage, parseGitLog, parseGitStatus, readGitWorkspace, unquoteGitPath } from "../coding/git-workspace.js";
 import { captureProcess, resolveWorkspaceBin, type CommandCapture } from "../coding/terminal.js";
 import { createDesktopServer } from "../desktop-server.js";
 
@@ -73,6 +73,9 @@ describe("git workspace", () => {
     expect(status.branch).toBe("master");
     expect(status.files).toEqual([{ path: "Widget.tsx", status: "??" }, { path: "src/App.tsx", status: "M" }]);
     expect(status.skipped).toContain(".env");
+    const quoted = parseGitStatus("## main\n?? \"My File.tsx\"\n?? \"Gr\\303\\274\\303\\237e.md\"\n");
+    expect(quoted.files.map((file) => file.path)).toEqual(["My File.tsx", "Grüße.md"]);
+    expect(unquoteGitPath("\"a\\\"b\"")).toBe("a\"b");
     expect(parseGitLog("abc1234\tfeat: start\t2026-01-02T03:04:05Z\n")).toEqual([
       { hash: "abc1234", subject: "feat: start", date: "2026-01-02T03:04:05Z" },
     ]);

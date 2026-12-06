@@ -308,6 +308,9 @@ export class InferenceCoordinator {
     try {
       const spec = await sealLocalFile(this.modelsDir, filePath, new Set(this.knownModels().map((model) => model.id)));
       this.remember(spec);
+      this.pending = spec;
+      this.selection = { model: spec, reason: "selected" };
+      this.modes.write({ modelId: spec.id });
       this.transferPhase = "idle";
     } catch (error) {
       this.transferPhase = "failed";

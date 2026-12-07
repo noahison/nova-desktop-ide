@@ -91,22 +91,40 @@ select {
   font: inherit;
 }
 
-button,
-a,
+/* Pointer affordance on interactive controls */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+a[href],
 summary,
-label,
-select,
-[role='button'],
-[role='tab'],
-input[type='checkbox'],
-input[type='radio'],
-input[type='submit'] {
+label[for],
+select:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+input[type='file']:not(:disabled),
+.cursor-clickable {
   cursor: pointer;
 }
 
 button:disabled,
-[aria-disabled='true'] {
+[aria-disabled='true'],
+:disabled {
   cursor: not-allowed;
+}
+
+/* Soft physics follow for selection cards (vars set by GumCard). */
+.gum-card {
+  transform: translate3d(calc(var(--gum-x, 0) * 1px), calc(var(--gum-y, 0) * 1px), 0)
+    rotate(calc(var(--gum-rot, 0) * 1deg));
+  transform-origin: center center;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gum-card {
+    transform: none !important;
+    will-change: auto;
+  }
 }
 
 ::selection {
@@ -123,16 +141,12 @@ button:disabled,
   app-region: no-drag;
 }
 
-.magnetic-hover,
-.nova-gum {
-  transition: transform 0.55s cubic-bezier(0.22, 1.45, 0.36, 1), background-color 160ms var(--ease-nova), border-color 160ms var(--ease-nova), box-shadow 0.55s cubic-bezier(0.22, 1.45, 0.36, 1);
-  will-change: transform;
+.magnetic-hover {
+  transition: transform 160ms var(--ease-nova), background-color 160ms var(--ease-nova), border-color 160ms var(--ease-nova);
 }
 
-.magnetic-hover:hover,
-.nova-gum:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 0.18);
+.magnetic-hover:hover {
+  transform: translateY(-1px);
 }
 
 .fade-in {
@@ -173,13 +187,15 @@ button:disabled,
   .animate-pulse-soft,
   .nova-work-pulse,
   .wave-bar,
-  .magnetic-hover {
+  .magnetic-hover,
+  .gum-card {
     animation: none !important;
     transition: none !important;
   }
 
-  .magnetic-hover:hover {
-    transform: none;
+  .magnetic-hover:hover,
+  .gum-card {
+    transform: none !important;
   }
 }
 

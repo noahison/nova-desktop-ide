@@ -81,6 +81,7 @@ describe("workspace commands", () => {
 
   it("runs an allowed command in the workspace and captures its output", async () => {
     const { root, dataDir } = project();
+    fs.mkdirSync(path.join(root, ".git"));
     const launch = vi.fn().mockResolvedValue({ exitCode: 0, stdout: "clean", stderr: "", timedOut: false });
     const result = await runWorkspaceCommand(root, ["git", "status", "--short"], { dataDir, resolve: () => process.execPath, launch });
     expect(result).toMatchObject({ command: "git status --short", exitCode: 0, output: "clean" });

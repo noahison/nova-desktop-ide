@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessLlamaBackend, engineBinaryIssue, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, llamaLaunchArgs, modelRoots, readExtraModelRoots, resolveLlamaBinary, vramFitTargetMiB, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+import { assessLlamaBackend, engineBinaryIssue, gpuLaunchPlans, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, llamaLaunchArgs, modelRoots, readExtraModelRoots, resolveLlamaBinary, vramFitTargetMiB, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -122,6 +122,43 @@ describe("llama sidecar", () => {
     expect(await sidecar.start(model, 8192, 999, eightGiB)).toMatchObject({ phase: "ready" });
     expect(seen[2]?.slice(-4)).toEqual(["--fit", "on", "--fit-target", String(vramFitTargetMiB(eightGiB))]);
     expect(vramFitTargetMiB(eightGiB)).toBe(410);
+    expect(gpuLaunchPlans(999, eightGiB).map((plan) => plan.kind)).toEqual(["fit", "ngl", "ngl", "cpu"]);
+    expect(llamaLaunchArgs(1, model, 8192, 999, eightGiB, { kind: "ngl", layers: 999 }).slice(-4))
+      .toEqual(["--fit", "off", "--n-gpu-layers", "999"]);
+  });
+
+  it("falls back from fit to --n-gpu-layers 999 when the first start plan is unhealthy", async () => {
+    const dir = tempDir();
+    const model = path.join(dir, "model.gguf");
+    fs.writeFileSync(model, "weights");
+    for (const name of WINDOWS_CUDA_RUNTIME_DLLS) fs.writeFileSync(path.join(dir, name), "dll");
+    const seen: string[][] = [];
+    const spawn: LlamaSpawn = (_command, commandArgs) => {
+      seen.push([...commandArgs]);
+      const child = new EventEmitter() as EventEmitter & { kill: () => boolean; pid: number };
+      child.kill = () => { queueMicrotask(() => child.emit("exit", seen.length === 1 ? 1 : 0)); return true; };
+      child.pid = 40 + seen.length;
+      return child as unknown as ReturnType<LlamaSpawn>;
+    };
+    const sidecar = new LlamaSidecar({
+      spawn,
+      fetch: async (input) => {
+        if (!String(input).endsWith("/health")) return { ok: false } as Response;
+        // First spawn (fit) never becomes healthy; second (ngl 999) does.
+        return { ok: seen.length >= 2 } as Response;
+      },
+      allocatePort: async () => 18182 + seen.length,
+      resolveBinary: () => path.join(dir, "llama-server"),
+      allowed: (file) => isAllowedModelFile(file, [dir]),
+      env: {},
+      healthTimeoutMs: 80,
+      pollMs: 1,
+      platform: "win32",
+      log: () => {},
+    });
+    expect(await sidecar.start(model, 8192, 999)).toMatchObject({ phase: "ready" });
+    expect(seen[0]).toContain("--fit");
+    expect(seen[1]?.slice(-4)).toEqual(["--fit", "off", "--n-gpu-layers", "999"]);
   });
 
   it("does not spawn when the binary or the model path is missing", async () => {

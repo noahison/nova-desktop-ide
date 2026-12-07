@@ -1,8 +1,9 @@
 import { BookOpen, FolderOpen, MessageSquarePlus, Mic, Sparkles } from 'lucide-react'
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
 import { Button } from '@/components/ui/Button'
+import { GumCard } from '@/components/ui/GumCard'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Panel } from '@/components/ui/Panel'
 import { apiGet, apiPost, runApi } from '@/lib/api'
@@ -12,18 +13,6 @@ import { statusI18nKey } from '@/lib/status-label'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { AgentInfo, ChatSummary, DocumentItem, InferenceSnapshot } from '@/types/nova'
-
-function trackGum(event: MouseEvent<HTMLButtonElement>) {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const box = event.currentTarget.getBoundingClientRect()
-  const dx = ((event.clientX - box.left) / box.width - 0.5) * 10
-  const dy = ((event.clientY - box.top) / box.height - 0.5) * 8 - 3
-  event.currentTarget.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
-}
-
-function resetGum(event: MouseEvent<HTMLButtonElement>) {
-  event.currentTarget.style.transform = ''
-}
 
 interface ActivityItem {
   id: string
@@ -291,36 +280,30 @@ export function DashboardView() {
           {quickActions.map((action) => {
             const Icon = action.icon
             return (
-              <button
+              <GumCard
                 key={action.id}
-                type="button"
                 onClick={action.onClick}
-                onMouseMove={trackGum}
-                onMouseLeave={resetGum}
-                className="nova-gum flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-left hover:border-white/20"
+                className="flex min-w-0 items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-left transition duration-150 hover:border-white/20"
               >
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--elevated)] text-[var(--accent)]">
                   <Icon className="h-4 w-4" />
                 </span>
                 <span className="break-words text-sm font-medium text-[var(--fg)]">{action.label}</span>
-              </button>
+              </GumCard>
             )
           })}
         </div>
 
         <div className="dashboard-card-grid" data-testid="dashboard-kpi-grid">
           {kpis.map((kpi) => (
-            <button
+            <GumCard
               key={kpi.label}
-              type="button"
               onClick={kpi.onClick}
-              onMouseMove={trackGum}
-              onMouseLeave={resetGum}
-              className="nova-gum min-w-0 cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-left hover:border-white/20"
+              className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-left transition duration-150 hover:border-white/20"
             >
               <div className="dashboard-card-label">{kpi.label}</div>
               <div className="dashboard-card-value">{kpi.value}</div>
-            </button>
+            </GumCard>
           ))}
         </div>
 

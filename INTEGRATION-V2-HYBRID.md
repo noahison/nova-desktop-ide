@@ -8,18 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `502803d7c438a6132b506e6ca96e8fa0b0d23eb4` |
-| Prior vendored | `84c2298` → `45a5936` → `de10100` → `4754bac` → `cbf9545` |
-| Why `502803d` | Dashboard+Chat Web toggle (default on), `activity.webResults` status, hard-fail bubble |
-| Handoff | Project store `internal/hybrid-502803d/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
-| FE notes | `internal/web-search-fe-assumptions.md` (aligned with updated backend contract) |
+| **Artifact SHA** | `ca30456d39c4a7c19df5a1d02cf38970802f13f7` |
+| Prior vendored | `84c2298` → … → `cbf9545` → `502803d` |
+| Why `ca30456` | Quellen popover (`sources[]` + strip trailing Quellen block), GumCard hover |
+| Handoff | Project store `internal/hybrid-ca30456/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| FE notes | `internal/web-search-fe-assumptions.md`; server also strips Quellen via `stripTrailingSourcesBlock` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `502803d` (`index.html`, `assets/index-ERapShop.js`, `assets/style-BwUtWS2X.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `502803d` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `ca30456` (`index.html`, `assets/index-CtHyY0pt.js`, `assets/style-tkmzT6MD.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `ca30456` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

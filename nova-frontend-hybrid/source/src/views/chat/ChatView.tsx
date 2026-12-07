@@ -1,7 +1,6 @@
 import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChatMarkdown } from '@/components/chat/ChatMarkdown'
 import { ChatSources } from '@/components/chat/ChatSources'
 import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
 import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
@@ -29,10 +28,11 @@ import {
   type ChatPhaseId,
   type PhasePollHints,
 } from '@/lib/chat-phases'
-import { isPlaceholderChatName } from '@/lib/chat-title'
+import { isPlaceholderChatName, summarizeChatTitle } from '@/lib/chat-title'
 import { cn } from '@/lib/cn'
 import { asArray } from '@/lib/safe'
 import { useToast } from '@/lib/toast'
+import { prepareAssistantDisplay } from '@/lib/chat-sources-parse'
 import {
   activityWebResultsCount,
   chatRequestWebSearchFlag,
@@ -102,7 +102,7 @@ export function ChatView() {
   const [messages, setMessages] = useState<UiChatMessage[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentMode, setAgentMode] = useState('automatic')
-  const [rag, setRag] = useState(false)
+  const [rag, setRag] = useState(true)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [browserUrl, setBrowserUrl] = useState('http://127.0.0.1:5174')
@@ -250,25 +250,27 @@ export function ChatView() {
     if (bootHandledRef.current) return
     bootHandledRef.current = true
     void (async () => {
+      const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
+      setAgents(agentList)
+      const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: true }))
+      setRag(ragState.enabled)
       const preferId = pendingChatId
       const autoText = pendingAutoSend ? draftChatPrompt : ''
       const draftOnly = !pendingAutoSend ? draftChatPrompt : ''
       setPendingChatId(null)
       setPendingAutoSend(false)
+      if (!autoText) setDraftChatPrompt('')
+      await loadChats(preferId)
       if (autoText.trim()) {
-        // Paint the user bubble before any boot fetch. send() is optimistic on the first tick.
+        // Dashboard hand-off: new thread + optimistic send (no backend wait before UI).
         setActiveId(null)
+        setMessages([])
         void send(autoText, { forceNewChat: true })
         setDraftChatPrompt('')
       } else if (draftOnly) {
         setInput(draftOnly)
         setDraftChatPrompt('')
       }
-      const agentList = asArray<AgentInfo>(await apiGet<AgentInfo[]>('/agents').catch(() => []))
-      setAgents(agentList)
-      const ragState = await apiGet<{ enabled: boolean }>('/code/rag').catch(() => ({ enabled: false }))
-      setRag(ragState.enabled)
-      if (!autoText.trim()) await loadChats(preferId)
     })()
     // Intentionally one-shot on mount for pending dashboard hand-off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -300,7 +302,7 @@ export function ChatView() {
   useEffect(() => () => stopPhaseTimers(), [])
 
   async function createChat() {
-    const chat = await apiPost<ChatSummary>('/chats', {})
+    const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
     await loadChats(chat.id)
     setListOpen(true)
   }
@@ -364,7 +366,7 @@ export function ChatView() {
     let chatId = opts?.forceNewChat ? null : activeId
     try {
       if (!chatId) {
-        const chat = await apiPost<ChatSummary>('/chats', {})
+        const chat = await apiPost<ChatSummary>('/chats', { name: t('chat.untitled') })
         chatId = chat.id
         setActiveId(chatId)
         const list = await apiGet<ChatSummary[]>('/chats')
@@ -377,7 +379,7 @@ export function ChatView() {
         rag: ragRef.current,
         ...chatRequestWebSearchFlag(webSearchRef.current),
       }
-      if (agentMode === 'automatic' || agentMode === 'plan-ui' || agentMode === 'consensus-ui') body.automatic = true
+      if (agentMode === 'automatic') body.automatic = true
       else body.agentId = agentMode
 
       const result = await apiPost<{
@@ -430,14 +432,23 @@ export function ChatView() {
       }
       setMessages(merged)
 
-      // Title: the server names the thread. Poll only — a client rename would lock custom_title.
+      // Title: backend assignChatTitle is async — refresh GET /chats; heuristic rename only if still placeholder.
       await loadChats(chatId)
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        await new Promise((r) => window.setTimeout(r, 200))
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await new Promise((r) => window.setTimeout(r, 120))
         const list = await apiGet<ChatSummary[]>('/chats').catch(() => [] as ChatSummary[])
         const current = list.find((c) => c.id === chatId)
-        if (list.length) setChats(list)
-        if (current && !isPlaceholderChatName(current.name, trimmed)) break
+        if (current && !isPlaceholderChatName(current.name, trimmed)) {
+          setChats(list)
+          break
+        }
+        if (attempt === 3 && current && isPlaceholderChatName(current.name, trimmed)) {
+          const fallback = summarizeChatTitle(trimmed)
+          if (fallback) {
+            await apiPost('/chats/rename', { id: chatId, name: fallback }).catch(() => null)
+            await loadChats(chatId)
+          }
+        }
       }
 
       if (isDemoApi() && result.streamable && result.answer) {
@@ -500,45 +511,11 @@ export function ChatView() {
       toast(t('chat.new'))
       return
     }
-    const mime = uploadMime(file)
-    if (!mime) {
-      toastError(t('chat.attach'))
-      return
-    }
     const uploaded = await runApi(
-      () => apiUpload(activeId, file, mime),
+      () => apiUpload(activeId, file, file.type || 'application/octet-stream'),
       toastError,
     )
     if (uploaded !== null) toast(file.name)
-  }
-
-  function uploadMime(file: File): string | null {
-    const allowed = new Set([
-      'text/plain',
-      'text/markdown',
-      'text/csv',
-      'application/json',
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'application/pdf',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ])
-    if (allowed.has(file.type)) return file.type
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    const byExt: Record<string, string> = {
-      txt: 'text/plain',
-      md: 'text/markdown',
-      csv: 'text/csv',
-      json: 'application/json',
-      png: 'image/png',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      webp: 'image/webp',
-      pdf: 'application/pdf',
-      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    }
-    return ext ? byExt[ext] ?? null : null
   }
 
   function focusComposer() {
@@ -623,8 +600,8 @@ export function ChatView() {
             onChange={(event) => {
               const value = event.target.value
               setAgentMode(value)
-              if (value === 'plan-ui') setHarnessMode('Plan Mode')
-              else if (value === 'consensus-ui') setHarnessMode('Consensus')
+              if (value === 'planner') setHarnessMode('Plan Mode')
+              else if (value === 'reviewer') setHarnessMode('Consensus')
               else setHarnessMode('Orchestrator')
             }}
             className="min-w-0 max-w-full flex-1 basis-[12rem] truncate rounded-md border border-[var(--border)] bg-[var(--elevated)] px-2 py-1.5 text-sm text-[var(--fg)] outline-none sm:max-w-[min(100%,22rem)] sm:flex-none"
@@ -757,14 +734,11 @@ export function ChatView() {
                             {message.agentName}
                           </div>
                         ) : null}
-                        {message.role === 'assistant' && !isWebSearchFailureAnswer(message.text) ? (
-                          <ChatMarkdown text={message.text} />
+                        {message.role === 'assistant' ? (
+                          <AssistantBubble text={message.text} sources={message.sources} />
                         ) : (
                           <div className="whitespace-pre-wrap break-words">{message.text}</div>
                         )}
-                        {message.role === 'assistant' && message.sources?.length ? (
-                          <ChatSources sources={message.sources} />
-                        ) : null}
                       </div>
                       {completedSteps &&
                       !showWorking &&
@@ -883,5 +857,15 @@ export function ChatView() {
         )}
       </section>
     </div>
+  )
+}
+
+function AssistantBubble({ text, sources }: { text: string; sources?: ChatSource[] }) {
+  const prepared = prepareAssistantDisplay(text, sources)
+  return (
+    <>
+      <div className="whitespace-pre-wrap break-words">{prepared.displayText}</div>
+      <ChatSources sources={prepared.sources} />
+    </>
   )
 }

@@ -11,6 +11,7 @@ import { Reply, reply, type Route, type RouteContext } from "../router.js";
 import { collectProjectContext, PROJECT_CONTEXT_TOKEN_BUDGET } from "../../coding/project-context.js";
 import { openWorkspace } from "../../coding/workspace.js";
 import { retrieveWorkspaceContext } from "../../memory/retrieval.js";
+import { stripTrailingSourcesBlock } from "../answer-sanitize.js";
 import { buildChatSystemMessage } from "../chat-prompt.js";
 import { assignChatTitle, CHAT_TITLE_SYSTEM_PROMPT, fallbackChatTitle, type ChatTitleHost } from "../chat-title.js";
 import type { DesktopServices } from "../services.js";
@@ -224,7 +225,8 @@ export function chatRoutes(s: DesktopServices): Route[] {
         { role: "user", content: attachments.length ? parts : promptText },
       ];
       const result = await provider.complete(messages, []);
-      const content = result.completion.choices[0]?.message.content || "Keine Textantwort erhalten.";
+      const rawContent = result.completion.choices[0]?.message.content || "Keine Textantwort erhalten.";
+      const content = stripTrailingSourcesBlock(rawContent) || rawContent;
       if (chatId) chats().addMessage(chatId, "assistant", content, agent?.name);
       else history.push({ role: "user", content: text }, { role: "assistant", content });
       s.data.log("Chat-Anfrage abgeschlossen.");

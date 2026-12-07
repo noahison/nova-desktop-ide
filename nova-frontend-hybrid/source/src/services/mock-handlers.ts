@@ -477,7 +477,8 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
         { title: 'Hintergrund & Tipps', url: 'https://docs.example.org/guide' },
         { title: 'Weitere Quellen', url: 'https://news.example.net/story' },
       ]
-      answer += `\n\n(Web-Suche Demo: ${sources.length} Quellen berücksichtigt.)`
+      // Model-authored trailing Quellen block (UI strips this; union with response.sources).
+      answer += `\n\n(Web-Suche Demo: ${sources.length} Quellen berücksichtigt.)\n\n### Quellen\n- [Aktuelle Übersicht](https://example.com/aktuell)\n- Hintergrund & Tipps — https://docs.example.org/guide\n- https://news.example.net/story\n- Extra Fund — https://wiki.example.edu/extra`
       webMeta = { attempted: true, used: true }
     }
 

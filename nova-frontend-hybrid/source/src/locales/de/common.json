@@ -132,6 +132,7 @@
     "web": "Web",
     "webInfo": "Aktuelle Infos aus dem Internet; aus = rein lokal",
     "sources": "Quellen",
+    "sourcesCount": "Quellen ({{count}})",
     "webSearchError": "Websuche",
     "untitled": "Neuer Chat",
     "attach": "Anhang",

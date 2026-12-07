@@ -2,7 +2,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { classifyDevCommand, CodingCommandError, guardGitArgs, type ClassifiedCommand, type CommandRisk } from "./command-policy.js";
+import { NO_GIT_REPO_MESSAGE, workspaceHasGitMetadata } from "./git-repo.js";
 import { openWorkspace } from "./workspace.js";
+
+export { NO_GIT_REPO_MESSAGE, workspaceHasGitMetadata } from "./git-repo.js";
 
 const OUTPUT_LIMIT = 64_000;
 const SCRIPT_NAME = /^[A-Za-z0-9:_-]{1,48}$/;
@@ -53,6 +56,17 @@ export async function runWorkspaceCommand(root: string, argv: string[], hooks: C
   const realRoot = await openWorkspace(root, hooks.dataDir);
   const allowed = classifyDevCommand(argv.join(" "), await readProjectScripts(realRoot));
   assertAcknowledged(allowed.risk, hooks.risk);
+  if (allowed.argv[0] === "git" && !workspaceHasGitMetadata(realRoot)) {
+    return {
+      command: allowed.command,
+      exitCode: 0,
+      stdout: NO_GIT_REPO_MESSAGE,
+      stderr: "",
+      timedOut: false,
+      output: NO_GIT_REPO_MESSAGE,
+      risk: allowed.risk,
+    };
+  }
   const file = (hooks.resolve ?? resolveWorkspaceBin)(allowed.argv[0]!);
   if (!file) throw new CodingCommandError(`'${allowed.argv[0]}' wurde im PATH nicht gefunden.`);
   const args = isGitBinary(file) ? guardGitArgs(allowed.argv.slice(1)) : allowed.argv.slice(1);

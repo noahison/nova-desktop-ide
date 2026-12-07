@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: 502803d7c438a6132b506e6ca96e8fa0b0d23eb4
-prior_sha: cbf95452de2823d86ba37ec1232f1cda3bb5f9d5
-handoff: Project store internal/hybrid-502803d/
-notes: Dashboard+Chat Web toggle (default on), activity.webResults status, hard-fail bubble; build id via window.__NOVA_BUILD_ID__. dist rebuilt from this source after wiring chat titles, file save, dictation, pulse, and settings to the desktop API.
+artifact_sha: ca30456d39c4a7c19df5a1d02cf38970802f13f7
+prior_sha: 502803d7c438a6132b506e6ca96e8fa0b0d23eb4
+handoff: Project store internal/hybrid-ca30456/
+notes: Quellen popover + stripTrailingSourcesBlock; GumCard hover; build id via window.__NOVA_BUILD_ID__

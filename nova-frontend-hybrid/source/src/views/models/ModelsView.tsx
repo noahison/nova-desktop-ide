@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { GumCard } from '@/components/ui/GumCard'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet, apiPost, runApi } from '@/lib/api'
@@ -151,12 +152,6 @@ export function ModelsView() {
     )
     if (result) {
       setSnapshot(result)
-      const importedId = typeof result.model === 'string' ? result.model : null
-      if (importedId) {
-        await apiPost('/inference/model', { id: importedId }).catch(() => null)
-        const local = await apiPost<InferenceSnapshot>('/inference/mode', { mode: 'local' }).catch(() => null)
-        if (local) setSnapshot(local)
-      }
       await refreshInference()
       toast(t('models.imported'))
     }
@@ -259,7 +254,11 @@ export function ModelsView() {
                     Boolean(downloadState?.active) &&
                     (downloadState?.targetId === model.id || (isActive && !installed))
                   return (
-                    <div key={model.id} className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
+                    <GumCard
+                      key={model.id}
+                      as="div"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="font-medium">{model.name ?? model.id}</div>
@@ -313,7 +312,7 @@ export function ModelsView() {
                           </Button>
                         )}
                       </div>
-                    </div>
+                    </GumCard>
                   )
                 })}
               </div>
@@ -377,20 +376,7 @@ export function ModelsView() {
           <div className="mx-auto max-w-xl space-y-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
             <select
               value={provider}
-              onChange={(event) => {
-                const next = event.target.value as typeof provider
-                setProvider(next)
-                const presets = {
-                  openai: { baseURL: 'https://api.openai.com/v1', model: 'gpt-4o' },
-                  anthropic: { baseURL: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet-latest' },
-                  openrouter: { baseURL: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
-                } as const
-                const preset = next === 'custom' ? null : presets[next]
-                if (preset) {
-                  setBaseURL(preset.baseURL)
-                  setModelId(preset.model)
-                }
-              }}
+              onChange={(event) => setProvider(event.target.value as typeof provider)}
               className="w-full rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2 text-sm outline-none"
             >
               <option value="openai">OpenAI</option>

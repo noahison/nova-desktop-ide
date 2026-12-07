@@ -132,6 +132,7 @@
     "web": "Web",
     "webInfo": "Current info from the internet; off = fully local",
     "sources": "Sources",
+    "sourcesCount": "Sources ({{count}})",
     "webSearchError": "Web search",
     "untitled": "New chat",
     "attach": "Attach",

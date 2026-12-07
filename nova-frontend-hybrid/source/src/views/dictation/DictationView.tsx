@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@/components/ui/Button'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet } from '@/lib/api'
+import { onDictationToggle, reportDictation } from '@/lib/electron-bridge'
 import type { DictationCapability } from '@/types/nova'
 
 type DictationTab = 'status' | 'overlay'
@@ -30,15 +32,40 @@ export function DictationView() {
   }, [phase])
 
   useEffect(() => {
-    const onPhase = (event: Event) => {
-      const detail = (event as CustomEvent<{ phase?: OverlayPhase; text?: string }>).detail
-      if (!detail?.phase) return
-      setPhase(detail.phase === 'transcribing' ? 'transcribing' : detail.phase === 'listening' ? 'listening' : detail.phase === 'error' ? 'error' : 'idle')
-      if (detail.text) setLastText(detail.text)
-    }
-    window.addEventListener('nova-dictation-phase', onPhase)
-    return () => window.removeEventListener('nova-dictation-phase', onPhase)
+    return onDictationToggle((action) => {
+      if (action === 'start') {
+        setPhase('listening')
+        reportDictation({ phase: 'listening' })
+      } else {
+        setPhase('transcribing')
+        reportDictation({ phase: 'transcribing' })
+        window.setTimeout(() => {
+          setPhase('idle')
+          setLastText('Demo transcript')
+          reportDictation({ phase: 'done', text: 'Demo transcript' })
+        }, 900)
+      }
+    })
   }, [])
+
+  function simulateListen() {
+    setPhase('listening')
+    reportDictation({ phase: 'listening' })
+    window.setTimeout(() => {
+      setPhase('transcribing')
+      reportDictation({ phase: 'transcribing' })
+      window.setTimeout(() => {
+        setPhase('idle')
+        setLastText('Lokaler Diktat-Test')
+        reportDictation({ phase: 'done', text: 'Lokaler Diktat-Test' })
+      }, 1000)
+    }, 1500)
+  }
+
+  function simulateError() {
+    setPhase('error')
+    reportDictation({ phase: 'error', message: 'Whisper timeout after 15s' })
+  }
 
   const ready = capability?.local.ready
 
@@ -129,7 +156,14 @@ export function DictationView() {
               {phase === 'error' ? <div className="text-sm text-red-300">{t('dictation.error')}</div> : null}
               {phase === 'idle' ? <div className="text-sm text-[var(--muted)]">{lastText || 'Idle'}</div> : null}
             </div>
-            <p className="max-w-md text-center text-xs text-[var(--muted)]">{t('dictation.hotkeyFixed')}</p>
+            <div className="flex gap-2">
+              <Button variant="primary" onClick={simulateListen}>
+                {t('dictation.listening')}
+              </Button>
+              <Button variant="danger" onClick={simulateError}>
+                Timeout
+              </Button>
+            </div>
           </div>
         )}
       </div>

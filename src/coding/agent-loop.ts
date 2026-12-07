@@ -1,3 +1,5 @@
+import { FailedCommandLoopGuard } from "./command-loop.js";
+import { GIT_REPEAT_BLOCKED_MESSAGE, NO_GIT_REPO_MESSAGE } from "./git-repo.js";
 import { assertCommitMessage, commitGitWorkspace, type GitCommitResult } from "./git-workspace.js";
 import { readCodeFile, scanWorkspace, writeCodeFile } from "./workspace.js";
 import { argvForScript, classifyDevCommand, readProjectScripts, runWorkspaceCommand, type CommandResult, type DevScript } from "./terminal.js";
@@ -14,9 +16,12 @@ Erlaubte Aktionen:
 {"action":"test","command":"pnpm run test:unit"}
 {"action":"commit","message":"konventionelle eine Zeile"}
 {"action":"finish","summary":"was geändert wurde und wie die Prüfung ausging"}
+Bei Projektanalysen immer zuerst die Verzeichnisstruktur und zentrale Einstiegsdateien lesen (README.md, package.json, Haupt-Quellordner wie src/), unabhängig davon, ob Git vorhanden ist.
+Wenn die Ausgabe meldet, dass kein Git-Repository vorliegt, rufe git status / git diff nicht erneut auf; arbeite mit read auf Dateien und Ordnern weiter.
 Lies eine Datei, bevor du sie ersetzt. Ersetze immer den vollständigen Dateiinhalt.
 Nach einer Änderung führe eine Prüfung aus. Wenn die Ausgabe einen Fehler oder Stacktrace zeigt, analysiere die Ursache, korrigiere den Code und prüfe erneut. Beende nicht, solange die letzte Prüfung fehlgeschlagen ist.
-Installationen und Builds laufen nicht in diesem Durchlauf. Ein Commit ist nur erlaubt, wenn der Verlauf Commits freigibt und die letzte Prüfung erfolgreich war.`;
+Installationen und Builds laufen nicht in diesem Durchlauf. Ein Commit ist nur erlaubt, wenn der Verlauf Commits freigibt und die letzte Prüfung erfolgreich war.
+Wiederhole niemals denselben fehlgeschlagenen Befehl; wechsle den Ansatz oder beende mit finish.`;
 
 const SCRIPTS = new Set<DevScript>(["test", "typecheck", "status", "diff"]);
 
@@ -98,6 +103,8 @@ export async function runCodingAgent(input: {
   const runCommand = input.runCommand ?? runWorkspaceCommand;
   const commitChanges = input.commitChanges ?? commitGitWorkspace;
   const permission = input.allowCommit ? "freigegeben" : "nicht freigegeben";
+  const loopGuard = new FailedCommandLoopGuard();
+  let sawNoGit = false;
 
   for (let step = 0; step < maxSteps && !finished; step++) {
     const user = `Aufgabe:\n${task}\n\nCommits: ${permission}\n\nDateien:\n${files.map((file) => file.path).join("\n") || "(keine)"}\n\nBisheriger Verlauf:\n${history || "(noch keiner)"}`;
@@ -160,7 +167,27 @@ export async function runCodingAgent(input: {
         if (classified.risk !== "test" && classified.risk !== "read") {
           throw new CodingAgentError("Installationen und Builds brauchen eine eigene Freigabe im Terminal.");
         }
+        if (classified.argv[0] === "git" && sawNoGit) {
+          history = clip(`${history}\n${GIT_REPEAT_BLOCKED_MESSAGE}\n`);
+          steps.push({ action: "test", detail: GIT_REPEAT_BLOCKED_MESSAGE, ok: false });
+          continue;
+        }
+        const blocked = loopGuard.blockReason(classified.command);
+        if (blocked) {
+          history = clip(`${history}\n${blocked}\n`);
+          steps.push({ action: "test", detail: blocked, ok: false });
+          continue;
+        }
         const result = await runCommand(input.root, classified.argv, { dataDir: input.dataDir });
+        if (result.output.includes(NO_GIT_REPO_MESSAGE) || result.stdout.includes(NO_GIT_REPO_MESSAGE)) {
+          sawNoGit = true;
+          loopGuard.noteFailure(classified.command, NO_GIT_REPO_MESSAGE);
+          tests.push(publicTest(result));
+          history = clip(`${history}\n${NO_GIT_REPO_MESSAGE}\nHinweis: git status nicht erneut aufrufen; lies README.md, package.json und src/.\n`);
+          steps.push({ action: "test", detail: NO_GIT_REPO_MESSAGE, ok: true });
+          failedTest = false;
+          continue;
+        }
         const failed = result.exitCode !== 0 || result.timedOut;
         tests.push(publicTest(result));
         const failure = failed ? `Fehlgeschlagen: ${summarizeFailure(result.output)}\n` : "";
@@ -171,6 +198,7 @@ export async function runCodingAgent(input: {
           ok: !failed,
         });
         if (failed) {
+          loopGuard.noteFailure(classified.command, summarizeFailure(result.output));
           failures += 1;
           failedTest = true;
           if (failures >= 3) {

@@ -57,16 +57,8 @@ export function PulseView() {
     if (topics.length === 0) return
     setBusy(true)
     try {
-      const result = await apiPost<{
-        items?: { title?: string; summary?: string }[]
-        title?: string
-        body?: string
-      }>('/pulse/generate', { topics, depth })
-      const fromItems = (result.items ?? [])
-        .map((item) => `${item.title ?? ''}\n${item.summary ?? ''}`)
-        .filter((block) => block.trim())
-        .join('\n\n')
-      setBriefing(fromItems || `${result.title ?? 'NOVA Pulse'}\n\n${result.body ?? ''}`)
+      const result = await apiPost<{ title?: string; body?: string }>('/pulse/generate', { topics, depth })
+      setBriefing(`${result.title ?? 'NOVA Pulse'}\n\n${result.body ?? ''}`)
       await reload()
     } finally {
       setBusy(false)
@@ -131,8 +123,8 @@ export function PulseView() {
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <pre className="whitespace-pre-wrap text-sm text-[var(--muted)]">
                 {briefing ||
-                  asArray<{ title?: string; body?: string; snippet?: string }>(news?.items)
-                    .map((item) => `${item.title ?? ''}\n${item.snippet ?? item.body ?? ''}`)
+                  asArray<{ title?: string; body?: string }>(news?.items)
+                    .map((item) => `${item.title ?? ''}\n${item.body ?? ''}`)
                     .join('\n\n') ||
                   '—'}
               </pre>

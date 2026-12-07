@@ -390,11 +390,42 @@ export function vramFitTargetMiB(vramBytes: number | null | undefined): number {
   return Math.max(128, Math.round((vramBytes * 0.05) / (1024 * 1024)));
 }
 
-export function llamaLaunchArgs(port: number, modelPath: string, contextTokens: number, gpuLayers?: number, vramBytes?: number | null): string[] {
+export type GpuLaunchPlan =
+  | { kind: "cpu" }
+  | { kind: "fit"; targetMiB: number }
+  | { kind: "ngl"; layers: number };
+
+/**
+ * Preferred GPU plan is llama.cpp `--fit` (~5% VRAM free via `--fit-target`).
+ * Fallbacks use `--n-gpu-layers 999` (full offload), then fewer layers, then CPU.
+ */
+export function gpuLaunchPlans(gpuLayers?: number, vramBytes?: number | null): GpuLaunchPlan[] {
+  const layers = gpuLayerCount(gpuLayers);
+  if (layers <= 0) return [{ kind: "cpu" }];
+  const plans: GpuLaunchPlan[] = [
+    { kind: "fit", targetMiB: vramFitTargetMiB(vramBytes) },
+    { kind: "ngl", layers: 999 },
+  ];
+  if (layers > 0 && layers < 999) plans.push({ kind: "ngl", layers });
+  if (layers !== 33) plans.push({ kind: "ngl", layers: 33 });
+  plans.push({ kind: "cpu" });
+  return plans;
+}
+
+export function llamaLaunchArgs(
+  port: number,
+  modelPath: string,
+  contextTokens: number,
+  gpuLayers?: number,
+  vramBytes?: number | null,
+  plan?: GpuLaunchPlan,
+): string[] {
   const context = Math.max(512, Math.min(32768, contextTokens));
   const base = ["--host", "127.0.0.1", "--port", String(port), "-m", modelPath, "-c", String(context), "--jinja"];
-  if (gpuLayerCount(gpuLayers) <= 0) return [...base, "--fit", "off", "--n-gpu-layers", "0"];
-  return [...base, "--fit", "on", "--fit-target", String(vramFitTargetMiB(vramBytes))];
+  const chosen = plan ?? gpuLaunchPlans(gpuLayers, vramBytes)[0]!;
+  if (chosen.kind === "cpu") return [...base, "--fit", "off", "--n-gpu-layers", "0"];
+  if (chosen.kind === "ngl") return [...base, "--fit", "off", "--n-gpu-layers", String(Math.max(0, Math.min(999, chosen.layers)))];
+  return [...base, "--fit", "on", "--fit-target", String(chosen.targetMiB)];
 }
 
 function scrubbedEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -523,62 +554,68 @@ export class LlamaSidecar {
     }
     const report = assessLlamaBackend({ binaryPath: binary, platform: this.deps.platform ?? process.platform, requestedLayers: layers });
     const launchLayers = report.mode === "cpu-fallback" ? 0 : report.layers;
+    const plans = gpuLaunchPlans(launchLayers, vramBytes);
     const fitMiB = launchLayers > 0 ? vramFitTargetMiB(vramBytes) : 0;
     if (this.child && this.loadedPath === modelPath && this.loadedLayers === launchLayers && this.loadedFitMiB === fitMiB && this.status.phase === "ready" && this.status.baseUrl) {
       if (await this.healthy(this.status.port ?? 0)) return this.current();
     }
     await this.stop();
-    const port = await this.deps.allocatePort();
-    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-      this.status = { phase: "unhealthy", port: null, baseUrl: null, detail: "kein freier Loopback-Port" };
-      return this.current();
-    }
-    this.status = { phase: "starting", port, baseUrl: null, detail: null };
-    this.lastStderr = "";
-    this.lastExitCode = null;
     (this.deps.log ?? defaultLlamaLog)(report);
-    const args = llamaLaunchArgs(port, modelPath, contextTokens, launchLayers, vramBytes);
-    const child = this.deps.spawn(binary, args, {
-      cwd: path.dirname(binary),
-      env: scrubbedEnv(this.deps.env),
-      stdio: ["ignore", "ignore", "pipe"],
-      windowsHide: true,
-    });
-    this.child = child;
-    this.loadedPath = modelPath;
-    this.loadedLayers = launchLayers;
-    this.loadedFitMiB = fitMiB;
-    let exited = false;
-    const stderrChunks: Buffer[] = [];
-    child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-    child.once("exit", (code) => {
-      exited = true;
-      this.lastExitCode = typeof code === "number" ? code : null;
-      this.lastStderr = trimStderr(Buffer.concat(stderrChunks).toString("utf8"));
-      if (this.child === child) this.child = undefined;
-    });
-    child.once("error", (error) => {
-      exited = true;
-      this.lastStderr = trimStderr(`${this.lastStderr}\n${error instanceof Error ? error.message : String(error)}`.trim());
-    });
-    const ok = !exited && await this.waitHealthy(port);
-    if (!ok || exited || this.child !== child) {
+    let lastDetail = "";
+    for (const plan of plans) {
+      const port = await this.deps.allocatePort();
+      if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+        this.status = { phase: "unhealthy", port: null, baseUrl: null, detail: "kein freier Loopback-Port" };
+        return this.current();
+      }
+      this.status = { phase: "starting", port, baseUrl: null, detail: null };
+      this.lastStderr = "";
+      this.lastExitCode = null;
+      const args = llamaLaunchArgs(port, modelPath, contextTokens, launchLayers, vramBytes, plan);
+      const child = this.deps.spawn(binary, args, {
+        cwd: path.dirname(binary),
+        env: scrubbedEnv(this.deps.env),
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      this.child = child;
+      this.loadedPath = modelPath;
+      this.loadedLayers = plan.kind === "ngl" ? plan.layers : plan.kind === "cpu" ? 0 : launchLayers;
+      this.loadedFitMiB = plan.kind === "fit" ? plan.targetMiB : 0;
+      let exited = false;
+      const stderrChunks: Buffer[] = [];
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      child.once("exit", (code) => {
+        exited = true;
+        this.lastExitCode = typeof code === "number" ? code : null;
+        this.lastStderr = trimStderr(Buffer.concat(stderrChunks).toString("utf8"));
+        if (this.child === child) this.child = undefined;
+      });
+      child.once("error", (error) => {
+        exited = true;
+        this.lastStderr = trimStderr(`${this.lastStderr}\n${error instanceof Error ? error.message : String(error)}`.trim());
+      });
+      const ok = !exited && await this.waitHealthy(port);
+      if (ok && !exited && this.child === child) {
+        this.status = { phase: "ready", port, baseUrl: `http://127.0.0.1:${port}/v1`, detail: null };
+        return this.current();
+      }
       this.lastStderr = trimStderr(Buffer.concat(stderrChunks).toString("utf8") || this.lastStderr);
-      const detail = [
+      lastDetail = [
         `Pfad=${binary}`,
         `cwd=${path.dirname(binary)}`,
+        `plan=${plan.kind}`,
         `args=${args.join(" ")}`,
         this.lastExitCode !== null ? `Exit=${this.lastExitCode}` : "Exit=unbekannt/Timeout",
         this.lastStderr ? `stderr=${this.lastStderr}` : "stderr=(leer)",
       ].join("; ");
-      console.error(`[llama-server] unhealthy ${detail}`);
+      console.warn(`[llama-server] start plan failed (${plan.kind}); trying fallback if available`);
       await this.stop();
-      this.status = { phase: "unhealthy", port: null, baseUrl: null, detail };
-      return this.current();
     }
-    this.status = { phase: "ready", port, baseUrl: `http://127.0.0.1:${port}/v1`, detail: null };
+    console.error(`[llama-server] unhealthy ${lastDetail}`);
+    this.status = { phase: "unhealthy", port: null, baseUrl: null, detail: lastDetail || "llama-server start failed" };
     return this.current();
   }
 

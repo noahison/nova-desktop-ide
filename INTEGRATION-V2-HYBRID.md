@@ -8,18 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `042ffa6f575e7a3c14fab3b316eabfd699065d20` |
-| Prior vendored | `84c2298` → … → `502803d` → `ca30456` |
-| Why `042ffa6` | Colibri `localEngine` switcher + plan panel (contract-aligned) |
-| Handoff | Project store `internal/hybrid-042ffa6/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
-| FE notes | `internal/colibri-contract.md`; selection = `localEngine`, sidecar health stays `engine: { missing, message }` |
+| **Artifact SHA** | `5cde9257526d2fb8f92165df751147a623ac02c5` |
+| Prior vendored | `84c2298` → … → `042ffa6` |
+| Why `5cde925` | Colibri panel: `plan.hardware`, `tierMode`, `estimatedTokPerSec`, budgets |
+| Handoff | Project store `internal/hybrid-5cde925/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| FE notes | `internal/colibri-contract.md` (JustVugg@3f367b9); selection = `localEngine`, sidecar health stays `engine: { missing, message }` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `042ffa6` (`index.html`, `assets/index-VlG69jN6.js`, `assets/style-BLl-nI6n.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `042ffa6` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `5cde925` (`index.html`, `assets/index-MUZx255N.js`, `assets/style-Bp2MT3WQ.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `5cde925` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

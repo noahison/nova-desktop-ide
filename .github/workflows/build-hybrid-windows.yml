@@ -11,7 +11,7 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +35,29 @@ jobs:
         run: node scripts/fetch-llama-win.mjs
         env:
           LLAMA_WIN_ASSET: vulkan
+      - name: Install MSYS2 MinGW (Colibri only; isolated from llama)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
+            make
+          path-type: minimal
+        continue-on-error: true
+      - name: Build Colibri Windows binary (soft-fail)
+        shell: bash
+        run: |
+          set +e
+          export PATH="/ucrt64/bin:/usr/bin:$PATH"
+          node scripts/build-colibri-win.mjs
+          echo "Colibri build step finished (see BUILD-STATUS.txt; llama packaging continues either way)"
+        continue-on-error: true
+      - name: Verify Colibri PE (soft report)
+        shell: bash
+        run: node scripts/verify-colibri-win.mjs resources/colibri
+        continue-on-error: true
       - name: Set short build id
         shell: bash
         run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -47,6 +70,10 @@ jobs:
       - name: Verify packaged llama-server.exe (PE, not LFS pointer)
         shell: bash
         run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
+      - name: Verify packaged Colibri (soft report)
+        shell: bash
+        run: node scripts/verify-colibri-win.mjs release-final/win-unpacked
+        continue-on-error: true
       - name: List release artifacts
         if: always()
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length

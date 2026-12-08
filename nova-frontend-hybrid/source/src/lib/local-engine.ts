@@ -1,9 +1,10 @@
 /**
  * Local inference engine selection (llama.cpp vs Colibri).
- * Contract: internal/colibri-contract.md
+ * Contract: internal/colibri-contract.md (JustVugg/colibri)
  * - GET/POST /config → localEngine: "llama" | "colibri"
  * - GET /inference → localEngine (selection), engine: { missing, message } (sidecar health),
  *   colibri: { available, runtimeMissing?, message?, plan? }
+ * - plan may include hardware, tierMode, estimatedTokPerSec (additive / optional)
  * Do NOT treat inference.engine as the engine id string.
  */
 
@@ -11,19 +12,36 @@ export type LocalEngine = 'llama' | 'colibri'
 
 export type ColibriFit = 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
 
+export type ColibriTierMode = 'gpu' | 'hybrid' | 'ram' | 'ssd' | 'unavailable' | 'unknown'
+
+export interface ColibriHardware {
+  cpu?: string | null
+  gpu?: string | null
+  gpuBackend?: string | null
+  ramGb?: number | null
+  ramFreeGb?: number | null
+  vramGb?: number | null
+  diskFreeGb?: number | null
+}
+
 export interface ColibriPlan {
   mode?: string | null
-  /** First detected GPU name, if any (contract). */
-  gpu?: string | null
-  vramGb?: number | null
-  ramGb?: number | null
   fit: ColibriFit
+  tierMode?: ColibriTierMode | null
+  hardware?: ColibriHardware | null
+  estimatedTokPerSec?: number | null
+  /** Convenience alias of hardware.gpu (legacy / contract). */
+  gpu?: string | null
+  /** Hot / VRAM budget GB. */
+  vramGb?: number | null
+  /** RAM budget GB. */
+  ramGb?: number | null
   notes?: string[]
 }
 
 export interface ColibriInfo {
   available: boolean
-  /** Missing runtime pieces, e.g. ["python", "glm.exe"]. */
+  /** Missing runtime pieces, e.g. ["python", "colibri.exe"]. */
   runtimeMissing?: string[]
   message?: string | null
   plan?: ColibriPlan | null
@@ -60,6 +78,47 @@ export function normalizeColibriFit(raw: unknown): ColibriFit {
   return 'unknown'
 }
 
+export function normalizeColibriTierMode(raw: unknown): ColibriTierMode | null {
+  if (
+    raw === 'gpu' ||
+    raw === 'hybrid' ||
+    raw === 'ram' ||
+    raw === 'ssd' ||
+    raw === 'unavailable' ||
+    raw === 'unknown'
+  ) {
+    return raw
+  }
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase()
+    if (lower === 'gpu-full' || lower === 'full-gpu') return 'gpu'
+    if (lower === 'hybrid-tiered' || lower === 'tiered') return 'hybrid'
+    if (lower === 'cpu' || lower === 'cpu-ram') return 'ram'
+    if (lower === 'stream' || lower === 'streaming' || lower === 'nvme') return 'ssd'
+    if (lower === 'blocked' || lower === 'none') return 'unavailable'
+  }
+  return null
+}
+
+/** Contract: tierMode → coarse fit badge. */
+export function fitFromTierMode(tier: ColibriTierMode | null | undefined): ColibriFit | null {
+  switch (tier) {
+    case 'gpu':
+      return 'fits'
+    case 'hybrid':
+    case 'ram':
+      return 'tiered'
+    case 'ssd':
+      return 'streaming'
+    case 'unavailable':
+      return 'too-large'
+    case 'unknown':
+      return 'unknown'
+    default:
+      return null
+  }
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -89,27 +148,56 @@ function asStringList(value: unknown): string[] {
 export function normalizeSidecarEngineHealth(raw: unknown): SidecarEngineHealth | null {
   const record = asRecord(raw)
   if (!record) return null
-  // Guard: a bare string/id must not be treated as health.
   return {
     missing: record.missing === true,
     message: asString(record.message),
   }
 }
 
+export function normalizeColibriHardware(raw: unknown): ColibriHardware | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  const hardware: ColibriHardware = {
+    cpu: asString(record.cpu),
+    gpu: asString(record.gpu),
+    gpuBackend: asString(record.gpuBackend),
+    ramGb: asNumber(record.ramGb),
+    ramFreeGb: asNumber(record.ramFreeGb),
+    vramGb: asNumber(record.vramGb),
+    diskFreeGb: asNumber(record.diskFreeGb),
+  }
+  const hasAny = Object.values(hardware).some((value) => value != null && value !== '')
+  return hasAny ? hardware : null
+}
+
 export function normalizeColibriPlan(raw: unknown): ColibriPlan | null {
   const record = asRecord(raw)
   if (!record) return null
+
+  const tierMode = normalizeColibriTierMode(record.tierMode)
+  const fitFromTier = fitFromTierMode(tierMode)
+  const fit =
+    record.fit !== undefined && record.fit !== null
+      ? normalizeColibriFit(record.fit)
+      : (fitFromTier ?? 'unknown')
+
   let gpu: string | null = null
   if (typeof record.gpu === 'string') gpu = asString(record.gpu)
   else if (record.gpu === true) gpu = 'GPU'
   else if (record.gpu === false) gpu = null
 
+  const hardware = normalizeColibriHardware(record.hardware)
+  if (!gpu && hardware?.gpu) gpu = hardware.gpu
+
   return {
     mode: asString(record.mode),
+    fit,
+    tierMode,
+    hardware,
+    estimatedTokPerSec: asNumber(record.estimatedTokPerSec),
     gpu,
-    vramGb: asNumber(record.vramGb),
-    ramGb: asNumber(record.ramGb),
-    fit: normalizeColibriFit(record.fit),
+    vramGb: asNumber(record.vramGb) ?? hardware?.vramGb ?? null,
+    ramGb: asNumber(record.ramGb) ?? hardware?.ramGb ?? null,
     notes: asStringList(record.notes),
   }
 }
@@ -159,4 +247,26 @@ export function colibriFitLabelKey(fit: ColibriFit): string {
     default:
       return 'models.colibriFitUnknown'
   }
+}
+
+export function colibriTierModeLabelKey(tier: ColibriTierMode | null | undefined): string {
+  switch (tier) {
+    case 'gpu':
+      return 'models.colibriTierGpu'
+    case 'hybrid':
+      return 'models.colibriTierHybrid'
+    case 'ram':
+      return 'models.colibriTierRam'
+    case 'ssd':
+      return 'models.colibriTierSsd'
+    case 'unavailable':
+      return 'models.colibriTierUnavailable'
+    default:
+      return 'models.colibriTierUnknown'
+  }
+}
+
+export function formatGb(value: number | null | undefined, digits = 0): string | null {
+  if (value == null || !Number.isFinite(value)) return null
+  return `${digits > 0 ? value.toFixed(digits) : Math.round(value)} GB`
 }

@@ -58,10 +58,21 @@ type DemoState = {
       message?: string | null
       plan?: {
         mode?: string
+        fit: 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
+        tierMode?: 'gpu' | 'hybrid' | 'ram' | 'ssd' | 'unavailable' | 'unknown'
+        hardware?: {
+          cpu?: string
+          gpu?: string
+          gpuBackend?: string
+          ramGb?: number
+          ramFreeGb?: number
+          vramGb?: number
+          diskFreeGb?: number
+        }
+        estimatedTokPerSec?: number
         gpu?: string
         vramGb?: number
         ramGb?: number
-        fit: 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
         notes?: string[]
       } | null
     }
@@ -213,12 +224,23 @@ function seed(): DemoState {
         available: true,
         message: 'Colibri-Laufzeit bereit (Demo).',
         plan: {
-          mode: 'balanced',
+          mode: 'quality',
+          fit: 'fits',
+          tierMode: 'gpu',
+          hardware: {
+            cpu: 'Demo CPU 8C/16T',
+            gpu: 'Demo GPU',
+            gpuBackend: 'vulkan',
+            ramGb: 32,
+            ramFreeGb: 18.5,
+            vramGb: 8,
+            diskFreeGb: 240,
+          },
+          estimatedTokPerSec: 42,
           gpu: 'Demo GPU',
           vramGb: 6,
           ramGb: 16,
-          fit: 'fits',
-          notes: ['Demo-Hardwareplan'],
+          notes: ['Demo-Hardwareplan (GPU)'],
         },
       },
       download: { active: false, percent: 0, downloadedMb: 0, totalMb: 0, speedMBs: 0 },
@@ -326,36 +348,123 @@ function loadDemo(): DemoState {
 let demo = typeof window !== 'undefined' ? loadDemo() : seed()
 let downloadTimer: number | null = null
 
-function buildColibriPlan(modelId: string | null): NonNullable<DemoState['inference']['colibri']>['plan'] {
+type DemoTier = 'gpu' | 'hybrid' | 'ram' | 'ssd' | 'unavailable'
+
+function demoHardware(tier: DemoTier): NonNullable<
+  NonNullable<DemoState['inference']['colibri']['plan']>['hardware']
+> {
+  if (tier === 'unavailable') {
+    return {
+      cpu: 'Demo CPU 4C/8T',
+      gpu: undefined,
+      gpuBackend: 'none',
+      ramGb: 8,
+      ramFreeGb: 1.2,
+      vramGb: 0,
+      diskFreeGb: 12,
+    }
+  }
+  if (tier === 'ram') {
+    return {
+      cpu: 'Demo CPU 12C/24T',
+      gpu: undefined,
+      gpuBackend: 'cpu',
+      ramGb: 64,
+      ramFreeGb: 40,
+      vramGb: 0,
+      diskFreeGb: 180,
+    }
+  }
+  if (tier === 'ssd') {
+    return {
+      cpu: 'Demo CPU 8C/16T',
+      gpu: 'Demo GPU 4GB',
+      gpuBackend: 'vulkan',
+      ramGb: 32,
+      ramFreeGb: 10,
+      vramGb: 4,
+      diskFreeGb: 420,
+    }
+  }
+  if (tier === 'hybrid') {
+    return {
+      cpu: 'Demo CPU 8C/16T',
+      gpu: 'Demo GPU 6GB',
+      gpuBackend: 'vulkan',
+      ramGb: 32,
+      ramFreeGb: 14,
+      vramGb: 6,
+      diskFreeGb: 220,
+    }
+  }
+  return {
+    cpu: 'Demo CPU 8C/16T',
+    gpu: 'Demo GPU 8GB',
+    gpuBackend: 'vulkan',
+    ramGb: 32,
+    ramFreeGb: 18.5,
+    vramGb: 8,
+    diskFreeGb: 240,
+  }
+}
+
+function pickDemoTier(modelId: string | null): DemoTier {
   const model =
     demo.inference.models.find((row) => row.id === modelId) ??
     demo.inference.models.find((row) => row.installed)
   const vramGb = model?.vramGb ?? 4
   const sizeGb = model?.sizeGb ?? 3
-  let fit: 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown' = 'fits'
-  let mode = 'quality'
-  let notes = ['Modell passt vollständig in den geplanten GPU-Speicher.']
-  if (vramGb >= 8 || sizeGb >= 6) {
-    fit = 'too-large'
-    mode = 'unavailable'
-    notes = [
-      'Modell überschreitet den Low-VRAM-Plan — kleineres Quant wählen oder Standard-Engine nutzen.',
-    ]
-  } else if (vramGb >= 6 || sizeGb >= 4) {
-    fit = 'streaming'
-    mode = 'experimental-fast'
-    notes = ['Schichten werden gestreamt (CPU↔GPU), etwas langsamer.']
-  } else if (vramGb >= 4) {
-    fit = 'tiered'
-    mode = 'balanced'
-    notes = ['Tiered Offload: heiße Schichten auf GPU, Rest im RAM.']
-  }
+  // Cover gpu / hybrid / ssd / unavailable across catalog models.
+  if (vramGb >= 8 || sizeGb >= 6) return 'unavailable'
+  if (vramGb >= 6 || sizeGb >= 4.5) return 'ssd'
+  if (vramGb >= 5 || sizeGb >= 3.5) return 'ram'
+  if (vramGb >= 4) return 'hybrid'
+  return 'gpu'
+}
+
+function buildColibriPlan(modelId: string | null): NonNullable<DemoState['inference']['colibri']>['plan'] {
+  const tier = pickDemoTier(modelId)
+  const hardware = demoHardware(tier)
+  const fit =
+    tier === 'gpu'
+      ? ('fits' as const)
+      : tier === 'hybrid' || tier === 'ram'
+        ? ('tiered' as const)
+        : tier === 'ssd'
+          ? ('streaming' as const)
+          : ('too-large' as const)
+  const mode =
+    tier === 'gpu'
+      ? 'quality'
+      : tier === 'hybrid'
+        ? 'balanced'
+        : tier === 'ram'
+          ? 'balanced'
+          : tier === 'ssd'
+            ? 'experimental-fast'
+            : 'unavailable'
+  const estimatedTokPerSec =
+    tier === 'gpu' ? 42 : tier === 'hybrid' ? 28 : tier === 'ram' ? 14 : tier === 'ssd' ? 7 : undefined
+  const notes =
+    tier === 'gpu'
+      ? ['Alle Gewichte auf der GPU — schnellster Demo-Pfad.']
+      : tier === 'hybrid'
+        ? ['Hybrid: heiße Experten auf GPU, warme im RAM.']
+        : tier === 'ram'
+          ? ['Vollständig im RAM / CPU — kein GPU-Budget nötig.']
+          : tier === 'ssd'
+            ? ['SSD-Streaming: kalte Experten von Disk — langsamer, spart VRAM.']
+            : ['Modell/Hardware ungeeignet — kleineres Quant oder llama.cpp nutzen.']
+
   return {
     mode,
-    gpu: fit === 'too-large' ? undefined : 'Demo GPU',
-    vramGb: 6,
-    ramGb: 16,
     fit,
+    tierMode: tier,
+    hardware,
+    estimatedTokPerSec,
+    gpu: hardware.gpu,
+    vramGb: tier === 'unavailable' ? 0 : Math.min(hardware.vramGb ?? 0, 6) || undefined,
+    ramGb: tier === 'gpu' ? 8 : tier === 'hybrid' ? 16 : tier === 'ram' ? 32 : 12,
     notes,
   }
 }
@@ -364,21 +473,27 @@ function probeColibri() {
   if (demo.colibriRuntimeMissing) {
     return {
       available: false as const,
-      runtimeMissing: ['python', 'glm.exe'],
+      runtimeMissing: ['python', 'colibri.exe'],
       message:
         'Colibri-Laufzeit fehlt: Python nicht gefunden. Bitte Runtime nachinstallieren oder Standard (llama.cpp) nutzen.',
       plan: {
         mode: 'unavailable',
-        fit: 'unknown' as const,
+        fit: 'too-large' as const,
+        tierMode: 'unavailable' as const,
+        hardware: demoHardware('unavailable'),
         notes: ['Demo: Laufzeit absichtlich als fehlend markiert.'],
       },
     }
   }
   const plan = buildColibriPlan(demo.inference.model)
   return {
+    // Runtime itself is present; unsuitable models use tierMode/fit, not available:false.
     available: true as const,
     runtimeMissing: undefined as string[] | undefined,
-    message: 'Colibri-Laufzeit bereit (Demo).',
+    message:
+      plan?.tierMode === 'unavailable'
+        ? 'Colibri-Plan: Modell für Low-VRAM ungeeignet (Demo).'
+        : 'Colibri-Laufzeit bereit (Demo).',
     plan,
   }
 }
@@ -397,9 +512,15 @@ function syncInferenceEngine(localEngine: 'llama' | 'colibri') {
       demo.inference.status = 'missing_binary'
     } else {
       const plan = demo.inference.colibri.plan
-      demo.inference.hardware = plan?.gpu ? `Colibri · ${plan.gpu}` : 'Colibri · CPU plan'
+      const gpuName = plan?.hardware?.gpu || plan?.gpu
+      demo.inference.hardware = gpuName
+        ? `Colibri · ${gpuName}`
+        : plan?.tierMode === 'ram'
+          ? 'Colibri · RAM'
+          : 'Colibri · CPU plan'
       demo.inference.engine = { missing: false, message: null }
-      demo.inference.status = plan?.fit === 'too-large' ? 'degraded' : 'ready'
+      demo.inference.status =
+        plan?.fit === 'too-large' || plan?.tierMode === 'unavailable' ? 'degraded' : 'ready'
     }
   } else {
     demo.inference.hardware = 'CPU'

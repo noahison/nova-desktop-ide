@@ -61,19 +61,36 @@ export type LocalEngine = 'llama' | 'colibri'
 
 export type ColibriFit = 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
 
+export type ColibriTierMode = 'gpu' | 'hybrid' | 'ram' | 'ssd' | 'unavailable' | 'unknown'
+
+export interface ColibriHardware {
+  cpu?: string | null
+  gpu?: string | null
+  gpuBackend?: string | null
+  ramGb?: number | null
+  ramFreeGb?: number | null
+  vramGb?: number | null
+  diskFreeGb?: number | null
+}
+
 export interface ColibriPlan {
   mode?: string | null
-  /** First detected GPU name, if any. */
-  gpu?: string | null
-  vramGb?: number | null
-  ramGb?: number | null
   fit: ColibriFit
+  tierMode?: ColibriTierMode | null
+  hardware?: ColibriHardware | null
+  estimatedTokPerSec?: number | null
+  /** Convenience alias of hardware.gpu. */
+  gpu?: string | null
+  /** Hot / VRAM budget GB. */
+  vramGb?: number | null
+  /** RAM budget GB. */
+  ramGb?: number | null
   notes?: string[]
 }
 
 export interface ColibriInfo {
   available: boolean
-  /** Missing runtime pieces, e.g. ["python", "glm.exe"]. */
+  /** Missing runtime pieces, e.g. ["python", "colibri.exe"]. */
   runtimeMissing?: string[]
   message?: string | null
   plan?: ColibriPlan | null

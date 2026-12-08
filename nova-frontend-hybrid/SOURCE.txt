@@ -1,6 +1,5 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: 042ffa6f575e7a3c14fab3b316eabfd699065d20
-prior_sha: ca30456d39c4a7c19df5a1d02cf38970802f13f7
-handoff: Project store internal/hybrid-042ffa6/
-notes: Colibri localEngine switcher; contract-aligned localEngine + colibri plan panel
+commit: 5cde9257526d2fb8f92165df751147a623ac02c5
+handoff: hybrid-5cde925
+prior: 042ffa6

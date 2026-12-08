@@ -80,12 +80,14 @@ function findRoot(roots: string[]): string | null {
 }
 
 function findEngine(root: string, platform: NodeJS.Platform, arch: string): string | null {
-  const name = platform === "win32" ? "glm.exe" : "glm";
-  const candidates = [
-    path.join(root, `${platform}-${arch === "x64" ? "x64" : arch}`, name),
-    path.join(root, "win32-x64", name),
-    path.join(root, name),
-  ];
+  const archDir = `${platform}-${arch === "x64" ? "x64" : arch}`;
+  const names = platform === "win32" ? ["colibri.exe", "glm.exe"] : ["colibri", "glm"];
+  const candidates: string[] = [];
+  for (const name of names) {
+    candidates.push(path.join(root, archDir, name));
+    if (platform === "win32") candidates.push(path.join(root, "win32-x64", name));
+    candidates.push(path.join(root, name));
+  }
   for (const file of candidates) {
     try {
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
@@ -94,6 +96,10 @@ function findEngine(root: string, platform: NodeJS.Platform, arch: string): stri
     } catch { /* next */ }
   }
   return null;
+}
+
+function missingEngineName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "colibri.exe" : "colibri";
 }
 
 export class ColibriSidecar {
@@ -117,10 +123,13 @@ export class ColibriSidecar {
     else {
       if (!fs.existsSync(path.join(root, "openai_server.py"))) missing.push("openai_server.py");
       if (!python) missing.push("python");
-      if (!engine) missing.push((this.deps.platform ?? process.platform) === "win32" ? "glm.exe" : "glm");
+      if (!engine) missing.push(missingEngineName(this.deps.platform ?? process.platform));
     }
     if (missing.length) {
-      const detail = `Colibri-Laufzeit fehlt: ${missing.join(", ")}`;
+      const needsPython = missing.includes("python");
+      const detail = needsPython
+        ? `Colibri-Laufzeit fehlt: ${missing.join(", ")}. Python 3 nicht gefunden — bitte installieren und in PATH legen.`
+        : `Colibri-Laufzeit fehlt: ${missing.join(", ")}`;
       if (this.status.phase !== "ready" && this.status.phase !== "starting") {
         this.status = { phase: "missing_binary", port: null, baseUrl: null, detail };
       }
@@ -156,7 +165,15 @@ export class ColibriSidecar {
     this.status = { phase: "starting", port, baseUrl: null, detail: null };
     this.lastStderr = "";
     this.lastExitCode = null;
-    // openai_server rejects frequency/presence penalties; repeat_penalty 1.15 stays llama-only.
+    // openai_server rejects frequency/presence; repeat_penalty is not mapped — do not silently pretend llama parity.
+    console.info(
+      "[colibri] Hinweis: repeat_penalty / frequency_penalty / presence_penalty werden vom Colibri OpenAI-Server nicht unterstützt und nicht mitgeschickt.",
+    );
+    const shaderDir = [
+      path.join(path.dirname(engine), "shaders"),
+      path.join(root, "shaders"),
+      path.join(root, "win32-x64", "shaders"),
+    ].find((dir) => fs.existsSync(dir));
     const args = [
       serverPy,
       "--model", modelPath,
@@ -167,7 +184,12 @@ export class ColibriSidecar {
     ];
     const child = this.deps.spawn(python, args, {
       cwd: root,
-      env: { ...this.deps.env, PYTHONUNBUFFERED: "1", COLI_MODEL: modelPath },
+      env: {
+        ...this.deps.env,
+        PYTHONUNBUFFERED: "1",
+        COLI_MODEL: modelPath,
+        ...(shaderDir ? { COLI_VK_SHADERS: shaderDir } : {}),
+      },
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
     });

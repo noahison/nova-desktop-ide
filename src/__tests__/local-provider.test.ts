@@ -142,6 +142,21 @@ describe("shared local OpenAI-compatible provider", () => {
     expect(create.mock.calls[0]?.[0]).toMatchObject({ repeat_penalty: 1.15 });
 
     create.mockClear();
+    const colibri = createLocalOpenRouterProvider({
+      client,
+      model: "colibri-local",
+      baseURL: "http://127.0.0.1:8080/v1",
+      inputPriceUsdPerMillion: 0,
+      outputPriceUsdPerMillion: 0,
+      zeroCost: true,
+      localEngine: "colibri",
+      envPath: path.join(dir, "no-env"),
+      budgetPath: path.join(dir, "budget-colibri.json"),
+    });
+    await colibri.complete([{ role: "user", content: "hi" }], []);
+    expect(create.mock.calls[0]?.[0].repeat_penalty).toBeUndefined();
+
+    create.mockClear();
     const cloud = createLocalOpenRouterProvider({
       client,
       model: "gpt-4o",

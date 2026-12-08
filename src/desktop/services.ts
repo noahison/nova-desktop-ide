@@ -123,6 +123,8 @@ export class ProviderSession {
   private async openLocal(): Promise<LocalProvider> {
     this.secret = undefined;
     const endpoint = await this.runtime.localEndpoint();
+    const publicConfig = await this.data.publicConfig().catch(() => null);
+    const localEngine = publicConfig?.localEngine === "colibri" ? "colibri" : "llama";
     const provider = this.factory({
       apiKey: "local",
       model: endpoint.modelId,
@@ -130,6 +132,7 @@ export class ProviderSession {
       inputPriceUsdPerMillion: 0,
       outputPriceUsdPerMillion: 0,
       zeroCost: true,
+      localEngine,
       budgetPath: path.join(this.data.dir, "openai-local-budget.json"),
       envPath: path.join(this.data.dir, ".inference-no-env"),
     });

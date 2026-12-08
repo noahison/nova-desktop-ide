@@ -3,32 +3,31 @@ cursor:
   subagentId: "bc-0fce24ff-aa96-5e9b-bcbc-4569f02c9384"
 ---
 
-# Handoff: Colibri Pro / Low-VRAM engine switcher
+# Handoff: Colibri panel hardware / tierMode / tok/s
 
 ## SHA
 
 | | |
 | --- | --- |
-| **Artifacts** | `042ffa6f575e7a3c14fab3b316eabfd699065d20` (`v2-hybrid`) |
-| Short | `042ffa6` |
-| Folder | `hybrid-042ffa6` |
-| Prior | `ca30456` |
-| Contract | `internal/colibri-contract.md` |
+| **Artifacts** | `5cde9257526d2fb8f92165df751147a623ac02c5` (`v2-hybrid`) |
+| Short | `5cde925` |
+| Folder | `hybrid-5cde925` |
+| Prior | `042ffa6` |
+| Contract | `internal/colibri-contract.md` (JustVugg additive fields) |
 | Node | **v22.23.5** |
 | PR | none (branch only; `main` untouched) |
 
 ## What changed
 
-1. **Shared engine switch** — Models (library + engine tabs) and Settings → Models share `localEngine` via app-store; `POST /config { localEngine }` / `GET /config`. GumCard options + loading/error UI.
-2. **Contract alignment** — Selection is `localEngine` on `/config` and `/inference`. Sidecar health stays `engine: { missing, message }` (never read as engine id). `colibri: { available, runtimeMissing?: string[], message?, plan? }` with `plan.gpu` string, `plan.notes` string[], fit fits/tiered/streaming/too-large/unknown.
-3. **Status panel** — When Colibri selected: mode/hardware plan, VRAM/RAM, fit badge, runtime-missing alert (+ missing parts). Load/restart disabled when Colibri unavailable.
-4. **Mock** — Both engines clickable; demo checkbox “Colibri-Laufzeit fehlt simulieren” via `/demo/settings`.
+1. **Additive plan fields** — `plan.hardware` `{ cpu, gpu, gpuBackend, ramGb, ramFreeGb, vramGb, diskFreeGb }`, `plan.tierMode` (`gpu|hybrid|ram|ssd|unavailable|unknown`), `plan.estimatedTokPerSec`; `fit` still coarse; budgets `vramGb`/`ramGb` + `notes` kept. All optional/defensive.
+2. **Panel (Models + Settings via shared switcher)** — hardware summary, DE tier labels (GPU / Hybrid GPU+RAM / RAM / SSD-Streaming), fit badge, tok/s, free RAM/VRAM/disk, notes, runtime-missing.
+3. **Mock** — model catalog drives tiers `gpu` / `hybrid` / `ram` / `ssd` / `unavailable`; demo missing-runtime still uses `colibri.exe`.
 
 ## Build
 
 ```bash
 npm ci
-VITE_NOVA_BUILD_ID=042ffa6 npm run build
+VITE_NOVA_BUILD_ID=5cde925 npm run build
 ```
 
 Prefer `window.__NOVA_BUILD_ID__`.
@@ -36,15 +35,15 @@ Prefer `window.__NOVA_BUILD_ID__`.
 ## Dist files
 
 ```
-assets/index-VlG69jN6.js
-assets/style-BLl-nI6n.css
+assets/index-MUZx255N.js
+assets/style-Bp2MT3WQ.css
 favicon.svg
 index.html
 ```
 
 ## Verify
 
-- typecheck / test (58) / build / audit:demo / file:// / e2e-blackscreen green
+- typecheck / test (62) / build / audit:demo / file:// / e2e-blackscreen green
 
 ## Artifacts
 

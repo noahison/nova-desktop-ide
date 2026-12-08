@@ -43,3 +43,12 @@ nova-frontend-hybrid/source/dist
 # Vendored hybrid build must be committed (root `dist` rule would ignore it)
 !nova-frontend-hybrid/dist/
 !nova-frontend-hybrid/dist/**
+
+# Colibri Windows CI scratch
+.colibri-build/
+resources/colibri/win32-x64/colibri.exe
+resources/colibri/win32-x64/glm.exe
+resources/colibri/win32-x64/BUILD-STATUS.txt
+
+**/__pycache__/
+*.pyc

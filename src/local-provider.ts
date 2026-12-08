@@ -82,6 +82,8 @@ export function estimateLocalPromptTokens(
   return Math.ceil(Buffer.byteLength(encoded, "utf8") * 2 + 128);
 }
 
+let colibriPenaltyLogged = false;
+
 export function createLocalOpenRouterProvider(options: {
   envPath?: string;
   budgetPath?: string;
@@ -95,6 +97,11 @@ export function createLocalOpenRouterProvider(options: {
   allowUnknownModelPrices?: boolean;
   /** Loopback zero-cost runtimes may pass an exhausted cloud budget. Ignored for public endpoints. */
   zeroCost?: boolean;
+  /**
+   * Local engine selection. Colibri's openai_server rejects frequency/presence penalties and
+   * does not honor OpenAI `repeat_penalty` — omit it and log once instead of silent drops.
+   */
+  localEngine?: "llama" | "colibri";
   defaultHeaders?: Readonly<Record<string, string>>;
 } = {}): LocalProvider {
   loadProjectOpenAiEnv(options.envPath);
@@ -128,13 +135,21 @@ export function createLocalOpenRouterProvider(options: {
       });
       // A failed request may still have been billed, so its reservation is intentionally retained.
       // llama-server (loopback GGUF) accepts OpenAI-compat extras; repeat_penalty reduces loops.
+      // Colibri openai_server does not support token penalties — never send silently.
+      const useRepeatPenalty = isLoopbackEndpoint(baseURL) && options.localEngine !== "colibri";
+      if (isLoopbackEndpoint(baseURL) && options.localEngine === "colibri" && !colibriPenaltyLogged) {
+        colibriPenaltyLogged = true;
+        console.info(
+          "[local-provider] Colibri: repeat_penalty wird nicht gesendet (OpenAI-Server unterstützt Token-Penalties nicht).",
+        );
+      }
       const completion = await client.chat.completions.create({
         model,
         messages,
         tools,
         tool_choice: "auto",
         max_completion_tokens: reservation.maxOutputTokens,
-        ...(isLoopbackEndpoint(baseURL) ? { repeat_penalty: 1.15 } : {}),
+        ...(useRepeatPenalty ? { repeat_penalty: 1.15 } : {}),
       } as Parameters<OpenAI["chat"]["completions"]["create"]>[0], requestOptions.signal ? { signal: requestOptions.signal } : undefined) as ChatCompletion;
 
       const usage = completion.usage;

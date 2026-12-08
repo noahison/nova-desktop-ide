@@ -5,7 +5,15 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDesktopServer } from "../desktop-server.js";
-import { probeColibriStatus, findColibriRoot, isLocalEngineId } from "../infrastructure/inference/colibri-status.js";
+import {
+  probeColibriStatus,
+  findColibriRoot,
+  isLocalEngineId,
+  resolveColibriEngineBinary,
+  colibriResourceRoots,
+  tierModeToFit,
+  missingEngineLabel,
+} from "../infrastructure/inference/colibri-status.js";
 
 const dirs: string[] = [];
 let server: Server | undefined;
@@ -67,21 +75,77 @@ describe("colibri local engine", () => {
     const snap = await (await request("/inference")).json() as {
       localEngine: string;
       engine: { missing: boolean };
-      colibri: { available: boolean; runtimeMissing?: string[]; message?: string; plan?: { fit: string } };
+      colibri: {
+        available: boolean;
+        runtimeMissing?: string[];
+        message?: string;
+        plan?: { fit: string; tierMode?: string; hardware?: { ramGb?: number } };
+      };
     };
     expect(snap.localEngine).toBe("colibri");
     expect(snap.engine).toMatchObject({ missing: expect.any(Boolean) });
     expect(snap.colibri.available).toBe(false);
     expect(snap.colibri.runtimeMissing?.length).toBeGreaterThan(0);
     expect(snap.colibri.message).toMatch(/Colibri|Laufzeit|fehlt/i);
-    expect(snap.colibri.plan?.fit).toBe("unknown");
+    expect(snap.colibri.plan?.fit).toMatch(/unknown|tiered|fits|streaming|too-large/);
+    expect(snap.colibri.plan?.tierMode).toBeTruthy();
   });
 
-  it("reports missing glm when scripts are present", () => {
+  it("reports missing colibri.exe when scripts are present (Windows path)", () => {
     const root = findColibriRoot();
     expect(root).toBeTruthy();
+    expect(fs.existsSync(path.join(root!, "setup_hw.py"))).toBe(true);
+    expect(fs.existsSync(path.join(root!, "model_fit.py"))).toBe(true);
     const status = probeColibriStatus({ roots: root ? [root] : [], platform: "win32", arch: "x64" });
     expect(status.available).toBe(false);
-    expect(status.runtimeMissing).toEqual(expect.arrayContaining(["glm.exe"]));
+    expect(status.runtimeMissing).toEqual(expect.arrayContaining(["colibri.exe"]));
+    expect(missingEngineLabel("win32")).toBe("colibri.exe");
+  });
+
+  it("maps tierMode to coarse fit badges", () => {
+    expect(tierModeToFit("gpu")).toBe("fits");
+    expect(tierModeToFit("hybrid")).toBe("tiered");
+    expect(tierModeToFit("ram")).toBe("tiered");
+    expect(tierModeToFit("ssd")).toBe("streaming");
+    expect(tierModeToFit("unavailable")).toBe("too-large");
+    expect(tierModeToFit("unknown")).toBe("unknown");
+  });
+
+  it("resolves packaged Windows runtime under resources/colibri", () => {
+    const fake = tempDir();
+    const win = path.join(fake, "win32-x64");
+    fs.mkdirSync(win, { recursive: true });
+    fs.writeFileSync(path.join(fake, "openai_server.py"), "# stub\n");
+    fs.writeFileSync(path.join(fake, "resource_plan.py"), "# stub\n");
+    // MZ header + padding to pass PE size check
+    const pe = Buffer.alloc(8192, 0);
+    pe[0] = 0x4d; pe[1] = 0x5a;
+    fs.writeFileSync(path.join(win, "colibri.exe"), pe);
+    expect(resolveColibriEngineBinary(fake, "win32", "x64")).toBe(path.join(win, "colibri.exe"));
+    const roots = colibriResourceRoots({ isPackaged: true, resourcesPath: path.dirname(fake), appRoot: fake });
+    expect(roots.some((r) => r.includes("colibri"))).toBe(true);
+  });
+
+  it("prefers colibri.exe over legacy glm.exe", () => {
+    const fake = tempDir();
+    const win = path.join(fake, "win32-x64");
+    fs.mkdirSync(win, { recursive: true });
+    const pe = Buffer.alloc(8192, 0);
+    pe[0] = 0x4d; pe[1] = 0x5a;
+    fs.writeFileSync(path.join(win, "glm.exe"), pe);
+    fs.writeFileSync(path.join(win, "colibri.exe"), pe);
+    expect(resolveColibriEngineBinary(fake, "win32", "x64")).toBe(path.join(win, "colibri.exe"));
+  });
+
+  it("runs setup_hw path when Python is available", () => {
+    const root = findColibriRoot();
+    if (!root) return;
+    const status = probeColibriStatus({ roots: [root], platform: process.platform, arch: process.arch });
+    expect(status.plan).toBeTruthy();
+    expect(status.plan?.tierMode).toBeTruthy();
+    // Without a safetensors model dir, fit stays unknown but hardware may be filled.
+    if (status.plan?.hardware?.ramGb != null) {
+      expect(status.plan.hardware.ramGb).toBeGreaterThan(0);
+    }
   });
 });

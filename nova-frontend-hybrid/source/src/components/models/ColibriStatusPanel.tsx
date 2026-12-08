@@ -1,10 +1,16 @@
 import { useTranslation } from 'react-i18next'
-import { colibriFitLabelKey, isColibriRuntimeMissing } from '@/lib/local-engine'
+import {
+  colibriFitLabelKey,
+  colibriTierModeLabelKey,
+  formatGb,
+  isColibriRuntimeMissing,
+} from '@/lib/local-engine'
 import type { ColibriInfo } from '@/types/nova'
 import { cn } from '@/lib/cn'
 
 type Props = {
   colibri?: ColibriInfo | null
+  /** Optional inference.hardware string fallback when plan.hardware is absent. */
   hardware?: string | null
 }
 
@@ -13,8 +19,27 @@ export function ColibriStatusPanel({ colibri, hardware }: Props) {
   const runtimeMissing = isColibriRuntimeMissing(colibri)
   const plan = colibri?.plan
   const fit = plan?.fit ?? 'unknown'
+  const tier = plan?.tierMode ?? null
+  const hw = plan?.hardware
   const missingParts = colibri?.runtimeMissing ?? []
   const notes = plan?.notes ?? []
+
+  const cpuLabel = hw?.cpu?.trim() || null
+  const gpuLabel = hw?.gpu?.trim() || plan?.gpu?.trim() || null
+  const backendLabel = hw?.gpuBackend?.trim() || null
+  const ramTotal = formatGb(hw?.ramGb ?? plan?.ramGb)
+  const ramFree = formatGb(hw?.ramFreeGb, 1)
+  const vram = formatGb(hw?.vramGb ?? plan?.vramGb)
+  const diskFree = formatGb(hw?.diskFreeGb, 1)
+  const tokPerSec =
+    plan?.estimatedTokPerSec != null && Number.isFinite(plan.estimatedTokPerSec)
+      ? `${Math.round(plan.estimatedTokPerSec)}`
+      : null
+
+  const hardwareSummary =
+    [cpuLabel, gpuLabel, backendLabel ? `Backend: ${backendLabel}` : null].filter(Boolean).join(' · ') ||
+    hardware?.trim() ||
+    null
 
   return (
     <div
@@ -42,19 +67,42 @@ export function ColibriStatusPanel({ colibri, hardware }: Props) {
       ) : null}
 
       <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-        <StatusRow label={t('models.colibriMode')} value={plan?.mode?.trim() || t('models.colibriModeUnknown')} />
         <StatusRow
-          label={t('models.colibriHardware')}
-          value={hardware?.trim() || plan?.gpu?.trim() || '—'}
+          label={t('models.colibriTierMode')}
+          value={t(colibriTierModeLabelKey(tier))}
+          testId="colibri-tier-mode"
         />
         <StatusRow
-          label={t('models.colibriVram')}
-          value={plan?.vramGb != null ? `${plan.vramGb} GB` : '—'}
+          label={t('models.colibriMode')}
+          value={plan?.mode?.trim() || t('models.colibriModeUnknown')}
         />
+
+        <div className="sm:col-span-2" data-testid="colibri-hardware-summary">
+          <dt className="text-[var(--muted)]">{t('models.colibriHardwareSummary')}</dt>
+          <dd className="mt-0.5 text-sm text-[var(--fg)]">{hardwareSummary || '—'}</dd>
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--muted-strong)]">
+            {cpuLabel ? <span>{t('models.colibriCpu')}: {cpuLabel}</span> : null}
+            {gpuLabel ? <span>{t('models.colibriGpuName')}: {gpuLabel}</span> : null}
+            {backendLabel ? <span>{t('models.colibriGpuBackend')}: {backendLabel}</span> : null}
+          </div>
+        </div>
+
         <StatusRow
           label={t('models.colibriRam')}
-          value={plan?.ramGb != null ? `${plan.ramGb} GB` : '—'}
+          value={
+            ramTotal && ramFree
+              ? `${ramFree} ${t('models.colibriFree')} / ${ramTotal}`
+              : ramTotal || ramFree || '—'
+          }
         />
+        <StatusRow label={t('models.colibriVram')} value={vram || '—'} />
+        <StatusRow label={t('models.colibriDiskFree')} value={diskFree || '—'} />
+        <StatusRow
+          label={t('models.colibriTokPerSec')}
+          value={tokPerSec ? `${tokPerSec} ${t('models.colibriTokUnit')}` : '—'}
+          testId="colibri-tok-per-sec"
+        />
+
         <div className="sm:col-span-2">
           <dt className="text-[var(--muted)]">{t('models.colibriFit')}</dt>
           <dd className="mt-1">
@@ -72,7 +120,10 @@ export function ColibriStatusPanel({ colibri, hardware }: Props) {
       </dl>
 
       {notes.length ? (
-        <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-[var(--muted-strong)]" data-testid="colibri-plan-notes">
+        <ul
+          className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-[var(--muted-strong)]"
+          data-testid="colibri-plan-notes"
+        >
           {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
@@ -86,9 +137,17 @@ export function ColibriStatusPanel({ colibri, hardware }: Props) {
   )
 }
 
-function StatusRow({ label, value }: { label: string; value: string }) {
+function StatusRow({
+  label,
+  value,
+  testId,
+}: {
+  label: string
+  value: string
+  testId?: string
+}) {
   return (
-    <div>
+    <div data-testid={testId}>
       <dt className="text-[var(--muted)]">{label}</dt>
       <dd className="mt-0.5 text-sm text-[var(--fg)]">{value}</dd>
     </div>

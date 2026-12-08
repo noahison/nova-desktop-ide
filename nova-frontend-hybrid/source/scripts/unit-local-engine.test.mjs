@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 const {
   normalizeLocalEngine,
   normalizeColibriInfo,
   normalizeColibriPlan,
+  normalizeColibriHardware,
+  normalizeColibriTierMode,
   normalizeSidecarEngineHealth,
   isColibriRuntimeMissing,
   resolveActiveLocalEngine,
+  fitFromTierMode,
+  colibriTierModeLabelKey,
 } = await import('../src/lib/local-engine.ts')
 const { normalizeInferenceSnapshot, normalizePublicConfig } = await import('../src/services/normalize.ts')
 
@@ -53,6 +62,43 @@ describe('colibri status normalization', () => {
     const plan = normalizeColibriPlan({ mode: 'balanced', gpu: true, fit: 'tiered', notes: 'hint' })
     assert.equal(plan?.gpu, 'GPU')
     assert.deepEqual(plan?.notes, ['hint'])
+  })
+
+  it('parses additive hardware, tierMode, estimatedTokPerSec defensively', () => {
+    const plan = normalizeColibriPlan({
+      mode: 'balanced',
+      tierMode: 'hybrid',
+      estimatedTokPerSec: '27.4',
+      hardware: {
+        cpu: 'Ryzen 7',
+        gpu: 'RTX 3060',
+        gpuBackend: 'vulkan',
+        ramGb: 32,
+        ramFreeGb: 14.2,
+        vramGb: 12,
+        diskFreeGb: 200,
+      },
+      notes: ['warm RAM'],
+    })
+    assert.equal(plan?.tierMode, 'hybrid')
+    assert.equal(plan?.fit, 'tiered') // derived from tierMode when fit omitted
+    assert.equal(plan?.estimatedTokPerSec, 27.4)
+    assert.equal(plan?.hardware?.cpu, 'Ryzen 7')
+    assert.equal(plan?.hardware?.gpuBackend, 'vulkan')
+    assert.equal(plan?.gpu, 'RTX 3060') // aliased from hardware.gpu
+    assert.equal(plan?.vramGb, 12)
+    assert.equal(normalizeColibriHardware(null), null)
+    assert.equal(normalizeColibriTierMode('ssd'), 'ssd')
+    assert.equal(fitFromTierMode('gpu'), 'fits')
+    assert.equal(fitFromTierMode('ssd'), 'streaming')
+    assert.equal(fitFromTierMode('unavailable'), 'too-large')
+    assert.match(colibriTierModeLabelKey('hybrid'), /colibriTierHybrid/)
+  })
+
+  it('keeps explicit fit when provided alongside tierMode', () => {
+    const plan = normalizeColibriPlan({ fit: 'too-large', tierMode: 'ssd' })
+    assert.equal(plan?.fit, 'too-large')
+    assert.equal(plan?.tierMode, 'ssd')
   })
 
   it('sidecar health is not a localEngine id', () => {
@@ -121,5 +167,28 @@ describe('inference adapter localEngine vs engine health', () => {
     })
     assert.equal(cfg.localEngine, 'colibri')
     assert.equal(normalizePublicConfig({}).localEngine, 'llama')
+  })
+})
+
+describe('ColibriStatusPanel markup contract', () => {
+  it('renders hardware summary, tier mode, fit, and tok/s fields', () => {
+    const source = fs.readFileSync(
+      path.join(root, 'src/components/models/ColibriStatusPanel.tsx'),
+      'utf8',
+    )
+    assert.match(source, /colibri-hardware-summary/)
+    assert.match(source, /colibri-tier-mode/)
+    assert.match(source, /colibri-fit-badge/)
+    assert.match(source, /colibri-tok-per-sec/)
+    assert.match(source, /colibriTierModeLabelKey/)
+    assert.match(source, /estimatedTokPerSec/)
+    assert.match(source, /plan\.hardware/)
+  })
+
+  it('LocalEngineSwitcher is shared by Models and Settings', () => {
+    const models = fs.readFileSync(path.join(root, 'src/views/models/ModelsView.tsx'), 'utf8')
+    const settings = fs.readFileSync(path.join(root, 'src/views/settings/SettingsView.tsx'), 'utf8')
+    assert.match(models, /LocalEngineSwitcher/)
+    assert.match(settings, /LocalEngineSwitcher/)
   })
 })

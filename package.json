@@ -180,16 +180,7 @@
         "from": "resources/colibri",
         "to": "colibri",
         "filter": [
-          "LICENSE",
-          "NOTICE",
-          "SOURCE.txt",
-          "coli",
-          "openai_server.py",
-          "resource_plan.py",
-          "doctor.py",
-          "warmup.ps1",
-          "win32-x64/README.txt",
-          "win32-x64/glm.exe"
+          "**/*"
         ]
       }
     ],

@@ -34,18 +34,37 @@ type DemoState = {
   }
   gitFiles: { path: string; status: string; diff: string }[]
   fileContents: Record<string, string>
+  /** Demo toggle: when true, switching to Colibri fails with runtime-missing. */
+  colibriRuntimeMissing: boolean
   inference: {
     mode: 'local' | 'byok'
     status: string
     model: string | null
     port: number | null
     hardware: string
+    /** Selection — mirrors config.localEngine (contract). */
+    localEngine: 'llama' | 'colibri'
+    /** Sidecar health for the active engine — NOT the selection id. */
+    engine: { missing: boolean; message: string | null }
     gpuPreference: 'auto' | 'gpu' | 'off'
     activity?: {
       phase: 'idle' | 'web_search' | 'generating' | null
       detail?: string | null
       webResults?: number | null
     } | null
+    colibri: {
+      available: boolean
+      runtimeMissing?: string[]
+      message?: string | null
+      plan?: {
+        mode?: string
+        gpu?: string
+        vramGb?: number
+        ramGb?: number
+        fit: 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
+        notes?: string[]
+      } | null
+    }
     download: {
       active: boolean
       percent: number
@@ -78,6 +97,7 @@ type DemoState = {
     allowUnknownModelPrices: boolean
     monthlyLimitUsd: number
     secretStorage: string
+    localEngine: 'llama' | 'colibri'
   }
   logs: string[]
 }
@@ -178,14 +198,29 @@ function seed(): DemoState {
       'package.json': `{\n  "name": "nova-frontend-v2",\n  "private": true\n}\n`,
       'README.md': `# NOVA Frontend v2\n\nInteractive browser demo.\n`,
     },
+    colibriRuntimeMissing: false,
     inference: {
       mode: 'local',
       status: 'ready',
       model: 'qwen2.5-3b-instruct-q4_k_m',
       port: 3928,
       hardware: 'CPU',
+      localEngine: 'llama',
+      engine: { missing: false, message: null },
       gpuPreference: 'auto',
       activity: { phase: 'idle', detail: null },
+      colibri: {
+        available: true,
+        message: 'Colibri-Laufzeit bereit (Demo).',
+        plan: {
+          mode: 'balanced',
+          gpu: 'Demo GPU',
+          vramGb: 6,
+          ramGb: 16,
+          fit: 'fits',
+          notes: ['Demo-Hardwareplan'],
+        },
+      },
       download: { active: false, percent: 0, downloadedMb: 0, totalMb: 0, speedMBs: 0 },
       models: [
         {
@@ -233,6 +268,7 @@ function seed(): DemoState {
       allowUnknownModelPrices: true,
       monthlyLimitUsd: 25,
       secretStorage: 'electron-safeStorage',
+      localEngine: 'llama',
     },
     logs: ['Demo log: UI bootstrapped', 'Workspace indexed (48 chunks)'],
   }
@@ -243,11 +279,45 @@ function loadDemo(): DemoState {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return seed()
     const parsed = JSON.parse(raw) as Partial<DemoState>
-    return {
-      ...seed(),
+    const base = seed()
+    const merged: DemoState = {
+      ...base,
       ...parsed,
       webSearchActive: Boolean(parsed.webSearchActive),
+      colibriRuntimeMissing: Boolean(parsed.colibriRuntimeMissing),
+      config: {
+        ...base.config,
+        ...(parsed.config ?? {}),
+        localEngine:
+          parsed.config?.localEngine === 'colibri' || parsed.config?.localEngine === 'llama'
+            ? parsed.config.localEngine
+            : base.config.localEngine,
+      },
+      inference: {
+        ...base.inference,
+        ...(parsed.inference ?? {}),
+        localEngine:
+          parsed.inference?.localEngine === 'colibri' || parsed.inference?.localEngine === 'llama'
+            ? parsed.inference.localEngine
+            : parsed.config?.localEngine === 'colibri' || parsed.config?.localEngine === 'llama'
+              ? parsed.config.localEngine
+              : base.inference.localEngine,
+        engine:
+          parsed.inference?.engine &&
+          typeof parsed.inference.engine === 'object' &&
+          !Array.isArray(parsed.inference.engine)
+            ? {
+                missing: Boolean((parsed.inference.engine as { missing?: boolean }).missing),
+                message:
+                  typeof (parsed.inference.engine as { message?: unknown }).message === 'string'
+                    ? (parsed.inference.engine as { message: string }).message
+                    : null,
+              }
+            : base.inference.engine,
+        colibri: parsed.inference?.colibri ?? base.inference.colibri,
+      },
     }
+    return merged
   } catch {
     return seed()
   }
@@ -255,6 +325,88 @@ function loadDemo(): DemoState {
 
 let demo = typeof window !== 'undefined' ? loadDemo() : seed()
 let downloadTimer: number | null = null
+
+function buildColibriPlan(modelId: string | null): NonNullable<DemoState['inference']['colibri']>['plan'] {
+  const model =
+    demo.inference.models.find((row) => row.id === modelId) ??
+    demo.inference.models.find((row) => row.installed)
+  const vramGb = model?.vramGb ?? 4
+  const sizeGb = model?.sizeGb ?? 3
+  let fit: 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown' = 'fits'
+  let mode = 'quality'
+  let notes = ['Modell passt vollständig in den geplanten GPU-Speicher.']
+  if (vramGb >= 8 || sizeGb >= 6) {
+    fit = 'too-large'
+    mode = 'unavailable'
+    notes = [
+      'Modell überschreitet den Low-VRAM-Plan — kleineres Quant wählen oder Standard-Engine nutzen.',
+    ]
+  } else if (vramGb >= 6 || sizeGb >= 4) {
+    fit = 'streaming'
+    mode = 'experimental-fast'
+    notes = ['Schichten werden gestreamt (CPU↔GPU), etwas langsamer.']
+  } else if (vramGb >= 4) {
+    fit = 'tiered'
+    mode = 'balanced'
+    notes = ['Tiered Offload: heiße Schichten auf GPU, Rest im RAM.']
+  }
+  return {
+    mode,
+    gpu: fit === 'too-large' ? undefined : 'Demo GPU',
+    vramGb: 6,
+    ramGb: 16,
+    fit,
+    notes,
+  }
+}
+
+function probeColibri() {
+  if (demo.colibriRuntimeMissing) {
+    return {
+      available: false as const,
+      runtimeMissing: ['python', 'glm.exe'],
+      message:
+        'Colibri-Laufzeit fehlt: Python nicht gefunden. Bitte Runtime nachinstallieren oder Standard (llama.cpp) nutzen.',
+      plan: {
+        mode: 'unavailable',
+        fit: 'unknown' as const,
+        notes: ['Demo: Laufzeit absichtlich als fehlend markiert.'],
+      },
+    }
+  }
+  const plan = buildColibriPlan(demo.inference.model)
+  return {
+    available: true as const,
+    runtimeMissing: undefined as string[] | undefined,
+    message: 'Colibri-Laufzeit bereit (Demo).',
+    plan,
+  }
+}
+
+function syncInferenceEngine(localEngine: 'llama' | 'colibri') {
+  demo.config.localEngine = localEngine
+  demo.inference.localEngine = localEngine
+  demo.inference.colibri = probeColibri()
+  if (localEngine === 'colibri') {
+    if (!demo.inference.colibri.available) {
+      demo.inference.hardware = 'Colibri (Laufzeit fehlt)'
+      demo.inference.engine = {
+        missing: true,
+        message: demo.inference.colibri.message ?? 'Colibri-Laufzeit fehlt.',
+      }
+      demo.inference.status = 'missing_binary'
+    } else {
+      const plan = demo.inference.colibri.plan
+      demo.inference.hardware = plan?.gpu ? `Colibri · ${plan.gpu}` : 'Colibri · CPU plan'
+      demo.inference.engine = { missing: false, message: null }
+      demo.inference.status = plan?.fit === 'too-large' ? 'degraded' : 'ready'
+    }
+  } else {
+    demo.inference.hardware = 'CPU'
+    demo.inference.engine = { missing: false, message: null }
+    demo.inference.status = 'ready'
+  }
+}
 
 function persist() {
   try {
@@ -361,6 +513,14 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
   }
   if (method === 'GET' && clean === '/config') return ok(demo.config)
   if (method === 'POST' && clean === '/config') {
+    if (b.localEngine === 'colibri' || b.localEngine === 'llama') {
+      // Simulate async switch latency for loading UI.
+      await new Promise((resolve) => window.setTimeout(resolve, 280))
+      syncInferenceEngine(b.localEngine)
+      log(`Local engine → ${b.localEngine}`)
+      persist()
+      window.dispatchEvent(new Event('nova-demo-inference'))
+    }
     demo.config = {
       ...demo.config,
       ...(typeof b.model === 'string' ? { model: b.model } : {}),
@@ -861,6 +1021,11 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         patch[key] = value
       }
+    }
+    if (typeof b.colibriRuntimeMissing === 'boolean') {
+      demo.colibriRuntimeMissing = b.colibriRuntimeMissing
+      syncInferenceEngine(demo.config.localEngine)
+      window.dispatchEvent(new Event('nova-demo-inference'))
     }
     demo.settingsExtras = { ...demo.settingsExtras, ...patch }
     persist()

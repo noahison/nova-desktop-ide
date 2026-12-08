@@ -59,7 +59,14 @@ export function systemRoutes(s: DesktopServices): Route[] {
       method: "POST",
       path: "/config",
       handle: async ({ body }) => {
-        try { return await s.data.saveConfig(body); }
+        try {
+          const previous = await s.data.publicConfig();
+          const saved = await s.data.saveConfig(body);
+          if (body.localEngine !== undefined && saved.localEngine !== previous.localEngine) {
+            await s.runtime.applyLocalEngine(saved.localEngine);
+          }
+          return saved;
+        }
         catch (error) {
           throw badRequest(error instanceof DesktopConfigError ? error.message : "Speichern fehlgeschlagen. Prüfe sichere Schlüsselspeicherung und Einstellungen.");
         }

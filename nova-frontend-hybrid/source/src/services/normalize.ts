@@ -2,7 +2,13 @@
  * Map real desktop REST payloads onto the UI-facing shapes used by views.
  * Demo mock handlers already emit UI shapes; those pass through unchanged.
  */
-import type { FileNode, InferenceModel, InferenceSnapshot } from '@/types/nova'
+import {
+  isColibriRuntimeMissing,
+  normalizeColibriInfo,
+  normalizeLocalEngine,
+  normalizeSidecarEngineHealth,
+} from '@/lib/local-engine'
+import type { FileNode, InferenceModel, InferenceSnapshot, PublicConfig } from '@/types/nova'
 
 type UnknownRecord = Record<string, unknown>
 
@@ -63,6 +69,10 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
     : []
   const download = asRecord(raw.download)
   const activity = asRecord(raw.activity)
+  // Selection is localEngine only — never read string `engine` as the id.
+  const localEngine = normalizeLocalEngine(raw.localEngine)
+  const sidecar = normalizeSidecarEngineHealth(raw.engine)
+  const colibri = normalizeColibriInfo(raw.colibri)
   return {
     ...raw,
     mode: raw.mode === 'byok' ? 'byok' : 'local',
@@ -70,6 +80,10 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
     model: (asString(raw.model) as string | null | undefined) ?? null,
     port: (asNumber(raw.port) as number | null | undefined) ?? null,
     hardware: asString(raw.hardware) ?? 'CPU',
+    localEngine,
+    colibri,
+    engineMissing: sidecar?.missing === true,
+    engineMessage: sidecar?.message ?? null,
     gpuPreference:
       raw.gpuPreference === 'gpu' || raw.gpuPreference === 'off' || raw.gpuPreference === 'auto'
         ? raw.gpuPreference
@@ -185,6 +199,12 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
       ? Math.round(((asNumber(speed?.bytesPerSecond) ?? 0) / (1024 * 1024)) * 10) / 10
       : 0)
 
+  // localEngine = selection; engine = { missing, message } sidecar health only.
+  const localEngine = normalizeLocalEngine(raw.localEngine)
+  const colibri = normalizeColibriInfo(raw.colibri)
+  const sidecarMissing = engine?.missing === true
+  const sidecarMessage = asString(engine?.message) ?? null
+
   return {
     mode: raw.mode === 'byok' ? 'byok' : 'local',
     status,
@@ -192,6 +212,8 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
     modelLabel: asString(selected?.label),
     port: null,
     hardware: hardwareLabel(raw.hardware),
+    localEngine,
+    colibri,
     gpuPreference: preference,
     download: {
       active: downloading,
@@ -205,8 +227,8 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
     },
     models,
     runtimePhase,
-    engineMissing: engine?.missing === true,
-    engineMessage: asString(engine?.message) ?? null,
+    engineMissing: sidecarMissing,
+    engineMessage: sidecarMessage ?? (isColibriRuntimeMissing(colibri) ? colibri?.message ?? null : null),
     modelPhase: phase ?? null,
     activity: (() => {
       const activity = asRecord(raw.activity)
@@ -285,12 +307,38 @@ function ensureArray(raw: unknown): unknown[] {
   return Array.isArray(raw) ? raw : []
 }
 
+/** Defensive PublicConfig normalize (adds localEngine default). */
+export function normalizePublicConfig(raw: unknown): PublicConfig {
+  const record = asRecord(raw) ?? {}
+  return {
+    hasApiKey: Boolean(record.hasApiKey),
+    maskedApiKey: asString(record.maskedApiKey) ?? '',
+    keySource:
+      record.keySource === 'safeStorage' || record.keySource === 'environment' || record.keySource === 'none'
+        ? record.keySource
+        : 'none',
+    secureStorageAvailable: Boolean(record.secureStorageAvailable),
+    model: asString(record.model) ?? '',
+    baseURL: asString(record.baseURL) ?? '',
+    dailyLimitUsd: asNumber(record.dailyLimitUsd) ?? 0,
+    inputPriceUsdPerMillion: asNumber(record.inputPriceUsdPerMillion) ?? 0,
+    outputPriceUsdPerMillion: asNumber(record.outputPriceUsdPerMillion) ?? 0,
+    allowUnknownModelPrices: Boolean(record.allowUnknownModelPrices),
+    monthlyLimitUsd: asNumber(record.monthlyLimitUsd) ?? 0,
+    secretStorage: asString(record.secretStorage) ?? '',
+    localEngine: normalizeLocalEngine(record.localEngine),
+  }
+}
+
 export function mapApiResponse(method: string, path: string, raw: unknown): unknown {
   const clean = path.split('?')[0] ?? path
   if (method === 'GET' && clean === '/code/tree') return normalizeCodeTree(raw)
   if (method === 'GET' && clean === '/logs') return normalizeLogs(raw)
   if (method === 'GET' && (clean === '/agents' || clean === '/documents' || clean === '/tasks' || clean === '/chats' || clean === '/audit')) {
     return ensureArray(raw)
+  }
+  if ((method === 'GET' || method === 'POST') && clean === '/config') {
+    return normalizePublicConfig(raw)
   }
   if (INFERENCE_SNAPSHOT_PATHS.has(clean) && (method === 'GET' || method === 'POST')) {
     return normalizeInferenceSnapshot(raw)

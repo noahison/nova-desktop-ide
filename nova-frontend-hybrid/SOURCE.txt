@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-artifact_sha: ca30456d39c4a7c19df5a1d02cf38970802f13f7
-prior_sha: 502803d7c438a6132b506e6ca96e8fa0b0d23eb4
-handoff: Project store internal/hybrid-ca30456/
-notes: Quellen popover + stripTrailingSourcesBlock; GumCard hover; build id via window.__NOVA_BUILD_ID__
+artifact_sha: 042ffa6f575e7a3c14fab3b316eabfd699065d20
+prior_sha: ca30456d39c4a7c19df5a1d02cf38970802f13f7
+handoff: Project store internal/hybrid-042ffa6/
+notes: Colibri localEngine switcher; contract-aligned localEngine + colibri plan panel

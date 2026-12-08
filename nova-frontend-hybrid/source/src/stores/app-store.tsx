@@ -8,8 +8,23 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { apiGet, forceApiMode, getApiMode, resetNovaApi, type ApiMode, type ConnectionState } from '@/lib/api'
+import {
+  apiGet,
+  apiPost,
+  errorMessage,
+  forceApiMode,
+  getApiMode,
+  resetNovaApi,
+  type ApiMode,
+  type ConnectionState,
+} from '@/lib/api'
 import { setDesktopLocale } from '@/lib/electron-bridge'
+import {
+  isColibriRuntimeMissing,
+  LOCAL_ENGINE_DEFAULT,
+  normalizeLocalEngine,
+  type LocalEngine,
+} from '@/lib/local-engine'
 import { readWebSearchEnabled, writeWebSearchEnabled } from '@/lib/web-search'
 import { getNovaApi } from '@/services/nova-api'
 import { hasDesktopSessionPath } from '@/services/mode'
@@ -17,6 +32,7 @@ import type {
   AppView,
   InferenceSnapshot,
   Locale,
+  PublicConfig,
   SettingsCategory,
   StatusResponse,
   ThemeMode,
@@ -64,6 +80,13 @@ interface AppState {
   /** Shared Web search toggle (Dashboard + Chat); persisted in localStorage. */
   webSearchEnabled: boolean
   setWebSearchEnabled: (value: boolean) => void
+  /** Shared local engine (Models + Settings); from GET/POST /config.localEngine. */
+  localEngine: LocalEngine
+  setLocalEngine: (engine: LocalEngine) => Promise<boolean>
+  engineSwitchBusy: boolean
+  engineSwitchError: string | null
+  clearEngineSwitchError: () => void
+  refreshConfig: () => Promise<PublicConfig | null>
 }
 
 const AppContext = createContext<AppState | null>(null)
@@ -99,6 +122,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWebSearchEnabledState(value)
     writeWebSearchEnabled(value)
   }, [])
+  const [localEngine, setLocalEngineState] = useState<LocalEngine>(LOCAL_ENGINE_DEFAULT)
+  const [engineSwitchBusy, setEngineSwitchBusy] = useState(false)
+  const [engineSwitchError, setEngineSwitchError] = useState<string | null>(null)
   const [apiMode, setApiMode] = useState<ApiMode>(() => getApiMode())
   const [connectionState, setConnectionState] = useState<ConnectionState>(() =>
     getApiMode() === 'demo' ? 'demo' : 'checking',
@@ -172,10 +198,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const next = await apiGet<InferenceSnapshot>('/inference')
       setInference(next)
+      // Selection lives on localEngine — never read sidecar `engine: { missing, message }` as id.
+      if (next?.localEngine === 'llama' || next?.localEngine === 'colibri') {
+        setLocalEngineState(normalizeLocalEngine(next.localEngine))
+      }
     } catch {
       /* keep last */
     }
   }, [])
+
+  const refreshConfig = useCallback(async () => {
+    try {
+      const next = await apiGet<PublicConfig>('/config')
+      if (next) {
+        setLocalEngineState(normalizeLocalEngine(next.localEngine))
+      }
+      return next
+    } catch {
+      return null
+    }
+  }, [])
+
+  const clearEngineSwitchError = useCallback(() => setEngineSwitchError(null), [])
+
+  const setLocalEngine = useCallback(
+    async (engine: LocalEngine) => {
+      if (engine === localEngine) {
+        setEngineSwitchError(null)
+        return true
+      }
+      setEngineSwitchBusy(true)
+      setEngineSwitchError(null)
+      try {
+        const next = await apiPost<PublicConfig>('/config', { localEngine: engine })
+        setLocalEngineState(normalizeLocalEngine(next?.localEngine ?? engine))
+        const snap = await apiGet<InferenceSnapshot>('/inference')
+        setInference(snap)
+        if (engine === 'colibri' && isColibriRuntimeMissing(snap?.colibri)) {
+          setEngineSwitchError(
+            snap?.colibri?.message?.trim() ||
+              'Colibri-Laufzeit fehlt. Bitte Runtime nachinstallieren oder Standard (llama.cpp) nutzen.',
+          )
+          return false
+        }
+        return true
+      } catch (err) {
+        // Preference may still have been applied (soft-fail backends); refresh to stay in sync.
+        try {
+          const config = await apiGet<PublicConfig>('/config')
+          if (config) setLocalEngineState(normalizeLocalEngine(config.localEngine))
+          const snap = await apiGet<InferenceSnapshot>('/inference')
+          setInference(snap)
+        } catch {
+          /* keep prior */
+        }
+        setEngineSwitchError(errorMessage(err, 'Engine-Umschaltung fehlgeschlagen'))
+        return false
+      } finally {
+        setEngineSwitchBusy(false)
+      }
+    },
+    [localEngine],
+  )
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -225,6 +309,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       try {
         await refreshStatus()
+        await refreshConfig()
         await refreshInference()
         const ws = await apiGet<{ root: string | null }>('/code/workspace')
         setWorkspaceRoot(ws?.root ?? null)
@@ -235,7 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
     })()
-  }, [refreshInference, refreshStatus])
+  }, [refreshConfig, refreshInference, refreshStatus])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -291,6 +376,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPendingAutoSend,
       webSearchEnabled,
       setWebSearchEnabled,
+      localEngine,
+      setLocalEngine,
+      engineSwitchBusy,
+      engineSwitchError,
+      clearEngineSwitchError,
+      refreshConfig,
     }),
     [
       view,
@@ -322,6 +413,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pendingAutoSend,
       webSearchEnabled,
       setWebSearchEnabled,
+      localEngine,
+      setLocalEngine,
+      engineSwitchBusy,
+      engineSwitchError,
+      clearEngineSwitchError,
+      refreshConfig,
     ],
   )
 

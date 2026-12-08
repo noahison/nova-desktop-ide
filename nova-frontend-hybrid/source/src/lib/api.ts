@@ -14,7 +14,11 @@ export {
 } from '@/services/mode'
 export { getNovaApi, resetNovaApi } from '@/services/nova-api'
 export { streamDemoAssistant } from '@/services/mock-handlers'
-export { normalizeCodeTree, normalizeInferenceSnapshot } from '@/services/normalize'
+export {
+  normalizeCodeTree,
+  normalizeInferenceSnapshot,
+  normalizePublicConfig,
+} from '@/services/normalize'
 
 import { ApiError } from '@/services/errors'
 import { getNovaApi, resetNovaApi } from '@/services/nova-api'

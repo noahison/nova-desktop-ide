@@ -27,6 +27,7 @@ import {
   type SelectionReason,
 } from "../../core/inference-runtime.js";
 import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
+import { probeColibriStatus, type ColibriStatusView, type LocalEngineId } from "./colibri-status.js";
 import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
 import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
 import {
@@ -70,7 +71,7 @@ export interface LocalRuntimeController {
 export interface InferenceHost {
   dir: string;
   log(message: string): void;
-  publicConfig(): Promise<{ hasApiKey: boolean; baseURL: string; model: string }>;
+  publicConfig(): Promise<{ hasApiKey: boolean; baseURL: string; model: string; localEngine?: "llama" | "colibri" }>;
   activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<unknown>;
   byokProvider(): ByokProviderId | null;
 }
@@ -108,6 +109,10 @@ export interface InferenceSnapshot {
   } | null;
   runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null; detail?: string | null };
   engine: { missing: boolean; message: string | null };
+  /** Selected local backend (mirrors GET/POST /config.localEngine). Does not replace `engine`. */
+  localEngine: LocalEngineId;
+  /** Colibri readiness + hardware plan (always present for FE). */
+  colibri: ColibriStatusView;
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
   /** Transient chat-pipeline activity for the hybrid working indicator (web search, etc.). */
   activity?: {
@@ -458,6 +463,27 @@ export class InferenceCoordinator {
     await this.warmLocalRuntime();
   }
 
+  /**
+   * Stops the active local sidecar when switching llama ↔ colibri.
+   * Persistence of `localEngine` lives in desktop-config.json (POST /config).
+   */
+  async applyLocalEngine(_engine: LocalEngineId): Promise<void> {
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    if (!this.controller) {
+      this.runtime = { phase: "stopped", baseUrl: null };
+      return;
+    }
+    try {
+      const status = await this.controller.stop();
+      this.runtime = { phase: status.phase, baseUrl: null, detail: status.detail ?? null };
+    } catch {
+      this.runtime = { phase: "stopped", baseUrl: null };
+    }
+    this.host.log(_engine === "colibri"
+      ? "Lokale Engine: Colibri (Pro / Low-VRAM). llama-server gestoppt."
+      : "Lokale Engine: llama-server (Standard). Colibri gestoppt.");
+  }
+
   /** Remembers which local model to install. A running task keeps the model it started with. */
   async setLocalModel(id: string): Promise<void> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) throw new InferenceRuntimeError("no_tool_model");
@@ -631,10 +657,17 @@ export class InferenceCoordinator {
     this.noteOllama();
     const runtime = await this.runtimeView();
     let byok: InferenceSnapshot["byok"] = { provider: null, hasKey: false, baseURL: "", model: "" };
+    let localEngine: LocalEngineId = "llama";
     try {
       const config = await this.host.publicConfig();
       byok = { provider: this.host.byokProvider(), hasKey: config.hasApiKey, baseURL: config.baseURL, model: config.model };
+      localEngine = config.localEngine === "colibri" ? "colibri" : "llama";
     } catch { /* config stays empty; the key is never part of this view */ }
+    const colibri = probeColibriStatus({
+      env: process.env,
+      platform: process.platform,
+      modelDir: null,
+    });
     return {
       mode: this.mode(),
       switchable: !this.gate.active,
@@ -655,6 +688,8 @@ export class InferenceCoordinator {
             ? withInferenceDetail("runtime_unhealthy", runtime.detail).message
             : null,
       },
+      localEngine,
+      colibri,
       activity: this.chatActivity,
       byok,
     };

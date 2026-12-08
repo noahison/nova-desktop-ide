@@ -20,4 +20,5 @@ export {
   mapApiResponse,
   normalizeCodeTree,
   normalizeInferenceSnapshot,
+  normalizePublicConfig,
 } from '@/services/normalize'

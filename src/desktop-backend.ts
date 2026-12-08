@@ -69,7 +69,23 @@ const monitor = new DesktopMonitor(async () => {
   workflowScheduler?.runIfDue(() => monitor.status().active);
   await pulse.runIfDue(() => monitor.status().active);
 }, configuredInterval, () => { if (process.connected) process.send?.({type:"desktop-monitor-status", status:monitor.status()}); });
-const server = createDesktopServer(token, { vault, desktopMonitor: monitor, pulseService: pulse, localRuntime: createProcessRuntimeController(), browserTransport: createProcessBrowserTransport(), prepareLocalRuntime: process.env.AUTOMATON_DESKTOP_SMOKE_TEST !== "1", onWorkflowSchedulerReady: scheduler => { workflowScheduler = scheduler; } });
+function readLocalEngine(): "llama" | "colibri" {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dataDir!, "desktop-config.json"), "utf8")) as { localEngine?: unknown };
+    return raw.localEngine === "colibri" ? "colibri" : "llama";
+  } catch {
+    return "llama";
+  }
+}
+const server = createDesktopServer(token, {
+  vault,
+  desktopMonitor: monitor,
+  pulseService: pulse,
+  localRuntime: createProcessRuntimeController(() => readLocalEngine()),
+  browserTransport: createProcessBrowserTransport(),
+  prepareLocalRuntime: process.env.AUTOMATON_DESKTOP_SMOKE_TEST !== "1",
+  onWorkflowSchedulerReady: scheduler => { workflowScheduler = scheduler; },
+});
 process.on("message", (message: unknown) => {
   if (message && typeof message === "object" && "type" in message && message.type === "desktop-monitor-set" && "active" in message && typeof message.active === "boolean") monitor.setActive(message.active);
 });

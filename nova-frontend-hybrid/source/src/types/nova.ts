@@ -56,6 +56,29 @@ export interface StatusResponse {
   webSearchActive?: boolean
 }
 
+/** Local inference engine id (llama.cpp vs optional Colibri). */
+export type LocalEngine = 'llama' | 'colibri'
+
+export type ColibriFit = 'fits' | 'tiered' | 'streaming' | 'too-large' | 'unknown'
+
+export interface ColibriPlan {
+  mode?: string | null
+  /** First detected GPU name, if any. */
+  gpu?: string | null
+  vramGb?: number | null
+  ramGb?: number | null
+  fit: ColibriFit
+  notes?: string[]
+}
+
+export interface ColibriInfo {
+  available: boolean
+  /** Missing runtime pieces, e.g. ["python", "glm.exe"]. */
+  runtimeMissing?: string[]
+  message?: string | null
+  plan?: ColibriPlan | null
+}
+
 export interface PublicConfig {
   hasApiKey: boolean
   maskedApiKey: string
@@ -69,6 +92,8 @@ export interface PublicConfig {
   allowUnknownModelPrices: boolean
   monthlyLimitUsd: number
   secretStorage: string
+  /** Active local engine; omit on older backends → treat as llama. */
+  localEngine?: LocalEngine
 }
 
 export interface ChatSummary {
@@ -167,9 +192,17 @@ export interface InferenceSnapshot {
   gpuPreference?: 'auto' | 'gpu' | 'off'
   setupChoice?: string
   runtimePhase?: string
+  /** Derived from sidecar health `engine: { missing, message }` — not the selection id. */
   engineMissing?: boolean
   engineMessage?: string | null
   modelPhase?: string | null
+  /**
+   * Selected local engine (`llama` | `colibri`), mirrors /config.localEngine.
+   * Do not confuse with raw desktop `engine: { missing, message }` sidecar health.
+   */
+  localEngine?: LocalEngine
+  /** Colibri probe/status — present so FE can show Pro readiness even while on llama. */
+  colibri?: ColibriInfo | null
   /** Live activity for chat working indicator (web_search / generating). */
   activity?: InferenceActivity | null
   byok?: {

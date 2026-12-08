@@ -718,16 +718,44 @@ export function sharedSidecar(deps?: LlamaSidecarDeps): LlamaSidecar {
 }
 
 export async function stopActiveSidecar(): Promise<void> {
+  try {
+    const { stopActiveColibriSidecar } = await import("./colibri-sidecar.js");
+    await stopActiveColibriSidecar();
+  } catch { /* optional */ }
   if (shared) await shared.stop();
 }
 
-export async function dispatchRuntimeRequest(operation: "start" | "stop" | "status" | "metrics" | "inspect", modelPath?: string, contextTokens?: number, gpuLayers?: number, vramBytes?: number | null): Promise<{ ok: boolean; result: SidecarStatus | { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } }> {
-  const sidecar = sharedSidecar();
+export async function dispatchRuntimeRequest(
+  operation: "start" | "stop" | "status" | "metrics" | "inspect",
+  modelPath?: string,
+  contextTokens?: number,
+  gpuLayers?: number,
+  vramBytes?: number | null,
+  engine: "llama" | "colibri" = "llama",
+): Promise<{ ok: boolean; result: SidecarStatus | { cpuPercent: number | null; rssBytes: number | null; vramBytes: number | null } }> {
+  // Lazy import keeps llama module load independent of Colibri when unused.
+  const { sharedColibriSidecar, stopActiveColibriSidecar } = await import("./colibri-sidecar.js");
   try {
+    if (operation === "stop") {
+      await stopActiveColibriSidecar();
+      const status = await sharedSidecar().stop();
+      return { ok: true, result: status };
+    }
+    if (engine === "colibri") {
+      // Never leave llama bound on the same loopback when switching.
+      await sharedSidecar().stop();
+      const colibri = sharedColibriSidecar();
+      if (operation === "metrics") return { ok: true, result: { cpuPercent: null, rssBytes: null, vramBytes: null } };
+      if (operation === "inspect") return { ok: true, result: colibri.inspect() };
+      if (operation === "status") return { ok: true, result: colibri.current() };
+      const status = await colibri.start(modelPath ?? "", contextTokens ?? 8192);
+      return { ok: status.phase === "ready", result: status };
+    }
+    await stopActiveColibriSidecar();
+    const sidecar = sharedSidecar();
     if (operation === "metrics") return { ok: true, result: await sidecar.metrics() };
     if (operation === "inspect") return { ok: true, result: sidecar.inspect() };
     if (operation === "status") return { ok: true, result: sidecar.current() };
-    if (operation === "stop") return { ok: true, result: await sidecar.stop() };
     const status = await sidecar.start(modelPath ?? "", contextTokens ?? 8192, gpuLayers, vramBytes);
     return { ok: status.phase === "ready", result: status };
   } catch {

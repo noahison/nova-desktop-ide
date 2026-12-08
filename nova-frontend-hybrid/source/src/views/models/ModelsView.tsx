@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { GumCard } from '@/components/ui/GumCard'
@@ -7,6 +8,7 @@ import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet, apiPost, runApi } from '@/lib/api'
 import { pickModelFile } from '@/lib/electron-bridge'
+import { isColibriRuntimeMissing } from '@/lib/local-engine'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { InferenceModel, InferenceSnapshot } from '@/types/nova'
@@ -26,7 +28,15 @@ function isInstalled(model: InferenceModel, snapshot: InferenceSnapshot | null):
 export function ModelsView() {
   const { t } = useTranslation()
   const { toast, toastError } = useToast()
-  const { inference, refreshInference, setView } = useAppStore()
+  const {
+    inference,
+    refreshInference,
+    setView,
+    localEngine,
+    setLocalEngine,
+    engineSwitchBusy,
+    engineSwitchError,
+  } = useAppStore()
   const [tab, setTab] = useState<ModelsTab>('library')
   const [snapshot, setSnapshot] = useState<InferenceSnapshot | null>(inference)
   const [query, setQuery] = useState('')
@@ -214,6 +224,19 @@ export function ModelsView() {
       <div className="min-h-0 flex-1 overflow-auto p-4">
         {tab === 'library' ? (
           <div className="mx-auto flex max-w-5xl flex-col gap-4">
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
+              <div className="mb-3 text-sm font-medium text-[var(--fg)]">{t('models.enginePicker')}</div>
+              <LocalEngineSwitcher
+                value={localEngine}
+                busy={engineSwitchBusy}
+                error={engineSwitchError}
+                colibri={snapshot?.colibri ?? inference?.colibri}
+                hardware={snapshot?.hardware ?? inference?.hardware}
+                onChange={(engine) => {
+                  void setLocalEngine(engine).then(() => void reload())
+                }}
+              />
+            </div>
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -323,9 +346,23 @@ export function ModelsView() {
         {tab === 'engine' ? (
           <div className="mx-auto max-w-xl space-y-4">
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
+              <div className="mb-3 text-sm font-medium text-[var(--fg)]">{t('models.enginePicker')}</div>
+              <LocalEngineSwitcher
+                value={localEngine}
+                busy={engineSwitchBusy}
+                error={engineSwitchError}
+                colibri={snapshot?.colibri ?? inference?.colibri}
+                hardware={snapshot?.hardware ?? inference?.hardware}
+                onChange={(engine) => {
+                  void setLocalEngine(engine).then(() => void reload())
+                }}
+              />
+            </div>
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <div className="text-sm">Status: {snapshot?.status ?? 'stopped'}</div>
               <div className="mt-1 text-xs text-[var(--muted)]">
-                Mode: {snapshot?.mode ?? 'local'} · Model: {selectedLabel}
+                Mode: {snapshot?.mode ?? 'local'} · Engine: {snapshot?.localEngine ?? localEngine} · Model:{' '}
+                {selectedLabel}
                 {snapshot?.runtimePhase ? ` · Runtime: ${snapshot.runtimePhase}` : ''}
               </div>
               {snapshot?.engineMissing ? (
@@ -335,14 +372,21 @@ export function ModelsView() {
                 <Button
                   variant="primary"
                   loading={busy === 'load'}
-                  disabled={!snapshot?.model || Boolean(busy && busy !== 'load')}
+                  disabled={
+                    !snapshot?.model ||
+                    Boolean(busy && busy !== 'load') ||
+                    (localEngine === 'colibri' && isColibriRuntimeMissing(snapshot?.colibri ?? inference?.colibri))
+                  }
                   onClick={() => snapshot?.model && void loadModel(String(snapshot.model))}
                 >
                   {t('models.load')}
                 </Button>
                 <Button
                   loading={busy === 'restart'}
-                  disabled={Boolean(busy) && busy !== 'restart'}
+                  disabled={
+                    (Boolean(busy) && busy !== 'restart') ||
+                    (localEngine === 'colibri' && isColibriRuntimeMissing(snapshot?.colibri ?? inference?.colibri))
+                  }
                   onClick={() => void restartEngine()}
                 >
                   {t('models.restart')}

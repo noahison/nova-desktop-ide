@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { Button } from '@/components/ui/Button'
 import { apiGet, apiPost, BACKEND_GAPS, isDemoApi, runApi } from '@/lib/api'
 import { useToast } from '@/lib/toast'
@@ -35,10 +36,17 @@ export function SettingsView() {
     setFontSize,
     harnessMode,
     setHarnessMode,
+    localEngine,
+    setLocalEngine,
+    engineSwitchBusy,
+    engineSwitchError,
+    inference,
+    refreshConfig,
   } = useAppStore()
   const [query, setQuery] = useState('')
   const [config, setConfig] = useState<PublicConfig | null>(null)
   const [ragEnabled, setRagEnabled] = useState(true)
+  const [demoColibriMissing, setDemoColibriMissing] = useState(false)
   const [terminalMode, setTerminalMode] = useState<'ask' | 'installs' | 'auto'>(() => {
     const stored = localStorage.getItem('nova.settings.terminalMode')
     return stored === 'ask' || stored === 'auto' || stored === 'installs' ? stored : 'installs'
@@ -64,6 +72,9 @@ export function SettingsView() {
           setTerminalMode(terminal as 'ask' | 'installs' | 'auto')
         }
         if (typeof extras.continueInterrupted === 'boolean') setContinueInterrupted(extras.continueInterrupted)
+        if (typeof extras.colibriRuntimeMissing === 'boolean') {
+          setDemoColibriMissing(extras.colibriRuntimeMissing)
+        }
       }
     })()
   }, [])
@@ -201,6 +212,43 @@ export function SettingsView() {
         ),
       },
       {
+        id: 'local-engine',
+        category: 'models' as const,
+        title: t('models.enginePicker'),
+        body: (
+          <div className="space-y-3">
+            <LocalEngineSwitcher
+              compact
+              value={localEngine}
+              busy={engineSwitchBusy}
+              error={engineSwitchError}
+              colibri={inference?.colibri}
+              hardware={inference?.hardware}
+              onChange={(engine) => {
+                void setLocalEngine(engine).then(async () => {
+                  const next = await refreshConfig()
+                  if (next) setConfig(next)
+                })
+              }}
+            />
+            {isDemoApi() ? (
+              <label className="inline-flex items-center gap-2 text-sm text-[var(--muted-strong)]">
+                <input
+                  type="checkbox"
+                  checked={demoColibriMissing}
+                  onChange={(event) => {
+                    const enabled = event.target.checked
+                    setDemoColibriMissing(enabled)
+                    persistExtra({ colibriRuntimeMissing: enabled })
+                  }}
+                />
+                {t('models.demoColibriMissing')}
+              </label>
+            ) : null}
+          </div>
+        ),
+      },
+      {
         id: 'models-config',
         category: 'models' as const,
         title: 'Cloud pricing / keys',
@@ -208,6 +256,7 @@ export function SettingsView() {
           <div className="space-y-2 text-sm text-[var(--muted)]">
             <div>Model: {config?.model || '—'}</div>
             <div>Key: {config?.maskedApiKey || config?.keySource}</div>
+            <div>Engine: {config?.localEngine || localEngine}</div>
             <Button
               onClick={() =>
                 void runApi(
@@ -333,16 +382,23 @@ export function SettingsView() {
     compact,
     config,
     continueInterrupted,
+    demoColibriMissing,
+    engineSwitchBusy,
+    engineSwitchError,
     fontSize,
     harnessMode,
+    inference,
     labels,
+    localEngine,
     locale,
     magneticHover,
     query,
     ragEnabled,
+    refreshConfig,
     setCompact,
     setFontSize,
     setHarnessMode,
+    setLocalEngine,
     setLocale,
     setMagneticHover,
     setTheme,
@@ -350,6 +406,7 @@ export function SettingsView() {
     t,
     terminalMode,
     theme,
+    toastError,
   ])
 
   return (

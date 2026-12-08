@@ -4,6 +4,7 @@ import { isDevToolsToggle } from "./devtools.js";
 import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
 import { sendToBackend, startBackend } from "./backend-process.js";
 import { stopActiveBrowser } from "./browser-session.js";
+import { configureColibriPaths } from "./colibri-sidecar.js";
 import { configureLlamaPaths, stopActiveSidecar } from "./llama-sidecar.js";
 import { startWindowsKeyWatch } from "./dictation-keys.js";
 import { DICTATION_ACCELERATOR, dictationCopy, DictationHotkey } from "./dictation-hotkey.js";
@@ -239,6 +240,7 @@ async function launchBackend(): Promise<number> {
   const buildId = resolveDesktopBuildId(appRoot);
   process.env.NOVA_BUILD_ID = buildId;
   configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
+  configureColibriPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot });
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
   const { child, ready } = startBackend({ appRoot, userData: app.getPath("userData"), token, whisperDir, smokeTest, storage: vaultStorage }, {

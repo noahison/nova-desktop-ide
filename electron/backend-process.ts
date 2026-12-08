@@ -76,7 +76,7 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
           return;
         }
         case "runtime-request":
-          void dispatchRuntimeRequest(message.operation, message.modelPath, message.contextTokens, message.gpuLayers, message.vramBytes).then((outcome) => {
+          void dispatchRuntimeRequest(message.operation, message.modelPath, message.contextTokens, message.gpuLayers, message.vramBytes, message.engine ?? "llama").then((outcome) => {
             sendToBackend(child, { type: "runtime-response", id: message.id, ok: outcome.ok, result: outcome.result });
           });
           return;

@@ -1,0 +1,7 @@
+Colibri (colibrì)
+Copyright contributors to https://github.com/uv-genai/colibri
+Licensed under the Apache License, Version 2.0. See LICENSE in this directory.
+
+Vendored from commit 5e7d6ecb85b8b815fa9be1c6d5b5b6f6bbff6ad9.
+This Nova Desktop IDE tree ships selected Python helpers and the coli CLI wrapper only.
+No model weights, test binaries, or temporary archives are included.

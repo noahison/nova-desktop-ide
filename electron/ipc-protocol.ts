@@ -8,7 +8,7 @@ export type BackendMessage =
   | { type: "desktop-monitor-status"; active: boolean }
   | { type: "desktop-notification"; message: string }
   | { type: "vault-request"; id: string; operation: unknown; value: unknown }
-  | { type: "runtime-request"; id: string; operation: "start" | "stop" | "status" | "metrics" | "inspect"; modelPath?: string; contextTokens?: number; gpuLayers?: number; vramBytes?: number }
+  | { type: "runtime-request"; id: string; operation: "start" | "stop" | "status" | "metrics" | "inspect"; modelPath?: string; contextTokens?: number; gpuLayers?: number; vramBytes?: number; engine?: "llama" | "colibri" }
   | { type: "browser-request"; id: string; operation: "navigate" | "collect" | "highlight" | "click" | "type" | "scroll" | "extract" | "close"; url?: string; script?: string; uid?: string; text?: string; direction?: "up" | "down" };
 
 export type MainMessage =
@@ -105,7 +105,12 @@ export function parseBackendMessage(value: unknown): BackendMessage | null {
         if (typeof message.vramBytes !== "number" || !Number.isInteger(message.vramBytes) || message.vramBytes <= 0 || message.vramBytes > 1024 ** 4) return null;
         vramBytes = message.vramBytes;
       }
-      return { type: "runtime-request", id: message.id, operation, modelPath, contextTokens, ...(gpuLayers !== undefined ? { gpuLayers } : {}), ...(vramBytes !== undefined ? { vramBytes } : {}) };
+      let engine: "llama" | "colibri" | undefined;
+      if (message.engine !== undefined) {
+        if (message.engine !== "llama" && message.engine !== "colibri") return null;
+        engine = message.engine;
+      }
+      return { type: "runtime-request", id: message.id, operation, modelPath, contextTokens, ...(gpuLayers !== undefined ? { gpuLayers } : {}), ...(vramBytes !== undefined ? { vramBytes } : {}), ...(engine !== undefined ? { engine } : {}) };
     }
     case "browser-request":
       return parseBrowserRequest(message);

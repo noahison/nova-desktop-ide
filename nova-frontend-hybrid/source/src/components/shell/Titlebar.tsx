@@ -1,6 +1,7 @@
 import { Bot, FolderOpen, Minus, Search, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
+import { MagnetButton } from '@/components/ui/MagnetButton'
 import { pickDirectory, tryOpenAgentsWindow, tryWindowControl } from '@/lib/electron-bridge'
 import { apiPost, runApi } from '@/lib/api'
 import { getNovaBuildId } from '@/lib/build-id'
@@ -47,8 +48,7 @@ export function Titlebar() {
         </div>
       </div>
 
-      <button
-        type="button"
+      <MagnetButton
         title={workspaceRoot ?? t('titlebar.noProject')}
         onClick={() => void openFolder()}
         className="app-region-no-drag inline-flex max-w-[220px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--elevated)] px-2 py-1 text-xs text-[var(--muted)] transition hover:text-[var(--fg)]"
@@ -58,17 +58,16 @@ export function Titlebar() {
         {workspaceRoot ? (
           <span className="hidden truncate text-[10px] opacity-60 lg:inline">{shortenPath(workspaceRoot, 28)}</span>
         ) : null}
-      </button>
+      </MagnetButton>
 
-      <button
-        type="button"
+      <MagnetButton
         onClick={() => setCommandOpen(true)}
         className="app-region-no-drag ml-1 hidden items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)]/60 px-3 py-1.5 text-xs text-[var(--muted)] transition hover:border-white/15 hover:text-[var(--fg)] sm:inline-flex"
       >
         <Search className="h-3.5 w-3.5" />
         <span>{t('titlebar.command')}</span>
         <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px]">Ctrl+K</kbd>
-      </button>
+      </MagnetButton>
 
       <div className="flex-1" />
 
@@ -88,15 +87,14 @@ export function Titlebar() {
         {apiMode === 'demo' ? t('app.demoBanner') : t('app.connectedBanner')}
       </span>
 
-      <button
-        type="button"
+      <MagnetButton
         onClick={() => setView('models')}
         className="app-region-no-drag inline-flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--elevated)] px-2 py-1 text-xs"
       >
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
         <span className="max-w-[140px] truncate font-medium">{modelLabel}</span>
         <span className="text-[var(--muted)]">{hardware}</span>
-      </button>
+      </MagnetButton>
 
       <Button
         className="app-region-no-drag h-7 px-2"
@@ -110,15 +108,15 @@ export function Titlebar() {
       </Button>
 
       <div className="app-region-no-drag ml-1 flex items-center">
-        <button type="button" className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--elevated)]" onClick={() => windowAction('minimize')} aria-label="Minimize">
+        <MagnetButton className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--elevated)]" onClick={() => windowAction('minimize')} aria-label="Minimize">
           <Minus className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--elevated)]" onClick={() => windowAction('maximize')} aria-label="Maximize">
+        </MagnetButton>
+        <MagnetButton className="rounded p-1.5 text-[var(--muted)] hover:bg-[var(--elevated)]" onClick={() => windowAction('maximize')} aria-label="Maximize">
           <Square className="h-3 w-3" />
-        </button>
-        <button type="button" className="rounded p-1.5 text-[var(--muted)] hover:bg-red-500/20 hover:text-red-300" onClick={() => windowAction('close')} aria-label="Close">
+        </MagnetButton>
+        <MagnetButton className="rounded p-1.5 text-[var(--muted)] hover:bg-red-500/20 hover:text-red-300" onClick={() => windowAction('close')} aria-label="Close">
           <X className="h-3.5 w-3.5" />
-        </button>
+        </MagnetButton>
       </div>
     </header>
   )

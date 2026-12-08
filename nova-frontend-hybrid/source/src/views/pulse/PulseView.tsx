@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/Button'
+import { GumCard } from '@/components/ui/GumCard'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet, apiPost, runApi } from '@/lib/api'
@@ -101,9 +102,8 @@ export function PulseView() {
                 <div className="mb-2 text-xs text-[var(--muted)]">Topics</div>
                 <div className="flex flex-wrap gap-2">
                   {TOPICS.map((topic) => (
-                    <button
+                    <GumCard
                       key={topic.id}
-                      type="button"
                       onClick={() => toggleTopic(topic.id)}
                       className={`rounded-md border px-2.5 py-1 text-xs ${
                         topics.includes(topic.id)
@@ -112,7 +112,7 @@ export function PulseView() {
                       }`}
                     >
                       {topic.label}
-                    </button>
+                    </GumCard>
                   ))}
                 </div>
               </div>

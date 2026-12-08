@@ -1,5 +1,11 @@
+import {
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type Ref,
+} from 'react'
 import { cn } from '@/lib/cn'
-import { useAppStore } from '@/stores/app-store'
+import { useSubtleMagnetHover } from '@/components/ui/useSubtleMagnetHover'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle'
 
@@ -16,31 +22,48 @@ const styles: Record<Variant, string> = {
 export function Button({
   variant = 'subtle',
   className,
-  magnetic,
+  magnetic: _magnetic,
   loading,
   children,
   disabled,
+  style,
+  onMouseMove,
+  onMouseLeave,
+  type,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant
+  /** @deprecated Subtle magnet is always on for enabled buttons. */
   magnetic?: boolean
   loading?: boolean
 }) {
-  const { magneticHover } = useAppStore()
+  const isDisabled = Boolean(disabled || loading)
+  const magnet = useSubtleMagnetHover({ disabled: isDisabled })
+
   return (
     <button
-      type="button"
+      {...props}
+      ref={magnet.ref as Ref<HTMLButtonElement>}
+      type={type ?? 'button'}
       className={cn(
-        'inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium transition-all duration-150 disabled:cursor-not-allowed',
+        magnet.className,
+        'inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed',
         variant !== 'primary' && 'disabled:opacity-40',
         styles[variant],
-        (magnetic ?? magneticHover) && variant === 'primary' ? 'magnetic-hover' : null,
         className,
       )}
+      style={{ ...magnet.style, ...style } as CSSProperties}
       data-variant={variant}
       data-loading={loading ? 'true' : undefined}
-      disabled={disabled || loading}
-      {...props}
+      disabled={isDisabled}
+      onMouseMove={(event: ReactMouseEvent<HTMLButtonElement>) => {
+        magnet.onMouseMove(event)
+        onMouseMove?.(event)
+      }}
+      onMouseLeave={(event: ReactMouseEvent<HTMLButtonElement>) => {
+        magnet.onMouseLeave()
+        onMouseLeave?.(event)
+      }}
     >
       {loading ? (
         <span

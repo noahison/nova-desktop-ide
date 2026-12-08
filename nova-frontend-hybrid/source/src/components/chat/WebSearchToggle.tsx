@@ -1,6 +1,8 @@
 import { Globe } from 'lucide-react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { InfoPopover } from '@/components/ui/InfoPopover'
+import { useSubtleMagnetHover } from '@/components/ui/useSubtleMagnetHover'
 import { cn } from '@/lib/cn'
 
 interface WebSearchToggleProps {
@@ -22,6 +24,7 @@ export function WebSearchToggle({
   compact = false,
 }: WebSearchToggleProps) {
   const { t } = useTranslation()
+  const magnet = useSubtleMagnetHover()
 
   return (
     <div className={cn('inline-flex items-center gap-1', className)}>
@@ -32,6 +35,7 @@ export function WebSearchToggle({
         aria-label={t('chat.web')}
         title={t('chat.webInfo')}
         data-testid={testId}
+        ref={magnet.ref as Ref<HTMLButtonElement>}
         onClick={() => onChange(!enabled)}
         onKeyDown={(event) => {
           if (event.key === ' ' || event.key === 'Enter') {
@@ -40,12 +44,16 @@ export function WebSearchToggle({
           }
         }}
         className={cn(
+          magnet.className,
           'inline-flex items-center gap-1.5 rounded-md border text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
           compact ? 'px-2 py-1.5' : 'px-2 py-1',
           enabled
             ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--fg)]'
             : 'border-[var(--border)] bg-transparent text-[var(--muted)] hover:text-[var(--fg)]',
         )}
+        style={magnet.style as CSSProperties}
+        onMouseMove={(event: ReactMouseEvent<HTMLButtonElement>) => magnet.onMouseMove(event)}
+        onMouseLeave={() => magnet.onMouseLeave()}
       >
         <Globe className="h-3.5 w-3.5" aria-hidden="true" />
         <span>{t('chat.web')}</span>

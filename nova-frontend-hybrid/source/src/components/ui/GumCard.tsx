@@ -7,13 +7,13 @@ import {
   type Ref,
 } from 'react'
 import { cn } from '@/lib/cn'
-import { useGumHover } from '@/components/ui/useGumHover'
+import { useSubtleMagnetHover } from '@/components/ui/useSubtleMagnetHover'
 
 type Common = {
-  amplitude?: number
-  tilt?: number
   children?: ReactNode
   className?: string
+  /** Disable magnet follow (also auto when button disabled). */
+  magnetDisabled?: boolean
 }
 
 type GumButtonProps = Common &
@@ -29,31 +29,39 @@ type GumDivProps = Common &
 export type GumCardProps = GumButtonProps | GumDivProps
 
 /**
- * Interactive selection card with a soft spring / "gum" follow toward the pointer.
+ * Interactive surface with size-aware subtle magnet hover.
  * Use `as="div"` when the card wraps nested buttons (e.g. model option cards).
  */
 export function GumCard(props: GumCardProps) {
-  const amplitude = props.amplitude ?? 5
-  const tilt = props.tilt ?? 2.5
   const as = props.as ?? 'button'
-  const disabled = as === 'button' ? Boolean((props as GumButtonProps).disabled) : false
-  const gum = useGumHover({ amplitude, tilt, disabled })
+  const magnetDisabled =
+    Boolean(props.magnetDisabled) ||
+    (as === 'button' ? Boolean((props as GumButtonProps).disabled) : false)
+  const magnet = useSubtleMagnetHover({ disabled: magnetDisabled })
 
   if (as === 'div') {
-    const { amplitude: _a, tilt: _t, as: _as, className, children, style, onMouseMove, onMouseLeave, ...rest } =
-      props as GumDivProps
+    const {
+      magnetDisabled: _m,
+      as: _as,
+      className,
+      children,
+      style,
+      onMouseMove,
+      onMouseLeave,
+      ...rest
+    } = props as GumDivProps
     return (
       <div
         {...rest}
-        ref={gum.ref as Ref<HTMLDivElement>}
-        className={cn(gum.className, className)}
-        style={{ ...gum.style, ...style } as CSSProperties}
+        ref={magnet.ref as Ref<HTMLDivElement>}
+        className={cn(magnet.className, className)}
+        style={{ ...magnet.style, ...style } as CSSProperties}
         onMouseMove={(event: ReactMouseEvent<HTMLDivElement>) => {
-          gum.onMouseMove(event)
+          magnet.onMouseMove(event)
           onMouseMove?.(event)
         }}
         onMouseLeave={(event: ReactMouseEvent<HTMLDivElement>) => {
-          gum.onMouseLeave()
+          magnet.onMouseLeave()
           onMouseLeave?.(event)
         }}
       >
@@ -63,8 +71,7 @@ export function GumCard(props: GumCardProps) {
   }
 
   const {
-    amplitude: _a,
-    tilt: _t,
+    magnetDisabled: _m,
     as: _as,
     className,
     children,
@@ -77,16 +84,16 @@ export function GumCard(props: GumCardProps) {
   return (
     <button
       {...rest}
-      ref={gum.ref as Ref<HTMLButtonElement>}
+      ref={magnet.ref as Ref<HTMLButtonElement>}
       type={type ?? 'button'}
-      className={cn(gum.className, className)}
-      style={{ ...gum.style, ...style } as CSSProperties}
+      className={cn(magnet.className, className)}
+      style={{ ...magnet.style, ...style } as CSSProperties}
       onMouseMove={(event: ReactMouseEvent<HTMLButtonElement>) => {
-        gum.onMouseMove(event)
+        magnet.onMouseMove(event)
         onMouseMove?.(event)
       }}
       onMouseLeave={(event: ReactMouseEvent<HTMLButtonElement>) => {
-        gum.onMouseLeave()
+        magnet.onMouseLeave()
         onMouseLeave?.(event)
       }}
     >

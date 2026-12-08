@@ -8,18 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `5cde9257526d2fb8f92165df751147a623ac02c5` |
-| Prior vendored | `84c2298` → … → `042ffa6` |
-| Why `5cde925` | Colibri panel: `plan.hardware`, `tierMode`, `estimatedTokPerSec`, budgets |
-| Handoff | Project store `internal/hybrid-5cde925/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| **Artifact SHA** | `9c1a050c4f897a15664449d3842110518725034f` |
+| Prior vendored | `84c2298` → … → `5cde925` |
+| Why `9c1a050` | Size-aware subtle magnet hover on cards/buttons/tabs/nav |
+| Handoff | Project store `internal/hybrid-9c1a050/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
 | FE notes | `internal/colibri-contract.md` (JustVugg@3f367b9); selection = `localEngine`, sidecar health stays `engine: { missing, message }` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `5cde925` (`index.html`, `assets/index-MUZx255N.js`, `assets/style-Bp2MT3WQ.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `5cde925` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `9c1a050` (`index.html`, `assets/index-DxEkRUGW.js`, `assets/style-BzqwpIag.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `9c1a050` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

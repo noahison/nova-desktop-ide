@@ -1,5 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-commit: 5cde9257526d2fb8f92165df751147a623ac02c5
-handoff: hybrid-5cde925
-prior: 042ffa6
+commit: 9c1a050c4f897a15664449d3842110518725034f
+handoff: hybrid-9c1a050
+prior: 5cde925
+note: size-aware subtle magnet hover

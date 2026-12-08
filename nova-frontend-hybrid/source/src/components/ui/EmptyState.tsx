@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 
 export function EmptyState({
@@ -12,17 +13,22 @@ export function EmptyState({
   className?: string
 }) {
   return (
-    <div className={cn('flex h-full min-h-48 flex-col items-center justify-center gap-4 px-6 text-center fade-in', className)}>
-      <p className="max-w-md text-sm leading-relaxed text-[var(--muted)] whitespace-normal break-words">
+    <div
+      className={cn(
+        'flex h-full min-h-48 flex-col items-center justify-center gap-4 px-6 text-center fade-in',
+        className,
+      )}
+    >
+      <p className="max-w-md whitespace-normal break-words text-sm leading-relaxed text-[var(--muted)]">
         {title}
       </p>
-      <button
-        type="button"
+      <Button
+        variant="subtle"
         onClick={onAction}
-        className="magnetic-hover rounded-md border border-[var(--border)] bg-[var(--accent-soft)] px-4 py-2 text-sm font-medium text-[var(--fg)] transition-colors hover:border-[var(--accent)]"
+        className="border-[var(--border)] bg-[var(--accent-soft)] hover:border-[var(--accent)]"
       >
         {actionLabel}
-      </button>
+      </Button>
     </div>
   )
 }

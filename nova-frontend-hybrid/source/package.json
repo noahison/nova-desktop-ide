@@ -9,7 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
-    "test": "node --experimental-strip-types --import ./scripts/register-alias.mjs --test scripts/unit-design.test.mjs scripts/unit-adapter.test.mjs scripts/unit-chat-phases.test.mjs scripts/unit-web-chat.test.mjs scripts/unit-chat-sources.test.mjs scripts/unit-local-engine.test.mjs",
+    "test": "node --experimental-strip-types --import ./scripts/register-alias.mjs --test scripts/unit-design.test.mjs scripts/unit-adapter.test.mjs scripts/unit-chat-phases.test.mjs scripts/unit-web-chat.test.mjs scripts/unit-chat-sources.test.mjs scripts/unit-local-engine.test.mjs scripts/unit-subtle-magnet.test.mjs",
     "audit:demo": "node scripts/demo-audit.mjs",
     "check:design": "node --experimental-strip-types scripts/responsive-design-check.mjs",
     "screenshots:hybrid": "node scripts/capture-hybrid-screenshots.mjs",

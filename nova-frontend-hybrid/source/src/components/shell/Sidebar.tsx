@@ -10,7 +10,9 @@ import {
   Settings,
   TerminalSquare,
 } from 'lucide-react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSubtleMagnetHover } from '@/components/ui/useSubtleMagnetHover'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/stores/app-store'
 import type { AppView } from '@/types/nova'
@@ -29,6 +31,7 @@ const items: { id: AppView; icon: typeof LayoutDashboard; key: string }[] = [
 export function Sidebar() {
   const { t } = useTranslation()
   const { view, setView, sidebarCollapsed, toggleSidebarCollapsed, narrowViewport } = useAppStore()
+  const toggleMagnet = useSubtleMagnetHover()
 
   return (
     <nav
@@ -45,8 +48,15 @@ export function Sidebar() {
         )}
         <button
           type="button"
+          ref={toggleMagnet.ref as Ref<HTMLButtonElement>}
           onClick={toggleSidebarCollapsed}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition duration-150 hover:bg-[var(--elevated)] hover:text-[var(--fg)]"
+          className={cn(
+            toggleMagnet.className,
+            'inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition duration-150 hover:bg-[var(--elevated)] hover:text-[var(--fg)]',
+          )}
+          style={toggleMagnet.style as CSSProperties}
+          onMouseMove={(event: ReactMouseEvent<HTMLButtonElement>) => toggleMagnet.onMouseMove(event)}
+          onMouseLeave={() => toggleMagnet.onMouseLeave()}
           aria-label={sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
           title={sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
           data-testid="sidebar-toggle"
@@ -55,30 +65,57 @@ export function Sidebar() {
         </button>
       </div>
       <div className="flex flex-1 flex-col gap-1 p-2">
-        {items.map((item) => {
-          const Icon = item.icon
-          const active = view === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setView(item.id)}
-              className={cn(
-                'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150',
-                active
-                  ? 'bg-[var(--accent-soft)] text-[var(--fg)] ring-1 ring-[var(--accent)]/35'
-                  : 'text-[var(--muted-strong)] hover:bg-[var(--elevated)] hover:text-[var(--fg)]',
-                sidebarCollapsed && 'justify-center px-2',
-              )}
-              title={t(item.key)}
-              aria-current={active ? 'page' : undefined}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed ? <span className="truncate">{t(item.key)}</span> : null}
-            </button>
-          )
-        })}
+        {items.map((item) => (
+          <SidebarNavItem
+            key={item.id}
+            item={item}
+            active={view === item.id}
+            collapsed={sidebarCollapsed}
+            label={t(item.key)}
+            onSelect={() => setView(item.id)}
+          />
+        ))}
       </div>
     </nav>
+  )
+}
+
+function SidebarNavItem({
+  item,
+  active,
+  collapsed,
+  label,
+  onSelect,
+}: {
+  item: (typeof items)[number]
+  active: boolean
+  collapsed: boolean
+  label: string
+  onSelect: () => void
+}) {
+  const Icon = item.icon
+  const magnet = useSubtleMagnetHover()
+  return (
+    <button
+      type="button"
+      ref={magnet.ref as Ref<HTMLButtonElement>}
+      onClick={onSelect}
+      className={cn(
+        magnet.className,
+        'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150',
+        active
+          ? 'bg-[var(--accent-soft)] text-[var(--fg)] ring-1 ring-[var(--accent)]/35'
+          : 'text-[var(--muted-strong)] hover:bg-[var(--elevated)] hover:text-[var(--fg)]',
+        collapsed && 'justify-center px-2',
+      )}
+      style={magnet.style as CSSProperties}
+      onMouseMove={(event: ReactMouseEvent<HTMLButtonElement>) => magnet.onMouseMove(event)}
+      onMouseLeave={() => magnet.onMouseLeave()}
+      title={label}
+      aria-current={active ? 'page' : undefined}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      {!collapsed ? <span className="truncate">{label}</span> : null}
+    </button>
   )
 }

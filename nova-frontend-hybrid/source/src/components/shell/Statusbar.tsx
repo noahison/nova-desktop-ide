@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { MagnetButton } from '@/components/ui/MagnetButton'
 import { apiGet } from '@/lib/api'
 import { useAppStore } from '@/stores/app-store'
 import type { GitSnapshot } from '@/types/nova'
@@ -26,22 +27,22 @@ export function Statusbar() {
 
   return (
     <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-[var(--border)] bg-[var(--panel)] px-3 font-mono text-[11px] text-[var(--muted)]">
-      <button type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('code')}>
+      <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('code')}>
         {t('footer.branch')}: <span className="text-[var(--fg)]">{branch}</span>
-      </button>
-      <button type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('code')}>
+      </MagnetButton>
+      <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('code')}>
         {t('footer.changes')}: <span className="text-[var(--fg)]">{changes}</span>
-      </button>
-      <button type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('settings')}>
+      </MagnetButton>
+      <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('settings')}>
         {t('footer.errors')}: <span className="text-[var(--fg)]">{status?.budgetState === 'exhausted' ? 1 : 0}</span>
-      </button>
-      <button type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('chat')}>
+      </MagnetButton>
+      <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('chat')}>
         {t('footer.harness')}: <span className="text-[var(--fg)]">{harnessMode}</span>
-      </button>
+      </MagnetButton>
       <div className="flex-1" />
-      <button type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('models')}>
+      <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('models')}>
         {model} · {t('footer.hardware')}: {hardware}
-      </button>
+      </MagnetButton>
     </footer>
   )
 }

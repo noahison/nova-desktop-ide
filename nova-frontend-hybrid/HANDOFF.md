@@ -3,31 +3,30 @@ cursor:
   subagentId: "bc-0fce24ff-aa96-5e9b-bcbc-4569f02c9384"
 ---
 
-# Handoff: Colibri panel hardware / tierMode / tok/s
+# Handoff: Size-aware subtle magnet hover
 
 ## SHA
 
 | | |
 | --- | --- |
-| **Artifacts** | `5cde9257526d2fb8f92165df751147a623ac02c5` (`v2-hybrid`) |
-| Short | `5cde925` |
-| Folder | `hybrid-5cde925` |
-| Prior | `042ffa6` |
-| Contract | `internal/colibri-contract.md` (JustVugg additive fields) |
+| **Artifacts** | `9c1a050c4f897a15664449d3842110518725034f` (`v2-hybrid`) |
+| Short | `9c1a050` |
+| Folder | `hybrid-9c1a050` |
+| Prior | `5cde925` |
 | Node | **v22.23.5** |
 | PR | none (branch only; `main` untouched) |
 
 ## What changed
 
-1. **Additive plan fields** — `plan.hardware` `{ cpu, gpu, gpuBackend, ramGb, ramFreeGb, vramGb, diskFreeGb }`, `plan.tierMode` (`gpu|hybrid|ram|ssd|unavailable|unknown`), `plan.estimatedTokPerSec`; `fit` still coarse; budgets `vramGb`/`ramGb` + `notes` kept. All optional/defensive.
-2. **Panel (Models + Settings via shared switcher)** — hardware summary, DE tier labels (GPU / Hybrid GPU+RAM / RAM / SSD-Streaming), fit badge, tok/s, free RAM/VRAM/disk, notes, runtime-missing.
-3. **Mock** — model catalog drives tiers `gpu` / `hybrid` / `ram` / `ssd` / `unavailable`; demo missing-runtime still uses `colibri.exe`.
+1. **Shared utility** — `computeMagnetMaxOffset` + `useSubtleMagnetHover`: size from `getBoundingClientRect()`, small (<220w or <56h) → 1.5–2.5 px; medium cards → ≤1% width/height, capped at 4 px. Transform-only, leave snap `cubic-bezier(0.22, 1, 0.36, 1)`, `prefers-reduced-motion` → no move. Disabled = no effect.
+2. **Applied to** — GumCard (engine/model/dashboard/spend/settings/pulse chips), Button (all CTAs), Tabs, Sidebar nav + toggle, WebSearchToggle, MagnetButton (titlebar/statusbar), EmptyState CTA.
+3. **Cursor** — existing global `cursor: pointer` on interactive controls kept.
 
 ## Build
 
 ```bash
 npm ci
-VITE_NOVA_BUILD_ID=5cde925 npm run build
+VITE_NOVA_BUILD_ID=9c1a050 npm run build
 ```
 
 Prefer `window.__NOVA_BUILD_ID__`.
@@ -35,15 +34,15 @@ Prefer `window.__NOVA_BUILD_ID__`.
 ## Dist files
 
 ```
-assets/index-MUZx255N.js
-assets/style-Bp2MT3WQ.css
+assets/index-DxEkRUGW.js
+assets/style-BzqwpIag.css
 favicon.svg
 index.html
 ```
 
 ## Verify
 
-- typecheck / test (62) / build / audit:demo / file:// / e2e-blackscreen green
+- typecheck / test (69) / build / audit:demo / file:// / e2e-blackscreen green
 
 ## Artifacts
 

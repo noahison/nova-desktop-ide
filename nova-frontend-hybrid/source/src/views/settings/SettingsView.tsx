@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { Button } from '@/components/ui/Button'
+import { GumCard } from '@/components/ui/GumCard'
 import { apiGet, apiPost, BACKEND_GAPS, isDemoApi, runApi } from '@/lib/api'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
@@ -422,9 +423,8 @@ export function SettingsView() {
         </div>
         <div className="flex-1 overflow-auto p-2">
           {CATEGORIES.map((category) => (
-            <button
+            <GumCard
               key={category}
-              type="button"
               onClick={() => {
                 setQuery('')
                 setSettingsCategory(category)
@@ -436,7 +436,7 @@ export function SettingsView() {
               }`}
             >
               {labels[category]}
-            </button>
+            </GumCard>
           ))}
         </div>
       </aside>

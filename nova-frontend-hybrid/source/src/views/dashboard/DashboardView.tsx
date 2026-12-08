@@ -332,8 +332,7 @@ export function DashboardView() {
             </div>
             <p className="text-meta mt-1">{t('dashboard.localEstimate')}</p>
             <div className="mt-4 space-y-3">
-              <button
-                type="button"
+              <GumCard
                 onClick={() => setView('settings')}
                 className="flex w-full items-baseline justify-between gap-3 rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2.5 text-left transition duration-150 hover:border-white/20"
               >
@@ -343,9 +342,8 @@ export function DashboardView() {
                 <span className="text-base font-semibold text-[var(--fg)]">
                   ${(status?.dailyEstimatedUsd ?? 0).toFixed(2)}
                 </span>
-              </button>
-              <button
-                type="button"
+              </GumCard>
+              <GumCard
                 onClick={() => setView('settings')}
                 className="flex w-full items-baseline justify-between gap-3 rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2.5 text-left transition duration-150 hover:border-white/20"
               >
@@ -357,7 +355,7 @@ export function DashboardView() {
                     ? `$${(status?.monthlyEstimatedUsd ?? 0).toFixed(2)}`
                     : t('dashboard.noBilling')}
                 </span>
-              </button>
+              </GumCard>
               <div className="text-meta">
                 {t('dashboard.budget')}: {budgetKey ? t(budgetKey) : status?.budgetState ?? t('status.ok')}
               </div>

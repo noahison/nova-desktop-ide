@@ -180,7 +180,16 @@
         "from": "resources/colibri",
         "to": "colibri",
         "filter": [
-          "**/*"
+          "LICENSE",
+          "NOTICE",
+          "SOURCE.txt",
+          "coli",
+          "*.py",
+          "shaders/**/*",
+          "win32-x64/**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/BUILD-STATUS.txt"
         ]
       }
     ],

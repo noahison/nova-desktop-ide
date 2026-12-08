@@ -13,6 +13,7 @@ import {
   colibriResourceRoots,
   tierModeToFit,
   missingEngineLabel,
+  isPackagedRuntime,
 } from "../infrastructure/inference/colibri-status.js";
 
 const dirs: string[] = [];
@@ -113,17 +114,53 @@ describe("colibri local engine", () => {
 
   it("resolves packaged Windows runtime under resources/colibri", () => {
     const fake = tempDir();
-    const win = path.join(fake, "win32-x64");
+    const resourcesPath = path.join(fake, "resources");
+    const colibri = path.join(resourcesPath, "colibri");
+    const win = path.join(colibri, "win32-x64");
     fs.mkdirSync(win, { recursive: true });
-    fs.writeFileSync(path.join(fake, "openai_server.py"), "# stub\n");
-    fs.writeFileSync(path.join(fake, "resource_plan.py"), "# stub\n");
+    fs.writeFileSync(path.join(colibri, "openai_server.py"), "# stub\n");
+    fs.writeFileSync(path.join(colibri, "resource_plan.py"), "# stub\n");
+    fs.writeFileSync(path.join(colibri, "setup_hw.py"), "# stub\n");
     // MZ header + padding to pass PE size check
     const pe = Buffer.alloc(8192, 0);
     pe[0] = 0x4d; pe[1] = 0x5a;
     fs.writeFileSync(path.join(win, "colibri.exe"), pe);
-    expect(resolveColibriEngineBinary(fake, "win32", "x64")).toBe(path.join(win, "colibri.exe"));
-    const roots = colibriResourceRoots({ isPackaged: true, resourcesPath: path.dirname(fake), appRoot: fake });
-    expect(roots.some((r) => r.includes("colibri"))).toBe(true);
+    expect(resolveColibriEngineBinary(colibri, "win32", "x64")).toBe(path.join(win, "colibri.exe"));
+    const roots = colibriResourceRoots({ isPackaged: true, resourcesPath, appRoot: path.join(fake, "app.asar") });
+    expect(roots).toEqual([path.resolve(colibri)]);
+    expect(isPackagedRuntime({ NOVA_IS_PACKAGED: "1" })).toBe(true);
+  });
+
+  it("uses NOVA_RESOURCES_PATH when packaged (backend fork has no Electron APIs)", () => {
+    const fake = tempDir();
+    const resourcesPath = path.join(fake, "install", "resources");
+    const colibri = path.join(resourcesPath, "colibri");
+    fs.mkdirSync(colibri, { recursive: true });
+    for (const name of ["openai_server.py", "resource_plan.py", "setup_hw.py", "model_fit.py"]) {
+      fs.writeFileSync(path.join(colibri, name), "# stub\n");
+    }
+    const status = probeColibriStatus({
+      env: { ...process.env, NOVA_IS_PACKAGED: "1", NOVA_RESOURCES_PATH: resourcesPath, PATH: "" },
+      platform: "win32",
+      arch: "x64",
+    });
+    // Scripts found; binary still missing → available false with colibri.exe listed.
+    expect(status.runtimeMissing).toEqual(expect.arrayContaining(["colibri.exe"]));
+    expect(status.message).not.toMatch(/Installationsdateien fehlen/i);
+  });
+
+  it("reports clear missing-files message when packaged resourcesPath is empty", () => {
+    const status = probeColibriStatus({
+      env: { NOVA_IS_PACKAGED: "1", NOVA_RESOURCES_PATH: "", PATH: "" },
+      isPackaged: true,
+      resourcesPath: "",
+      platform: "win32",
+      arch: "x64",
+      roots: [],
+    });
+    expect(status.available).toBe(false);
+    expect(status.runtimeMissing).toEqual(expect.arrayContaining(["openai_server.py", "resource_plan.py", "setup_hw.py"]));
+    expect(status.message).toMatch(/fehlen|gesucht/i);
   });
 
   it("prefers colibri.exe over legacy glm.exe", () => {

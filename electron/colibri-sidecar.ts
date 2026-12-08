@@ -286,6 +286,10 @@ export function configureColibriPaths(options: { isPackaged: boolean; resourcesP
 }
 
 function defaultRoots(): string[] {
+  if (pathConfig.isPackaged && pathConfig.resourcesPath) {
+    // Packaged: extraResources land next to app.asar — never inside asar.
+    return [path.resolve(pathConfig.resourcesPath, "colibri")];
+  }
   const roots = [
     pathConfig.resourcesPath ? path.join(pathConfig.resourcesPath, "colibri") : "",
     pathConfig.appRoot ? path.join(pathConfig.appRoot, "resources", "colibri") : "",

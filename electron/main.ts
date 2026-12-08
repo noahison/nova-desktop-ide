@@ -243,7 +243,16 @@ async function launchBackend(): Promise<number> {
   configureColibriPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot });
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
-  const { child, ready } = startBackend({ appRoot, userData: app.getPath("userData"), token, whisperDir, smokeTest, storage: vaultStorage }, {
+  const { child, ready } = startBackend({
+    appRoot,
+    userData: app.getPath("userData"),
+    token,
+    whisperDir,
+    smokeTest,
+    storage: vaultStorage,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  }, {
     onMonitorStatus: (active) => { monitorActive = active; updateTray(); },
     onNotification: (message) => { if (Notification.isSupported()) new Notification({ title: "Automaton", body: message }).show(); },
     onExit: () => {

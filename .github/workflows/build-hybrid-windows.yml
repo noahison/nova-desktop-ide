@@ -54,9 +54,9 @@ jobs:
           node scripts/build-colibri-win.mjs
           echo "Colibri build step finished (see BUILD-STATUS.txt; llama packaging continues either way)"
         continue-on-error: true
-      - name: Verify Colibri PE (soft report)
+      - name: Verify Colibri PE before package (soft)
         shell: bash
-        run: node scripts/verify-colibri-win.mjs resources/colibri
+        run: node scripts/verify-colibri-win.mjs resources/colibri --list
         continue-on-error: true
       - name: Set short build id
         shell: bash
@@ -70,15 +70,54 @@ jobs:
       - name: Verify packaged llama-server.exe (PE, not LFS pointer)
         shell: bash
         run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
-      - name: Verify packaged Colibri (soft report)
+      - name: Verify packaged Colibri scripts+PE (strict)
         shell: bash
-        run: node scripts/verify-colibri-win.mjs release-final/win-unpacked
+        run: |
+          set -e
+          echo "=== win-unpacked/resources/colibri (required scripts + colibri.exe) ==="
+          node scripts/verify-colibri-win.mjs release-final/win-unpacked --strict --list
+      - name: Spot-check NSIS installer contains Colibri scripts (7z)
+        shell: bash
+        run: |
+          set -e
+          INSTALLER=$(ls release-final/*hybrid*-win-*.exe | head -1)
+          echo "Inspecting installer: $INSTALLER"
+          # NSIS archives are readable by 7z on windows-2022 runners.
+          7z l -ba "$INSTALLER" | tee /tmp/nsis-listing.txt | rg -n "resources/colibri/(openai_server\.py|resource_plan\.py|setup_hw\.py|model_fit\.py|doctor\.py|win32-x64/colibri\.exe)" || true
+          missing=0
+          for needle in \
+            "resources/colibri/openai_server.py" \
+            "resources/colibri/resource_plan.py" \
+            "resources/colibri/setup_hw.py" \
+            "resources/colibri/model_fit.py" \
+            "resources/colibri/doctor.py" \
+            "resources/colibri/win32-x64/colibri.exe"
+          do
+            if ! rg -F "$needle" /tmp/nsis-listing.txt >/dev/null; then
+              # NSIS may store with backslashes
+              alt="${needle//\//\\}"
+              if ! rg -F "$alt" /tmp/nsis-listing.txt >/dev/null; then
+                echo "MISSING in NSIS archive: $needle"
+                missing=1
+              else
+                echo "OK (backslash path): $alt"
+              fi
+            else
+              echo "OK: $needle"
+            fi
+          done
+          if [ "$missing" != "0" ]; then
+            echo "NSIS listing sample:"
+            rg -i "colibri" /tmp/nsis-listing.txt | head -80 || true
+            exit 1
+          fi
         continue-on-error: true
       - name: List release artifacts
         if: always()
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length
         shell: pwsh
       - name: Upload installer
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nova-hybrid-windows-installer

@@ -14,6 +14,9 @@ export type BackendOptions = {
   whisperDir: string;
   smokeTest: boolean;
   storage: SafeStorageLike;
+  /** Electron process.resourcesPath when packaged (extraResources live here). */
+  resourcesPath?: string;
+  isPackaged?: boolean;
 };
 
 export type BackendEvents = {
@@ -45,6 +48,9 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
       // Desktop smoke expects classic testids; hybrid-verify keeps the default hybrid UI.
       NOVA_UI: options.smokeTest ? "classic" : (process.env.NOVA_UI || "hybrid"),
       NOVA_BUILD_ID: process.env.NOVA_BUILD_ID || "",
+      // Backend is a plain Node fork — no process.resourcesPath. Colibri/llama probes need this.
+      NOVA_IS_PACKAGED: options.isPackaged ? "1" : "0",
+      NOVA_RESOURCES_PATH: options.resourcesPath || "",
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

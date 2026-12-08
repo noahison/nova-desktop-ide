@@ -71,16 +71,42 @@ export function tierModeToFit(tier: ColibriTierMode | string | null | undefined)
   }
 }
 
+/**
+ * Packaged Electron: `process.resourcesPath/colibri` (outside asar — Python cannot read asar).
+ * The forked backend has no Electron APIs; main passes NOVA_IS_PACKAGED + NOVA_RESOURCES_PATH.
+ */
+export function resolvePackagedResourcesPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const fromEnv = (env.NOVA_RESOURCES_PATH || env.ELECTRON_RESOURCES_PATH || "").trim();
+  if (fromEnv) return path.resolve(fromEnv);
+  const fromProcess = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  return fromProcess ? path.resolve(fromProcess) : null;
+}
+
+export function isPackagedRuntime(env: NodeJS.ProcessEnv = process.env, explicit?: boolean): boolean {
+  if (explicit === true) return true;
+  if (explicit === false) return false;
+  return env.NOVA_IS_PACKAGED === "1" || env.NOVA_IS_PACKAGED === "true";
+}
+
 /** Packaged `resources/colibri` or repo `resources/colibri`. */
 export function colibriResourceRoots(options?: {
   isPackaged?: boolean;
   resourcesPath?: string;
   appRoot?: string;
+  env?: NodeJS.ProcessEnv;
 }): string[] {
+  const env = options?.env ?? process.env;
+  const packaged = isPackagedRuntime(env, options?.isPackaged);
+  const resourcesPath = (options?.resourcesPath?.trim() || resolvePackagedResourcesPath(env) || "").trim();
   const roots: string[] = [];
-  if (options?.isPackaged && options.resourcesPath) {
-    roots.push(path.join(options.resourcesPath, "colibri"));
+
+  if (packaged && resourcesPath) {
+    // Installed app: only the extraResources tree. Never guess asar-relative or cwd paths.
+    roots.push(path.join(resourcesPath, "colibri"));
+    return [...new Set(roots.map((dir) => path.resolve(dir)))];
   }
+
+  if (resourcesPath) roots.push(path.join(resourcesPath, "colibri"));
   if (options?.appRoot) roots.push(path.join(options.appRoot, "resources", "colibri"));
   try {
     const here = path.dirname(fileURLToPath(import.meta.url));
@@ -167,18 +193,34 @@ export function probeColibriStatus(options?: {
   platform?: NodeJS.Platform;
   arch?: string;
   modelDir?: string | null;
+  isPackaged?: boolean;
+  resourcesPath?: string;
+  appRoot?: string;
 }): ColibriStatusView {
   const platform = options?.platform ?? process.platform;
-  const roots = options?.roots ?? colibriResourceRoots();
+  const env = options?.env ?? process.env;
+  const roots = options?.roots ?? colibriResourceRoots({
+    isPackaged: options?.isPackaged,
+    resourcesPath: options?.resourcesPath,
+    appRoot: options?.appRoot,
+    env,
+  });
   const root = findColibriRoot(roots);
   const missing: string[] = [];
   if (!root) {
-    missing.push("openai_server.py", "resource_plan.py", "setup_hw.py");
+    const expected = ["openai_server.py", "resource_plan.py", "setup_hw.py"];
+    missing.push(...expected);
+    const searched = roots.length ? roots.join(" | ") : "(keine Suchpfade)";
     return {
       available: false,
       runtimeMissing: missing,
-      message: "Colibri-Installationsdateien fehlen unter resources/colibri.",
-      plan: { mode: "unavailable", fit: "unknown", tierMode: "unavailable", notes: ["Scripts nicht gefunden."] },
+      message: `Colibri-Installationsdateien fehlen unter resources/colibri (gesucht: ${searched}).`,
+      plan: {
+        mode: "unavailable",
+        fit: "unknown",
+        tierMode: "unavailable",
+        notes: [`Scripts nicht gefunden. Erwartet: ${expected.join(", ")}.`],
+      },
     };
   }
   const python = resolvePythonBinary(options?.env ?? process.env, platform);

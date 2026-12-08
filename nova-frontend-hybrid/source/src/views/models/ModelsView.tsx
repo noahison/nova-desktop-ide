@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { Button } from '@/components/ui/Button'
@@ -30,6 +30,13 @@ import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
 import type { InferenceSnapshot } from '@/types/nova'
 import { cn } from '@/lib/cn'
+import {
+  formatBinaryGbFromMb,
+  formatDeNumber,
+  resolveModelDownloadStatus,
+  smoothSpeedMb,
+  type ModelDownloadStatus,
+} from '@/lib/download-progress'
 
 type ModelsTab = 'library' | 'engine' | 'cloud'
 type BusyAction = 'download' | 'load' | 'restart' | 'gpu' | 'import' | 'byok' | 'cancel' | null
@@ -80,6 +87,10 @@ export function ModelsView() {
   const [baseURL, setBaseURL] = useState('https://openrouter.ai/api/v1')
   const [busy, setBusy] = useState<BusyAction>(null)
   const [inlineError, setInlineError] = useState<string | null>(null)
+  const [modelStatuses, setModelStatuses] = useState<Record<string, ModelDownloadStatus>>({})
+  const [modelErrors, setModelErrors] = useState<Record<string, string | undefined>>({})
+  const [smoothedSpeed, setSmoothedSpeed] = useState<number | null>(null)
+  const previousTargetRef = useRef<string | null>(null)
 
   async function reloadColibriCatalog() {
     const next = await runApi(
@@ -122,6 +133,28 @@ export function ModelsView() {
     return () => window.clearInterval(timer)
   }, [snapshot?.download?.active])
 
+  useEffect(() => {
+    const target = snapshot?.download?.targetId ?? null
+    const active = Boolean(snapshot?.download?.active && target)
+    if (active && target) {
+      setModelStatuses((prev) => ({ ...prev, [target]: 'downloading' }))
+      previousTargetRef.current = target
+    } else if (previousTargetRef.current) {
+      const doneId = previousTargetRef.current
+      const installed = snapshot?.model === doneId && snapshot?.modelPhase === 'ready'
+      setModelStatuses((prev) => ({ ...prev, [doneId]: installed ? 'installed' : 'idle' }))
+      previousTargetRef.current = null
+    }
+    if (active) {
+      const raw = snapshot?.download?.speedMBs
+      if (raw != null && Number.isFinite(raw)) {
+        setSmoothedSpeed((prev) => smoothSpeedMb(prev, raw))
+      }
+    } else {
+      setSmoothedSpeed(null)
+    }
+  }, [snapshot?.download?.active, snapshot?.download?.targetId, snapshot?.download?.speedMBs, snapshot?.model, snapshot?.modelPhase])
+
   const catalogModels = useMemo(() => {
     const llama = llamaModelsToCatalog(snapshot?.models ?? [])
     const colibri = colibriCatalog?.models ?? []
@@ -163,6 +196,8 @@ export function ModelsView() {
 
   /** Select model, then start download with setup body `{ action }` only. */
   async function startDownload(id: string) {
+    setModelErrors((prev) => ({ ...prev, [id]: undefined }))
+    setModelStatuses((prev) => ({ ...prev, [id]: 'downloading' }))
     const result = await withBusy('download', async () => {
       await apiPost('/inference/model', { id })
       return apiPost<InferenceSnapshot>('/inference/setup', { action: 'start' })
@@ -172,6 +207,8 @@ export function ModelsView() {
       await refreshInference()
       toast(t('models.downloadStarted'))
     } else {
+      setModelStatuses((prev) => ({ ...prev, [id]: 'error' }))
+      setModelErrors((prev) => ({ ...prev, [id]: inlineError ?? t('models.downloadFailed') }))
       await reload()
     }
   }
@@ -183,6 +220,8 @@ export function ModelsView() {
       return
     }
     if (!confirmColibriEngineSwitch('download')) return
+    setModelErrors((prev) => ({ ...prev, [model.id]: undefined }))
+    setModelStatuses((prev) => ({ ...prev, [model.id]: 'downloading' }))
     const result = await withBusy('download', () =>
       apiPost<InferenceSnapshot & { engineSwitched?: boolean; message?: string }>(
         '/inference/models/colibri/download',
@@ -199,6 +238,8 @@ export function ModelsView() {
       }
       await reloadColibriCatalog()
     } else {
+      setModelStatuses((prev) => ({ ...prev, [model.id]: 'error' }))
+      setModelErrors((prev) => ({ ...prev, [model.id]: inlineError ?? t('models.downloadFailed') }))
       await reload()
     }
   }
@@ -210,6 +251,8 @@ export function ModelsView() {
     if (result) {
       setSnapshot(result)
       await refreshInference()
+      const target = snapshot?.download?.targetId
+      if (target) setModelStatuses((prev) => ({ ...prev, [target]: 'idle' }))
     } else {
       await reload()
     }
@@ -309,12 +352,16 @@ export function ModelsView() {
   function renderModelCard(model: NormalizedCatalogModel) {
     const installed = isInstalled(model, snapshot)
     const isActive = snapshot?.model === model.id
-    const downloadingThis =
-      Boolean(downloadState?.active) &&
-      (downloadState?.targetId === model.id || (isActive && !installed))
+    const status: ModelDownloadStatus = resolveModelDownloadStatus({
+      installed,
+      modelId: model.id,
+      activeTargetId: downloadState?.active ? downloadState?.targetId : null,
+      previous: modelStatuses[model.id],
+    })
     const blocked = isModelActionBlocked(model)
     const tierKey = sizeTierLabelKey(model.sizeTier)
     const isColibri = model.engine === 'colibri'
+    const errorText = modelErrors[model.id]
 
     return (
       <GumCard
@@ -360,9 +407,11 @@ export function ModelsView() {
               {installed
                 ? isActive
                   ? t('models.statusActive')
-                  : t('models.statusInstalled')
-                : downloadingThis
+                  : `✓ ${t('models.statusInstalled')}`
+                : status === 'downloading'
                   ? t('models.statusDownloading')
+                  : status === 'error'
+                    ? t('models.statusError')
                   : t('models.statusAvailable')}
             </div>
           </div>
@@ -421,6 +470,11 @@ export function ModelsView() {
         ) : null}
 
         <div className="mt-4 flex flex-col gap-2">
+          {status === 'error' && errorText ? (
+            <p className="text-xs text-red-200" role="status">
+              {errorText}
+            </p>
+          ) : null}
           {blocked ? (
             <p className="text-xs text-red-200" role="status">
               {t('models.actionBlockedDisk')}
@@ -440,14 +494,33 @@ export function ModelsView() {
               </Button>
             ) : (
               <Button
-                loading={busy === 'download' && !installed}
-                disabled={Boolean(busy) || Boolean(downloadState?.active) || blocked}
+                loading={false}
+                disabled={Boolean(busy) || (Boolean(downloadState?.active) && status !== 'downloading') || blocked || status === 'downloading'}
                 title={blocked ? model.fitReason || t('models.fitNotEnoughDisk') : undefined}
                 onClick={() =>
                   void (isColibri ? startColibriDownload(model) : startDownload(model.id))
                 }
               >
-                {t('models.download')}
+                {status === 'downloading'
+                  ? (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none" />
+                      {t('models.downloadingProgress', { percent: downloadState?.percent ?? 0 })}
+                    </span>
+                  )
+                  : status === 'error'
+                    ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span aria-hidden>↻</span>
+                        {t('models.retryDownload')}
+                      </span>
+                    )
+                    : (
+                      <span className="inline-flex items-center gap-2">
+                        <span aria-hidden>↓</span>
+                        {t('models.download')}
+                      </span>
+                    )}
               </Button>
             )}
           </div>
@@ -559,25 +632,35 @@ export function ModelsView() {
             />
             {downloadState?.active ? (
               <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
-                <div className="mb-2 flex items-center justify-between text-sm">
-                  <span>
-                    Download {downloadState.percent ?? 0}%
-                    {downloadState.targetId ? ` · ${downloadState.targetId}` : ''}
-                  </span>
-                  <Button loading={busy === 'cancel'} onClick={() => void cancelDownload()}>
-                    {t('models.cancel')}
-                  </Button>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-[var(--elevated)]">
-                  <div
-                    className="h-full bg-[var(--accent)] transition-all motion-reduce:transition-none"
-                    style={{ width: `${downloadState.percent ?? 0}%` }}
-                  />
-                </div>
-                <div className="mt-2 text-xs text-[var(--muted)]">
-                  {downloadState.downloadedMb ?? 0} / {downloadState.totalMb ?? 0} MB ·{' '}
-                  {downloadState.speedMBs ?? 0} MB/s
-                </div>
+                {(() => {
+                  const activeModel = catalogModels.find((item) => item.id === downloadState.targetId)
+                  const label = activeModel?.name ?? downloadState.targetId ?? t('models.download')
+                  const percent = Math.max(0, Math.min(100, Math.round(downloadState.percent ?? 0)))
+                  const downloadedGb = formatBinaryGbFromMb(downloadState.downloadedMb)
+                  const totalGb = formatBinaryGbFromMb(downloadState.totalMb)
+                  const speed = smoothedSpeed ?? downloadState.speedMBs ?? 0
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-sm font-medium">{label}</div>
+                        <Button loading={busy === 'cancel'} onClick={() => void cancelDownload()}>
+                          {t('models.cancel')}
+                        </Button>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-[var(--elevated)]">
+                        <div
+                          className="h-full bg-[var(--accent)] transition-all motion-reduce:transition-none"
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                        <span>{t('models.downloadingProgress', { percent })}</span>
+                        <span>{downloadedGb} GB / {totalGb} GB</span>
+                        <span>{formatDeNumber(speed, 1)} MB/s</span>
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
             ) : downloadState?.error ? (
               <div className="rounded-lg border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-100">

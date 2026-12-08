@@ -22,6 +22,11 @@ const {
   inferSizeTier,
 } = await import('../src/lib/model-catalog.ts')
 const { mapApiResponse } = await import('../src/services/normalize.ts')
+const {
+  resolveModelDownloadStatus,
+  smoothSpeedMb,
+  formatBinaryGbFromMb,
+} = await import('../src/lib/download-progress.ts')
 
 describe('Colibri catalog normalization', () => {
   it('maps contract fields sizeTier / fit / downloadGb defensively', () => {
@@ -186,7 +191,12 @@ describe('ModelsView markup contract', () => {
     assert.match(src, /\/inference\/models\/colibri/)
     assert.match(src, /\/inference\/models\/colibri\/download/)
     assert.match(src, /\/inference\/models\/colibri\/activate/)
+    assert.match(src, /\/inference\/setup/)
     assert.match(src, /colibriSwitchConfirm/)
+    assert.match(src, /downloadingProgress/)
+    assert.match(src, /retryDownload/)
+    assert.match(src, /GB \//)
+    assert.match(src, /MB\/s/)
     assert.match(src, /motion-reduce/)
     assert.match(src, /cursor-pointer/)
   })
@@ -202,5 +212,23 @@ describe('ModelsView markup contract', () => {
       assert.equal(typeof json.models.tierUltraHint, 'string')
       assert.match(json.models.badgeGgufStandard, /GGUF/)
     }
+  })
+})
+
+describe('download status + progress math', () => {
+  it('resolves per-model states idle/downloading/installed/error', () => {
+    assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: null }), 'idle')
+    assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: 'a' }), 'downloading')
+    assert.equal(resolveModelDownloadStatus({ installed: true, modelId: 'a', activeTargetId: 'a' }), 'installed')
+    assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: null, previous: 'error' }), 'error')
+  })
+
+  it('formats binary GB and smooths speed', () => {
+    assert.equal(formatBinaryGbFromMb(1024), '1,00')
+    assert.equal(formatBinaryGbFromMb(512), '0,50')
+    const first = smoothSpeedMb(null, 50)
+    assert.equal(first, 50)
+    const second = smoothSpeedMb(first, 30)
+    assert.ok(second < 50 && second > 30)
   })
 })

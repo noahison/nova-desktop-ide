@@ -346,6 +346,22 @@ export function mapApiResponse(method: string, path: string, raw: unknown): unkn
   if (method === 'GET' && clean === '/inference/models/colibri') {
     return normalizeColibriCatalogResponse(raw)
   }
+  if (
+    method === 'POST' &&
+    (clean === '/inference/models/colibri/download' || clean === '/inference/models/colibri/activate')
+  ) {
+    const record = asRecord(raw)
+    const snapRaw = asRecord(record?.snapshot) ?? record
+    const snapshot = normalizeInferenceSnapshot(snapRaw)
+    return {
+      ...snapshot,
+      engineSwitched: Boolean(record?.engineSwitched),
+      message: asString(record?.message) ?? undefined,
+      ok: asBoolean(record?.ok),
+      id: asString(record?.id),
+      localEngine: normalizeLocalEngine(record?.localEngine ?? snapshot.localEngine),
+    }
+  }
   if (INFERENCE_SNAPSHOT_PATHS.has(clean) && (method === 'GET' || method === 'POST')) {
     const snapshot = normalizeInferenceSnapshot(raw)
     // Preserve activate/download extras from the contract (engineSwitched, message).

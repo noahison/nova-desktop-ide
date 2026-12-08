@@ -127,9 +127,24 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
           throw badRequest("Ungültige Colibri-Modell-ID.");
         }
         try {
-          const result = await s.runtime.downloadColibriModel(body.id);
+          const previous = await s.data.publicConfig();
+          const wasColibri = previous.localEngine === "colibri";
+          if (!wasColibri) {
+            await s.data.saveConfig({ localEngine: "colibri" });
+            await s.runtime.applyLocalEngine("colibri");
+          }
+          const result = await s.runtime.downloadColibriModel(body.id, { waitForCompletion: false });
           if (!result.ok) throw badRequest(result.message ?? "Colibri-Download fehlgeschlagen.");
-          return { ...result, snapshot: await s.runtime.snapshot() };
+          return {
+            ...result,
+            ok: true,
+            localEngine: "colibri",
+            engineSwitched: !wasColibri,
+            message: !wasColibri
+              ? "Engine auf Colibri umgestellt. Download gestartet."
+              : result.message,
+            snapshot: await s.runtime.snapshot(),
+          };
         } catch (error) {
           if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
           throw error;
@@ -152,7 +167,7 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
           }
           const result = await s.runtime.activateColibriModel(body.id, {
             localEngine: wasColibri ? "colibri" : "llama",
-            download: true,
+            download: false,
           });
           if (!result.ok) throw badRequest(result.message ?? "Colibri-Modell konnte nicht aktiviert werden.");
           return { ...result, snapshot: await s.runtime.snapshot() };

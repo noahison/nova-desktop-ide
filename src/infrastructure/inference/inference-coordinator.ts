@@ -510,13 +510,13 @@ export class InferenceCoordinator {
    * Download a Colibri catalog model via setup_download.py.
    * Refuses when free disk is insufficient. Progress updates snapshot.model.
    */
-  async downloadColibriModel(id: string): Promise<ColibriDownloadResult> {
+  async downloadColibriModel(id: string, options?: { waitForCompletion?: boolean }): Promise<ColibriDownloadResult> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
       return { ok: false, id, message: "Ungültige Modell-ID." };
     }
     if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
     if (this.task) {
-      return { ok: false, id, message: "Ein anderer Download läuft bereits." };
+      return { ok: false, id, message: "Ein anderer Download läuft bereits.", modelDir: colibriModelDir(this.modelsDir, id) };
     }
     const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
     const entry = catalog.models.find((model) => model.id === id);
@@ -597,6 +597,17 @@ export class InferenceCoordinator {
       }
     })().finally(() => { this.task = null; });
 
+    if (!options?.waitForCompletion) {
+      return {
+        ok: true,
+        id,
+        message: "Colibri-Download gestartet.",
+        modelDir: colibriModelDir(this.modelsDir, id),
+        bytesTotal: bytes,
+        bytesDone: 0,
+      };
+    }
+
     await this.task;
     return {
       ok: downloadOk,
@@ -646,6 +657,16 @@ export class InferenceCoordinator {
           message: dl.message ?? "Download fehlgeschlagen.",
         };
       }
+    } else if (!installed) {
+      return {
+        ok: false,
+        id,
+        engineSwitched,
+        localEngine: "colibri",
+        needsDownload: true,
+        modelDir,
+        message: `Modell „${entry.name}“ ist noch nicht heruntergeladen.`,
+      };
     }
 
     this.host.log(engineSwitched

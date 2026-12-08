@@ -40,6 +40,11 @@ import {
   type ColibriDownloadResult,
 } from "./colibri-catalog.js";
 import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
+import {
+  cleanupColibriPartial,
+  cleanupLlamaPartial,
+  cleanupOrphanPartials,
+} from "./download-cleanup.js";
 import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
 import {
   MODEL_SUGGESTIONS,
@@ -114,7 +119,7 @@ export interface InferenceSnapshot {
     bytes: number;
     received: number;
     supportsTools: boolean;
-    phase: "missing" | "downloading" | "verifying" | "ready" | "failed" | "paused";
+    phase: "missing" | "downloading" | "verifying" | "ready" | "failed" | "paused" | "cancelled";
     error: string | null;
     speed: DownloadRate;
   } | null;
@@ -150,7 +155,9 @@ export interface LocalMonitor {
   };
 }
 
-type TransferPhase = "idle" | "downloading" | "verifying" | "failed" | "paused";
+type TransferPhase = "idle" | "downloading" | "verifying" | "failed" | "paused" | "cancelled";
+
+const CANCEL_WAIT_MS = 12_000;
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const override = env.NOVA_MODELS_DIR;
@@ -254,6 +261,8 @@ export class InferenceCoordinator {
   private starting: Promise<void> | null = null;
   private abort: AbortController | undefined;
   private cancelled = false;
+  /** Bumped on every cancel so late child callbacks cannot revive a finished transfer. */
+  private transferEpoch = 0;
   private runtime: InferenceSnapshot["runtime"] = { phase: "stopped", baseUrl: null };
   private chatActivity: NonNullable<InferenceSnapshot["activity"]> = { phase: "idle", detail: null, webResults: null };
 
@@ -297,6 +306,36 @@ export class InferenceCoordinator {
     this.fetchImpl = fetchImpl ?? fetch;
     this.detect = detect ?? (() => detectOllama(this.fetchImpl));
     this.library = readModelLibrary(path.join(this.modelsDir, "library.json"));
+    // Drop leftover .partial/.part and incomplete Colibri dirs from prior crashes/cancels.
+    try {
+      const orphans = cleanupOrphanPartials(this.modelsDir);
+      if (orphans.removed.length > 0) {
+        this.host.log(`Verwaiste Partial-Downloads entfernt (${orphans.removed.length}).`);
+      }
+    } catch {
+      /* startup cleanup is best-effort */
+    }
+  }
+
+  /** Delete incomplete bytes for the active selection. Never removes verified installs. */
+  private cleanupActivePartials(reason: "cancel" | "error" | "restart"): void {
+    try {
+      if (this.colibriSelection) {
+        const result = cleanupColibriPartial(this.modelsDir, this.colibriSelection.id);
+        if (result.removed.length > 0) {
+          this.host.log(`Colibri-Partial bereinigt (${reason}): ${this.colibriSelection.id}`);
+        }
+        return;
+      }
+      const model = this.selection?.model ?? this.pending;
+      if (!model?.fileName) return;
+      const result = cleanupLlamaPartial(this.modelsDir, model.fileName);
+      if (result.removed.length > 0) {
+        this.host.log(`GGUF-Partial bereinigt (${reason}): ${model.fileName}`);
+      }
+    } catch {
+      /* cleanup failures must not block cancel */
+    }
   }
 
   private knownModels(): readonly LocalModelSpec[] {
@@ -551,8 +590,10 @@ export class InferenceCoordinator {
     this.received = 0;
     this.samples = [];
     this.error = null;
-    this.transferPhase = "downloading";
     this.cancelled = false;
+    this.cleanupActivePartials("restart");
+    this.transferPhase = "downloading";
+    const epoch = this.transferEpoch;
     this.host.log(`Colibri-Download startet: ${entry.name} (~${entry.downloadGb.toFixed(1)} GB).`);
 
     const controller = new AbortController();
@@ -565,6 +606,7 @@ export class InferenceCoordinator {
           modelsDir: this.modelsDir,
           signal: controller.signal,
           onProgress: (progress) => {
+            if (epoch !== this.transferEpoch) return;
             this.received = progress.received;
             this.transferPhase = progress.phase;
             this.samples.push({ at: Date.now(), bytes: progress.received });
@@ -572,10 +614,16 @@ export class InferenceCoordinator {
             if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
           },
         });
+        if (epoch !== this.transferEpoch) return;
         if (!result.ok) {
-          this.transferPhase = this.cancelled ? "paused" : "failed";
-          this.error = result.message ?? "Colibri-Download fehlgeschlagen.";
-          this.host.log(this.error);
+          const wasCancelled = this.cancelled || Boolean(result.cancelled);
+          this.cleanupActivePartials(wasCancelled ? "cancel" : "error");
+          this.received = 0;
+          this.samples = [];
+          this.transferPhase = wasCancelled ? "cancelled" : "failed";
+          this.error = wasCancelled ? null : (result.message ?? "Colibri-Download fehlgeschlagen.");
+          if (this.error) this.host.log(this.error);
+          else this.host.log(`Colibri-Download abgebrochen: ${entry.name}`);
           return;
         }
         this.received = result.bytesDone ?? bytes;
@@ -584,18 +632,27 @@ export class InferenceCoordinator {
         downloadOk = true;
         this.host.log(`Colibri-Modell bereit: ${entry.name}`);
       } catch (error) {
+        if (epoch !== this.transferEpoch) return;
         if (this.cancelled) {
-          this.transferPhase = "paused";
+          this.cleanupActivePartials("cancel");
+          this.received = 0;
+          this.samples = [];
+          this.transferPhase = "cancelled";
           this.error = null;
+          this.host.log(`Colibri-Download abgebrochen: ${entry.name}`);
           return;
         }
+        this.cleanupActivePartials("error");
+        this.received = 0;
         this.transferPhase = "failed";
         this.error = error instanceof Error ? error.message : "Colibri-Download fehlgeschlagen.";
         this.host.log(this.error);
       } finally {
-        this.abort = undefined;
+        if (epoch === this.transferEpoch) this.abort = undefined;
       }
-    })().finally(() => { this.task = null; });
+    })().finally(() => {
+      if (epoch === this.transferEpoch) this.task = null;
+    });
 
     if (!options?.waitForCompletion) {
       return {
@@ -701,9 +758,7 @@ export class InferenceCoordinator {
     this.received = 0;
     this.samples = [];
     if (this.task) {
-      const running = this.task;
-      this.cancelDownload();
-      await running.catch(() => undefined);
+      await this.cancelDownload();
     }
     this.error = null;
     this.transferPhase = "idle";
@@ -738,10 +793,42 @@ export class InferenceCoordinator {
     return this.starting;
   }
 
-  cancelDownload(): void {
-    if (!this.task) return;
+  /**
+   * Abort the active transfer, wait for a terminal `cancelled` status, and delete partial bytes.
+   * Safe to call when nothing is running (no-op aside from orphan sweep of the active selection).
+   */
+  async cancelDownload(): Promise<void> {
+    if (!this.task && this.transferPhase !== "downloading" && this.transferPhase !== "verifying") {
+      return;
+    }
     this.cancelled = true;
+    this.transferEpoch += 1;
+    const epoch = this.transferEpoch;
     this.abort?.abort();
+    const running = this.task;
+    if (running) {
+      let timedOut = false;
+      await Promise.race([
+        running.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, CANCEL_WAIT_MS);
+        }),
+      ]);
+      if (timedOut) {
+        this.host.log("Download-Abbruch per Timeout erzwungen; Partials bereinigt.");
+      }
+    }
+    if (epoch !== this.transferEpoch) return;
+    this.cleanupActivePartials("cancel");
+    this.received = 0;
+    this.samples = [];
+    this.transferPhase = "cancelled";
+    this.error = null;
+    this.abort = undefined;
+    this.task = null;
   }
 
   async prepareModel(): Promise<void> {
@@ -969,7 +1056,13 @@ export class InferenceCoordinator {
       const sel = this.colibriSelection;
       let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
       let received = this.received;
-      if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {
+      if (
+        this.transferPhase === "downloading" ||
+        this.transferPhase === "verifying" ||
+        this.transferPhase === "failed" ||
+        this.transferPhase === "paused" ||
+        this.transferPhase === "cancelled"
+      ) {
         phase = this.transferPhase;
       } else if (isColibriModelInstalled(this.modelsDir, sel.id)) {
         phase = "ready";
@@ -980,7 +1073,7 @@ export class InferenceCoordinator {
         id: sel.id,
         label: sel.label,
         bytes: sel.bytes,
-        received,
+        received: phase === "cancelled" ? 0 : received,
         supportsTools: true,
         phase,
         error,
@@ -992,17 +1085,34 @@ export class InferenceCoordinator {
     const paths = installedPaths(this.modelsDir, model);
     let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
     let received = this.received;
-    if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {
+    if (
+      this.transferPhase === "downloading" ||
+      this.transferPhase === "verifying" ||
+      this.transferPhase === "failed" ||
+      this.transferPhase === "paused" ||
+      this.transferPhase === "cancelled"
+    ) {
       phase = this.transferPhase;
     } else if (readVerified(paths.finalPath, paths.markerPath, model)) {
       phase = "ready";
       received = model.bytes;
     } else if (fs.existsSync(paths.partialPath)) {
+      // Incomplete leftovers should not look "paused/resumable" after cleanup policy —
+      // still report paused only if a partial somehow remains.
       phase = "paused";
       received = fs.statSync(paths.partialPath).size;
     }
     const error = phase === "failed" ? this.error ?? failureMessage(this.selection?.reason ?? "insufficient_ram") : null;
-    return { id: model.id, label: model.label, bytes: model.bytes, received, supportsTools: model.supportsTools, phase, error: phase === "failed" ? error : null, speed: downloadSpeed(this.samples) };
+    return {
+      id: model.id,
+      label: model.label,
+      bytes: model.bytes,
+      received: phase === "cancelled" ? 0 : received,
+      supportsTools: model.supportsTools,
+      phase,
+      error: phase === "failed" ? error : null,
+      speed: downloadSpeed(this.samples),
+    };
   }
 
   private async runtimeView(): Promise<InferenceSnapshot["runtime"]> {
@@ -1054,16 +1164,23 @@ export class InferenceCoordinator {
     this.cancelled = false;
     this.error = null;
     this.samples = [];
+    this.received = 0;
+    // Fresh start: drop any leftover partial for this model before fetching.
+    this.cleanupActivePartials("restart");
     this.transferPhase = "downloading";
+    const epoch = this.transferEpoch;
     this.host.log("Der Download startet auf diesem Gerät. Es wurde kein Cloud-Anbieter kontaktiert.");
-    this.task = this.continueDownload().finally(() => { this.task = null; });
+    this.task = this.continueDownload(epoch).finally(() => {
+      if (epoch === this.transferEpoch) this.task = null;
+    });
   }
 
-  private async continueDownload(): Promise<void> {
+  private async continueDownload(epoch: number): Promise<void> {
     const controller = new AbortController();
     this.abort = controller;
     try {
       const selection = await this.ensureSelection();
+      if (epoch !== this.transferEpoch) return;
       this.selection = selection;
       if (!selection.model) {
         this.transferPhase = "failed";
@@ -1075,6 +1192,7 @@ export class InferenceCoordinator {
         fetch: this.fetchImpl,
         signal: controller.signal,
         onProgress: (progress) => {
+          if (epoch !== this.transferEpoch) return;
           this.received = progress.received;
           this.transferPhase = progress.phase;
           this.samples.push({ at: Date.now(), bytes: progress.received });
@@ -1082,22 +1200,30 @@ export class InferenceCoordinator {
           if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
         },
       });
+      if (epoch !== this.transferEpoch) return;
       this.received = selection.model.bytes;
       this.error = null;
       this.transferPhase = "idle";
       this.host.log("Lokales Modell geprüft und bereit. Es wurde kein Cloud-Anbieter kontaktiert.");
       await this.warmLocalRuntime();
     } catch (error) {
+      if (epoch !== this.transferEpoch) return;
       if (this.cancelled) {
-        this.transferPhase = "paused";
+        this.cleanupActivePartials("cancel");
+        this.received = 0;
+        this.samples = [];
+        this.transferPhase = "cancelled";
         this.error = null;
+        this.host.log("Download abgebrochen; unvollständige Daten entfernt.");
         return;
       }
+      this.cleanupActivePartials("error");
+      this.received = 0;
       this.transferPhase = "failed";
       this.error = error instanceof InferenceRuntimeError ? error.message : new InferenceRuntimeError("download_failed").message;
       this.host.log(this.error);
     } finally {
-      this.abort = undefined;
+      if (epoch === this.transferEpoch) this.abort = undefined;
     }
   }
 

@@ -72,6 +72,7 @@ export type ColibriDownloadResult = {
   bytesTotal?: number;
   bytesDone?: number;
   diskRefused?: boolean;
+  cancelled?: boolean;
 };
 
 export type ColibriActivateResult = {
@@ -673,6 +674,41 @@ export async function downloadColibriCatalogModel(input: {
     let stdout = "";
     let stderr = "";
     let killed = false;
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (result: ColibriDownloadResult) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(timer);
+      if (killTimer) clearTimeout(killTimer);
+      input.signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+
+    const forceKill = () => {
+      const pid = child.pid;
+      if (!pid) {
+        try { child.kill(); } catch { /* already gone */ }
+        return;
+      }
+      if (process.platform === "win32") {
+        // Kill the whole tree — setup_download may spawn curl/HF helpers.
+        try {
+          spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+            windowsHide: true,
+            timeout: 8_000,
+          });
+        } catch {
+          try { child.kill(); } catch { /* ignore */ }
+        }
+        return;
+      }
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+      killTimer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      }, 1_500);
+    };
+
     const timer = setInterval(() => {
       try {
         if (!fs.existsSync(progressFile)) return;
@@ -691,17 +727,25 @@ export async function downloadColibriCatalogModel(input: {
 
     const onAbort = () => {
       killed = true;
-      child.kill("SIGTERM");
+      forceKill();
     };
-    input.signal?.addEventListener("abort", onAbort);
+    if (input.signal?.aborted) onAbort();
+    else input.signal?.addEventListener("abort", onAbort);
 
     child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
     child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+    child.on("error", (error) => {
+      finish({
+        ok: false,
+        id: input.id,
+        modelDir,
+        cancelled: killed,
+        message: killed ? "Download abgebrochen." : (error.message || "Download-Fehler").slice(0, 400),
+      });
+    });
     child.on("close", (codeExit) => {
-      clearInterval(timer);
-      input.signal?.removeEventListener("abort", onAbort);
-      if (killed) {
-        resolve({ ok: false, id: input.id, message: "Download abgebrochen.", modelDir });
+      if (killed || input.signal?.aborted) {
+        finish({ ok: false, id: input.id, message: "Download abgebrochen.", modelDir, cancelled: true });
         return;
       }
       try {
@@ -709,7 +753,20 @@ export async function downloadColibriCatalogModel(input: {
         const parsed = line ? JSON.parse(line) as { ok?: boolean; total?: number; error?: string } : null;
         if (codeExit === 0 && parsed?.ok) {
           input.onProgress?.({ received: parsed.total ?? 0, total: parsed.total ?? 0, phase: "verifying" });
-          resolve({
+          try {
+            fs.writeFileSync(
+              path.join(modelDir, ".nova-complete"),
+              JSON.stringify({ id: input.id, total: parsed.total ?? null, at: new Date().toISOString() }),
+              { encoding: "utf8", mode: 0o600 },
+            );
+            for (const junk of [
+              progressFile,
+              `${progressFile}.tmp`,
+            ]) {
+              try { fs.rmSync(junk, { force: true }); } catch { /* ignore */ }
+            }
+          } catch { /* marker is best-effort */ }
+          finish({
             ok: true,
             id: input.id,
             modelDir,
@@ -719,14 +776,14 @@ export async function downloadColibriCatalogModel(input: {
           });
           return;
         }
-        resolve({
+        finish({
           ok: false,
           id: input.id,
           modelDir,
           message: (parsed?.error || stderr || stdout || `Download fehlgeschlagen (exit ${codeExit})`).slice(0, 400),
         });
       } catch (error) {
-        resolve({
+        finish({
           ok: false,
           id: input.id,
           modelDir,

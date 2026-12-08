@@ -140,6 +140,7 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
   const bytes = asNumber(selected?.bytes) ?? 0
   const received = asNumber(selected?.received) ?? 0
   const speed = asRecord(selected?.speed)
+  // cancelled/paused/failed are terminal for the progress bar — never keep active=true.
   const downloading = phase === 'downloading' || phase === 'verifying'
   const percent = bytes > 0 ? Math.min(100, Math.round((received / bytes) * 100)) : downloading ? 1 : 0
 
@@ -187,11 +188,13 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
           : 'downloading'
         : phase === 'failed'
           ? 'failed'
-          : phase === 'paused'
-            ? 'paused'
-            : runtimePhase === 'ready'
-              ? 'ready'
-              : runtimePhase
+          : phase === 'cancelled'
+            ? 'cancelled'
+            : phase === 'paused'
+              ? 'paused'
+              : runtimePhase === 'ready'
+                ? 'ready'
+                : runtimePhase
 
   const speedMBs =
     asNumber(speed?.megabytesPerSecond) ??

@@ -106,6 +106,7 @@ type DemoState = {
         notes?: string[]
       } | null
     }
+    modelPhase?: string | null
     download: {
       active: boolean
       percent: number
@@ -113,6 +114,8 @@ type DemoState = {
       totalMb: number
       speedMBs: number
       targetId?: string
+      phase?: string
+      error?: string | null
     }
     models: {
       id: string
@@ -1243,6 +1246,12 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     if (b.action === 'start') startDownload(demo.inference.model ?? undefined)
     else {
       demo.inference.download.active = false
+      demo.inference.download.phase = 'cancelled'
+      demo.inference.download.percent = 0
+      demo.inference.download.downloadedMb = 0
+      demo.inference.download.speedMBs = 0
+      demo.inference.status = 'cancelled'
+      demo.inference.modelPhase = 'cancelled'
       if (downloadTimer) window.clearInterval(downloadTimer)
       downloadTimer = null
     }

@@ -193,6 +193,8 @@
     "library": "Model library",
     "download": "Download",
     "cancel": "Cancel",
+    "cancelling": "Cancelling…",
+    "cancelTimeout": "Cancel is taking too long — UI reset locally. Partial data is cleaned on the next start.",
     "delete": "Delete",
     "load": "Load model",
     "activate": "Activate",

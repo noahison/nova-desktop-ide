@@ -33,10 +33,14 @@ import { cn } from '@/lib/cn'
 import {
   formatBinaryGbFromMb,
   formatDeNumber,
+  isDownloadActivePhase,
   resolveModelDownloadStatus,
   smoothSpeedMb,
+  withTimeout,
   type ModelDownloadStatus,
 } from '@/lib/download-progress'
+
+const CANCEL_UI_TIMEOUT_MS = 10_000
 
 type ModelsTab = 'library' | 'engine' | 'cloud'
 type BusyAction = 'download' | 'load' | 'restart' | 'gpu' | 'import' | 'byok' | 'cancel' | null
@@ -90,7 +94,9 @@ export function ModelsView() {
   const [modelStatuses, setModelStatuses] = useState<Record<string, ModelDownloadStatus>>({})
   const [modelErrors, setModelErrors] = useState<Record<string, string | undefined>>({})
   const [smoothedSpeed, setSmoothedSpeed] = useState<number | null>(null)
+  const [cancellingTargetId, setCancellingTargetId] = useState<string | null>(null)
   const previousTargetRef = useRef<string | null>(null)
+  const cancelFallbackRef = useRef<number | null>(null)
 
   async function reloadColibriCatalog() {
     const next = await runApi(
@@ -124,25 +130,46 @@ export function ModelsView() {
     return () => window.removeEventListener('nova-demo-inference', onProgress)
   }, [])
 
-  // Poll while a desktop download is active (no SSE).
+  // Poll while a desktop download is active (no SSE). Stop once cancelled/idle.
   useEffect(() => {
+    if (cancellingTargetId) return
     if (!snapshot?.download?.active) return
     const timer = window.setInterval(() => {
       void reload()
     }, 1200)
     return () => window.clearInterval(timer)
-  }, [snapshot?.download?.active])
+  }, [snapshot?.download?.active, cancellingTargetId])
 
   useEffect(() => {
     const target = snapshot?.download?.targetId ?? null
-    const active = Boolean(snapshot?.download?.active && target)
+    const phase = snapshot?.download?.phase ?? snapshot?.modelPhase
+    const active = Boolean(snapshot?.download?.active && target && isDownloadActivePhase(phase))
+
+    if (cancellingTargetId) {
+      // Backend confirmed terminal cancel (or download no longer active).
+      if (!active || phase === 'cancelled' || !snapshot?.download?.active) {
+        const doneId = cancellingTargetId
+        setModelStatuses((prev) => ({ ...prev, [doneId]: 'idle' }))
+        setCancellingTargetId(null)
+        setSmoothedSpeed(null)
+        previousTargetRef.current = null
+        if (cancelFallbackRef.current) {
+          window.clearTimeout(cancelFallbackRef.current)
+          cancelFallbackRef.current = null
+        }
+      }
+      return
+    }
+
     if (active && target) {
       setModelStatuses((prev) => ({ ...prev, [target]: 'downloading' }))
       previousTargetRef.current = target
     } else if (previousTargetRef.current) {
       const doneId = previousTargetRef.current
       const installed = snapshot?.model === doneId && snapshot?.modelPhase === 'ready'
-      setModelStatuses((prev) => ({ ...prev, [doneId]: installed ? 'installed' : 'idle' }))
+      const next: ModelDownloadStatus =
+        phase === 'failed' ? 'error' : installed ? 'installed' : 'idle'
+      setModelStatuses((prev) => ({ ...prev, [doneId]: next }))
       previousTargetRef.current = null
     }
     if (active) {
@@ -153,7 +180,21 @@ export function ModelsView() {
     } else {
       setSmoothedSpeed(null)
     }
-  }, [snapshot?.download?.active, snapshot?.download?.targetId, snapshot?.download?.speedMBs, snapshot?.model, snapshot?.modelPhase])
+  }, [
+    snapshot?.download?.active,
+    snapshot?.download?.targetId,
+    snapshot?.download?.speedMBs,
+    snapshot?.download?.phase,
+    snapshot?.model,
+    snapshot?.modelPhase,
+    cancellingTargetId,
+  ])
+
+  useEffect(() => {
+    return () => {
+      if (cancelFallbackRef.current) window.clearTimeout(cancelFallbackRef.current)
+    }
+  }, [])
 
   const catalogModels = useMemo(() => {
     const llama = llamaModelsToCatalog(snapshot?.models ?? [])
@@ -245,16 +286,74 @@ export function ModelsView() {
   }
 
   async function cancelDownload() {
-    const result = await withBusy('cancel', () =>
-      apiPost<InferenceSnapshot>('/inference/setup', { action: 'cancel' }),
+    const target =
+      snapshot?.download?.targetId ??
+      previousTargetRef.current ??
+      snapshot?.model ??
+      null
+    if (!target) return
+
+    // Optimistic UI: leave downloading immediately, show cancelling, stop polling.
+    setCancellingTargetId(target)
+    setModelStatuses((prev) => ({ ...prev, [target]: 'cancelling' }))
+    setSmoothedSpeed(null)
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            download: {
+              ...(prev.download ?? { percent: 0, downloadedMb: 0, totalMb: 0, speedMBs: 0 }),
+              active: false,
+              phase: 'cancelled',
+              targetId: target,
+            },
+            status: 'cancelled',
+            modelPhase: 'cancelled',
+          }
+        : prev,
     )
+
+    if (cancelFallbackRef.current) window.clearTimeout(cancelFallbackRef.current)
+    cancelFallbackRef.current = window.setTimeout(() => {
+      setCancellingTargetId((current) => {
+        if (current !== target) return current
+        setModelStatuses((prev) => ({ ...prev, [target]: 'idle' }))
+        toast(t('models.cancelTimeout'))
+        return null
+      })
+      setBusy(null)
+      previousTargetRef.current = null
+      cancelFallbackRef.current = null
+    }, CANCEL_UI_TIMEOUT_MS)
+
+    const result = await withBusy('cancel', () =>
+      withTimeout(
+        apiPost<InferenceSnapshot>('/inference/setup', { action: 'cancel' }),
+        CANCEL_UI_TIMEOUT_MS,
+      ),
+    )
+
     if (result) {
       setSnapshot(result)
       await refreshInference()
-      const target = snapshot?.download?.targetId
-      if (target) setModelStatuses((prev) => ({ ...prev, [target]: 'idle' }))
+      setModelStatuses((prev) => ({ ...prev, [target]: 'idle' }))
+      setCancellingTargetId(null)
+      previousTargetRef.current = null
+      if (cancelFallbackRef.current) {
+        window.clearTimeout(cancelFallbackRef.current)
+        cancelFallbackRef.current = null
+      }
+      await reloadColibriCatalog()
     } else {
-      await reload()
+      // Timeout or API error: keep optimistic idle; orphan cleanup runs on next backend start.
+      setModelStatuses((prev) => ({ ...prev, [target]: 'idle' }))
+      setCancellingTargetId(null)
+      previousTargetRef.current = null
+      if (cancelFallbackRef.current) {
+        window.clearTimeout(cancelFallbackRef.current)
+        cancelFallbackRef.current = null
+      }
+      await reload().catch(() => undefined)
     }
   }
 
@@ -341,6 +440,10 @@ export function ModelsView() {
   }
 
   const downloadState = snapshot?.download
+  const showProgressBar = Boolean(
+    (downloadState?.active && isDownloadActivePhase(downloadState.phase ?? snapshot?.modelPhase)) ||
+      cancellingTargetId,
+  )
   const activeGpu = snapshot?.gpuPreference ?? 'auto'
   const selectedLabel = snapshot?.modelLabel || snapshot?.model || '—'
   const filterItems: { id: ModelLibraryFilter; label: string }[] = [
@@ -355,7 +458,11 @@ export function ModelsView() {
     const status: ModelDownloadStatus = resolveModelDownloadStatus({
       installed,
       modelId: model.id,
-      activeTargetId: downloadState?.active ? downloadState?.targetId : null,
+      activeTargetId:
+        downloadState?.active && isDownloadActivePhase(downloadState.phase ?? snapshot?.modelPhase)
+          ? downloadState?.targetId
+          : null,
+      cancellingTargetId,
       previous: modelStatuses[model.id],
     })
     const blocked = isModelActionBlocked(model)
@@ -408,6 +515,8 @@ export function ModelsView() {
                 ? isActive
                   ? t('models.statusActive')
                   : `✓ ${t('models.statusInstalled')}`
+                : status === 'cancelling'
+                  ? t('models.cancelling')
                 : status === 'downloading'
                   ? t('models.statusDownloading')
                   : status === 'error'
@@ -495,13 +604,26 @@ export function ModelsView() {
             ) : (
               <Button
                 loading={false}
-                disabled={Boolean(busy) || (Boolean(downloadState?.active) && status !== 'downloading') || blocked || status === 'downloading'}
+                disabled={
+                  Boolean(busy) ||
+                  status === 'cancelling' ||
+                  (Boolean(downloadState?.active) && status !== 'downloading') ||
+                  blocked ||
+                  status === 'downloading'
+                }
                 title={blocked ? model.fitReason || t('models.fitNotEnoughDisk') : undefined}
                 onClick={() =>
                   void (isColibri ? startColibriDownload(model) : startDownload(model.id))
                 }
               >
-                {status === 'downloading'
+                {status === 'cancelling'
+                  ? (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none" />
+                      {t('models.cancelling')}
+                    </span>
+                  )
+                  : status === 'downloading'
                   ? (
                     <span className="inline-flex items-center gap-2">
                       <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none" />
@@ -630,21 +752,27 @@ export function ModelsView() {
               placeholder={t('models.search')}
               className="rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2 text-sm outline-none"
             />
-            {downloadState?.active ? (
+            {showProgressBar ? (
               <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
                 {(() => {
-                  const activeModel = catalogModels.find((item) => item.id === downloadState.targetId)
-                  const label = activeModel?.name ?? downloadState.targetId ?? t('models.download')
-                  const percent = Math.max(0, Math.min(100, Math.round(downloadState.percent ?? 0)))
-                  const downloadedGb = formatBinaryGbFromMb(downloadState.downloadedMb)
-                  const totalGb = formatBinaryGbFromMb(downloadState.totalMb)
-                  const speed = smoothedSpeed ?? downloadState.speedMBs ?? 0
+                  const targetId = cancellingTargetId ?? downloadState?.targetId
+                  const activeModel = catalogModels.find((item) => item.id === targetId)
+                  const label = activeModel?.name ?? targetId ?? t('models.download')
+                  const percent = Math.max(0, Math.min(100, Math.round(downloadState?.percent ?? 0)))
+                  const downloadedGb = formatBinaryGbFromMb(downloadState?.downloadedMb)
+                  const totalGb = formatBinaryGbFromMb(downloadState?.totalMb)
+                  const speed = smoothedSpeed ?? downloadState?.speedMBs ?? 0
+                  const isCancelling = Boolean(cancellingTargetId) || busy === 'cancel'
                   return (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-sm font-medium">{label}</div>
-                        <Button loading={busy === 'cancel'} onClick={() => void cancelDownload()}>
-                          {t('models.cancel')}
+                        <Button
+                          loading={isCancelling}
+                          disabled={isCancelling}
+                          onClick={() => void cancelDownload()}
+                        >
+                          {isCancelling ? t('models.cancelling') : t('models.cancel')}
                         </Button>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-[var(--elevated)]">
@@ -654,9 +782,13 @@ export function ModelsView() {
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                        <span>{t('models.downloadingProgress', { percent })}</span>
+                        <span>
+                          {isCancelling
+                            ? t('models.cancelling')
+                            : t('models.downloadingProgress', { percent })}
+                        </span>
                         <span>{downloadedGb} GB / {totalGb} GB</span>
-                        <span>{formatDeNumber(speed, 1)} MB/s</span>
+                        <span>{isCancelling ? '—' : `${formatDeNumber(speed, 1)} MB/s`}</span>
                       </div>
                     </div>
                   )

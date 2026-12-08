@@ -28,7 +28,7 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
       path: "/inference/setup",
       handle: async ({ body }) => {
         if (!hasSingleKey(body, "action") || (body.action !== "start" && body.action !== "cancel")) throw badRequest("Ungültige Modellaktion.");
-        if (body.action === "cancel") s.runtime.cancelDownload();
+        if (body.action === "cancel") await s.runtime.cancelDownload();
         else await s.runtime.startDownload();
         return s.runtime.snapshot();
       },

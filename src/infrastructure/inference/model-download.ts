@@ -74,16 +74,24 @@ function writeAll(fd: number, chunk: Buffer): void {
   }
 }
 
-/** Writes with `writeSync` so a dropped connection can resume from the bytes already on disk. */
+/** Writes with `writeSync` so progress is durable; cancel closes the reader and file handle promptly. */
 async function pump(response: Response, file: string, truncate: boolean, received: number, total: number, onProgress: ((progress: DownloadProgress) => void) | undefined, signal: AbortSignal | undefined): Promise<number> {
   const body = response.body;
   if (!body) throw new InferenceRuntimeError("download_failed");
   const fd = fs.openSync(file, truncate ? "w" : "a", 0o600);
+  const reader = body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort);
   try {
-    const reader = body.getReader();
+    if (signal?.aborted) throw new InferenceRuntimeError("download_failed");
     let written = received;
     for (;;) {
-      if (signal?.aborted) throw new InferenceRuntimeError("download_failed");
+      if (signal?.aborted) {
+        try { await reader.cancel(); } catch { /* already cancelled */ }
+        throw new InferenceRuntimeError("download_failed");
+      }
       const step = await reader.read();
       if (step.done) break;
       const chunk = Buffer.from(step.value);
@@ -96,7 +104,8 @@ async function pump(response: Response, file: string, truncate: boolean, receive
     if (error instanceof InferenceRuntimeError) throw error;
     throw new InferenceRuntimeError("download_failed");
   } finally {
-    fs.closeSync(fd);
+    signal?.removeEventListener("abort", onAbort);
+    try { fs.closeSync(fd); } catch { /* already closed */ }
   }
 }
 

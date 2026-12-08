@@ -26,6 +26,8 @@ const {
   resolveModelDownloadStatus,
   smoothSpeedMb,
   formatBinaryGbFromMb,
+  isDownloadActivePhase,
+  withTimeout,
 } = await import('../src/lib/download-progress.ts')
 
 describe('Colibri catalog normalization', () => {
@@ -216,11 +218,39 @@ describe('ModelsView markup contract', () => {
 })
 
 describe('download status + progress math', () => {
-  it('resolves per-model states idle/downloading/installed/error', () => {
+  it('resolves per-model states idle/downloading/cancelling/installed/error', () => {
     assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: null }), 'idle')
     assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: 'a' }), 'downloading')
+    assert.equal(
+      resolveModelDownloadStatus({
+        installed: false,
+        modelId: 'a',
+        activeTargetId: 'a',
+        cancellingTargetId: 'a',
+      }),
+      'cancelling',
+    )
     assert.equal(resolveModelDownloadStatus({ installed: true, modelId: 'a', activeTargetId: 'a' }), 'installed')
     assert.equal(resolveModelDownloadStatus({ installed: false, modelId: 'a', activeTargetId: null, previous: 'error' }), 'error')
+    assert.equal(
+      resolveModelDownloadStatus({
+        installed: false,
+        modelId: 'a',
+        activeTargetId: null,
+        previous: 'cancelling',
+      }),
+      'idle',
+    )
+  })
+
+  it('treats cancelled as inactive and times out cancel waits', async () => {
+    assert.equal(isDownloadActivePhase('downloading'), true)
+    assert.equal(isDownloadActivePhase('cancelled'), false)
+    assert.equal(isDownloadActivePhase('verifying'), true)
+    const timedOut = await withTimeout(new Promise(() => {}), 30)
+    assert.equal(timedOut, null)
+    const ok = await withTimeout(Promise.resolve(7), 200)
+    assert.equal(ok, 7)
   })
 
   it('formats binary GB and smooths speed', () => {

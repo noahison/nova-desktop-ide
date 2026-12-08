@@ -193,6 +193,8 @@
     "library": "Modell-Bibliothek",
     "download": "Herunterladen",
     "cancel": "Abbrechen",
+    "cancelling": "Wird abgebrochen…",
+    "cancelTimeout": "Abbruch dauert zu lange — Status lokal zurückgesetzt. Partial-Daten werden beim nächsten Start bereinigt.",
     "delete": "Löschen",
     "load": "Modell laden",
     "activate": "Aktivieren",

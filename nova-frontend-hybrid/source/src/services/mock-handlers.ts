@@ -36,6 +36,36 @@ type DemoState = {
   fileContents: Record<string, string>
   /** Demo toggle: when true, switching to Colibri fails with runtime-missing. */
   colibriRuntimeMissing: boolean
+  /** Colibri MoE catalog (GET /inference/models/colibri). */
+  colibriCatalog: {
+    source: 'live' | 'static-fallback'
+    upstreamSha: string
+    message?: string
+    models: {
+      id: string
+      name: string
+      family: string
+      repo: string
+      revision?: string
+      summary?: string
+      engine: 'colibri'
+      format: 'gguf' | 'colibri-int4' | 'safetensors' | 'fp8' | 'qpack' | 'unknown'
+      sizeTier: 'sweet-spot' | 'workstation' | 'ultra' | 'other'
+      downloadGb: number
+      sizesEstimated?: boolean
+      ramMinGb?: number
+      ramGoodGb?: number
+      vramHintGb?: number
+      diskFreeGb?: number
+      fit: 'vram' | 'tiered' | 'not-enough-disk' | 'not-enough-ram' | 'unknown'
+      fitReason?: string
+      estimatedTokPerSec?: number
+      placementTier?: 'gpu' | 'hybrid' | 'ram' | 'ssd' | 'unavailable' | 'unknown'
+      ultraWarning?: string
+      installed?: boolean
+      recommended?: boolean
+    }[]
+  }
   inference: {
     mode: 'local' | 'byok'
     status: string
@@ -93,6 +123,8 @@ type DemoState = {
       suitability: string[]
       installed: boolean
       compatibility: string
+      engine?: 'llama' | 'colibri'
+      format?: string
     }[]
   }
   config: {
@@ -210,6 +242,156 @@ function seed(): DemoState {
       'README.md': `# NOVA Frontend v2\n\nInteractive browser demo.\n`,
     },
     colibriRuntimeMissing: false,
+    colibriCatalog: {
+      source: 'live',
+      upstreamSha: '3f367b9bd0b426db1856948c0df94219e1b1a0b7',
+      message: undefined,
+      models: [
+        {
+          id: 'qwen3.6-35b-a3b-colibri',
+          name: 'Qwen3.6 35B-A3B MoE',
+          family: 'qwen3',
+          repo: 'demo/Qwen3.6-35B-A3B',
+          summary: 'Sweet-Spot MoE für 8–16 GB VRAM + 32 GB RAM.',
+          engine: 'colibri',
+          format: 'safetensors',
+          sizeTier: 'sweet-spot',
+          downloadGb: 22,
+          ramMinGb: 24,
+          ramGoodGb: 32,
+          vramHintGb: 12,
+          diskFreeGb: 240,
+          fit: 'vram',
+          fitReason: 'Läuft im VRAM — Gewichte passen auf die Demo-GPU.',
+          estimatedTokPerSec: 28,
+          placementTier: 'gpu',
+          installed: false,
+          recommended: true,
+        },
+        {
+          id: 'olmoe-1b-7b-colibri',
+          name: 'OLMoE 1B-7B (Demo Sweet Spot)',
+          family: 'olmoe',
+          repo: 'demo/OLMoE-1B-7B',
+          summary: 'Kleineres MoE, RAM/NVMe-Tiering.',
+          engine: 'colibri',
+          format: 'fp8',
+          sizeTier: 'sweet-spot',
+          downloadGb: 18,
+          ramMinGb: 16,
+          ramGoodGb: 24,
+          vramHintGb: 8,
+          diskFreeGb: 240,
+          fit: 'tiered',
+          fitReason: 'Läuft per RAM/NVMe-Tiering — Hot Experts auf GPU, Rest im RAM.',
+          estimatedTokPerSec: 18,
+          placementTier: 'hybrid',
+          installed: true,
+          recommended: false,
+        },
+        {
+          id: 'mixtral-8x22b-colibri',
+          name: 'Mixtral 8×22B Workstation',
+          family: 'mixtral',
+          repo: 'demo/Mixtral-8x22B',
+          summary: 'High-End Workstation MoE (~70B-Klasse).',
+          engine: 'colibri',
+          format: 'qpack',
+          sizeTier: 'workstation',
+          downloadGb: 58,
+          sizesEstimated: true,
+          ramMinGb: 48,
+          ramGoodGb: 64,
+          vramHintGb: 24,
+          diskFreeGb: 240,
+          fit: 'tiered',
+          fitReason: 'Läuft per RAM/NVMe-Tiering — Workstation-Setup mit Hybrid-Placement.',
+          estimatedTokPerSec: 9,
+          placementTier: 'ram',
+          installed: false,
+        },
+        {
+          id: 'qwen2-72b-moe-colibri',
+          name: 'Qwen2 72B MoE Workstation',
+          family: 'qwen2',
+          repo: 'demo/Qwen2-72B-MoE',
+          summary: 'Workstation-Klasse; Demo: zu wenig RAM.',
+          engine: 'colibri',
+          format: 'colibri-int4',
+          sizeTier: 'workstation',
+          downloadGb: 45,
+          ramMinGb: 64,
+          ramGoodGb: 96,
+          vramHintGb: 20,
+          diskFreeGb: 240,
+          fit: 'not-enough-ram',
+          fitReason: 'Nicht genug RAM — mindestens 64 GB empfohlen, Demo hat ~32 GB.',
+          estimatedTokPerSec: undefined,
+          placementTier: 'unavailable',
+          installed: false,
+        },
+        {
+          id: 'glm-5-744b-colibri',
+          name: 'GLM-5 744B Frontier',
+          family: 'glm',
+          repo: 'demo/GLM-5-744B',
+          summary: 'Ultra / Frontier MoE mit NVMe-Tiering.',
+          engine: 'colibri',
+          format: 'safetensors',
+          sizeTier: 'ultra',
+          downloadGb: 420,
+          ramMinGb: 128,
+          ramGoodGb: 256,
+          vramHintGb: 48,
+          diskFreeGb: 240,
+          fit: 'not-enough-disk',
+          fitReason: 'Nicht genug Speicherplatz — Download 420 GB, frei nur ~240 GB.',
+          ultraWarning:
+            'Ultra / NVMe-Tiering (benötigt viel RAM & mehrere hundert GB freien NVMe-Speicher, niedrige Token-Rate)',
+          estimatedTokPerSec: 1.2,
+          placementTier: 'ssd',
+          installed: false,
+        },
+        {
+          id: 'kimi-k3-400b-colibri',
+          name: 'Kimi-K3 400B Ultra',
+          family: 'kimi',
+          repo: 'demo/Kimi-K3-400B',
+          summary: 'Ultra-Klasse, Demo mit genug Disk und Tiering.',
+          engine: 'colibri',
+          format: 'fp8',
+          sizeTier: 'ultra',
+          downloadGb: 220,
+          ramMinGb: 96,
+          ramGoodGb: 192,
+          vramHintGb: 40,
+          diskFreeGb: 520,
+          fit: 'tiered',
+          fitReason: 'Läuft per RAM/NVMe-Tiering — niedrige Token-Rate erwartet.',
+          ultraWarning:
+            'Ultra / NVMe-Tiering (benötigt viel RAM & mehrere hundert GB freien NVMe-Speicher, niedrige Token-Rate)',
+          estimatedTokPerSec: 2.4,
+          placementTier: 'ssd',
+          installed: false,
+        },
+        {
+          id: 'colibri-image-other',
+          name: 'Colibri Vision Demo (Other)',
+          family: 'vision',
+          repo: 'demo/colibri-vision',
+          summary: 'Unklare Größenklasse / Bildmodell.',
+          engine: 'colibri',
+          format: 'unknown',
+          sizeTier: 'other',
+          downloadGb: 6,
+          sizesEstimated: true,
+          diskFreeGb: 240,
+          fit: 'unknown',
+          fitReason: 'Fit konnte nicht ermittelt werden (Demo / kein Probe).',
+          installed: false,
+        },
+      ],
+    },
     inference: {
       mode: 'local',
       status: 'ready',
@@ -254,6 +436,8 @@ function seed(): DemoState {
           suitability: ['Coding', 'Allround'],
           installed: false,
           compatibility: 'yellow',
+          engine: 'llama',
+          format: 'gguf',
         },
         {
           id: 'qwen2.5-3b-instruct-q4_k_m',
@@ -264,6 +448,8 @@ function seed(): DemoState {
           suitability: ['Schnell', 'Allround'],
           installed: true,
           compatibility: 'green',
+          engine: 'llama',
+          format: 'gguf',
         },
         {
           id: 'deepseek-coder-6.7b-q4',
@@ -274,6 +460,8 @@ function seed(): DemoState {
           suitability: ['Coding'],
           installed: false,
           compatibility: 'yellow',
+          engine: 'llama',
+          format: 'gguf',
         },
       ],
     },
@@ -337,6 +525,17 @@ function loadDemo(): DemoState {
               }
             : base.inference.engine,
         colibri: parsed.inference?.colibri ?? base.inference.colibri,
+      },
+      colibriCatalog: {
+        ...base.colibriCatalog,
+        ...(parsed.colibriCatalog ?? {}),
+        models:
+          parsed.colibriCatalog?.models && Array.isArray(parsed.colibriCatalog.models)
+            ? base.colibriCatalog.models.map((seedModel) => {
+                const saved = parsed.colibriCatalog!.models.find((m) => m.id === seedModel.id)
+                return saved ? { ...seedModel, ...saved, id: seedModel.id } : seedModel
+              })
+            : base.colibriCatalog.models,
       },
     }
     return merged
@@ -558,16 +757,22 @@ export async function streamDemoAssistant(
   return out
 }
 
-function startDownload(targetId?: string) {
-  const model = demo.inference.models.find((m) => m.id === targetId) ?? demo.inference.models.find((m) => !m.installed)
-  const totalMb = Math.round((model?.sizeGb ?? 2) * 1024)
+function startDownload(targetId?: string, options?: { colibri?: boolean }) {
+  const llama =
+    demo.inference.models.find((m) => m.id === targetId) ??
+    (!options?.colibri ? demo.inference.models.find((m) => !m.installed) : undefined)
+  const colibri = demo.colibriCatalog.models.find((m) => m.id === targetId)
+  const sizeGb = options?.colibri ? colibri?.downloadGb : llama?.sizeGb
+  const id = options?.colibri ? colibri?.id : llama?.id
+  const name = options?.colibri ? colibri?.name : llama?.name
+  const totalMb = Math.round((sizeGb ?? 2) * 1024)
   demo.inference.download = {
     active: true,
     percent: 0,
     downloadedMb: 0,
     totalMb,
     speedMBs: 18,
-    targetId: model?.id,
+    targetId: id,
   }
   persist()
   if (downloadTimer) window.clearInterval(downloadTimer)
@@ -579,10 +784,12 @@ function startDownload(targetId?: string) {
     demo.inference.download.speedMBs = 12 + Math.round(Math.random() * 10)
     if (next >= 100) {
       demo.inference.download.active = false
-      const id = demo.inference.download.targetId
-      const found = demo.inference.models.find((m) => m.id === id)
-      if (found) found.installed = true
-      log(`Modell ${found?.name ?? id} heruntergeladen`)
+      const doneId = demo.inference.download.targetId
+      const foundLlama = demo.inference.models.find((m) => m.id === doneId)
+      const foundColibri = demo.colibriCatalog.models.find((m) => m.id === doneId)
+      if (foundLlama) foundLlama.installed = true
+      if (foundColibri) foundColibri.installed = true
+      log(`Modell ${foundColibri?.name ?? foundLlama?.name ?? name ?? doneId} heruntergeladen`)
       if (downloadTimer) window.clearInterval(downloadTimer)
       downloadTimer = null
     }
@@ -931,6 +1138,90 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     const q = (params.get('q') ?? '').toLowerCase()
     return ok({
       models: demo.inference.models.filter((m) => `${m.id} ${m.name}`.toLowerCase().includes(q)),
+    })
+  }
+  if (method === 'GET' && clean === '/inference/models/colibri') {
+    return ok({
+      source: demo.colibriCatalog.source,
+      upstreamSha: demo.colibriCatalog.upstreamSha,
+      message: demo.colibriCatalog.message,
+      models: demo.colibriCatalog.models,
+    })
+  }
+  if (method === 'POST' && clean === '/inference/models/colibri/download') {
+    const id = String(b.id ?? '')
+    const model = demo.colibriCatalog.models.find((m) => m.id === id)
+    if (!model) throw new ApiError(404, { error: 'Colibri-Modell nicht gefunden.' })
+    if (model.fit === 'not-enough-disk') {
+      throw new ApiError(400, {
+        error:
+          model.fitReason ||
+          `Nicht genug Speicherplatz für ${model.name} (Download ${model.downloadGb} GB).`,
+        code: 'not-enough-disk',
+      })
+    }
+    if (demo.colibriRuntimeMissing || !demo.inference.colibri.available) {
+      throw new ApiError(400, {
+        error:
+          demo.inference.colibri.message ||
+          'Colibri-Laufzeit fehlt. Bitte Runtime nachinstallieren oder Standard (llama.cpp) nutzen.',
+        code: 'colibri-runtime-missing',
+      })
+    }
+    const engineSwitched = demo.inference.localEngine !== 'colibri'
+    if (engineSwitched) {
+      demo.inference.localEngine = 'colibri'
+      demo.config.localEngine = 'colibri'
+    }
+    startDownload(id, { colibri: true })
+    log(`Colibri-Download gestartet: ${model.name}`)
+    persist()
+    return ok({
+      ...demo.inference,
+      engineSwitched,
+      message: engineSwitched
+        ? 'Engine automatisch auf Colibri umgeschaltet (Download).'
+        : undefined,
+    })
+  }
+  if (method === 'POST' && clean === '/inference/models/colibri/activate') {
+    const id = String(b.id ?? '')
+    const model = demo.colibriCatalog.models.find((m) => m.id === id)
+    if (!model) throw new ApiError(404, { error: 'Colibri-Modell nicht gefunden.' })
+    if (model.fit === 'not-enough-disk') {
+      throw new ApiError(400, {
+        error: model.fitReason || 'Nicht genug Speicherplatz für dieses Modell.',
+        code: 'not-enough-disk',
+      })
+    }
+    if (demo.colibriRuntimeMissing || !demo.inference.colibri.available) {
+      throw new ApiError(400, {
+        error:
+          demo.inference.colibri.message ||
+          'Colibri-Laufzeit fehlt. Bitte Runtime nachinstallieren oder Standard (llama.cpp) nutzen.',
+        code: 'colibri-runtime-missing',
+      })
+    }
+    if (!model.installed) {
+      throw new ApiError(400, { error: 'Modell ist noch nicht installiert. Bitte zuerst herunterladen.' })
+    }
+    const engineSwitched = demo.inference.localEngine !== 'colibri'
+    demo.inference.localEngine = 'colibri'
+    demo.config.localEngine = 'colibri'
+    demo.inference.model = id
+    demo.inference.status = 'ready'
+    demo.inference.port = 3928
+    log(`Colibri-Modell aktiviert: ${model.name}`)
+    persist()
+    return ok({
+      ...demo.inference,
+      ok: true,
+      id,
+      localEngine: 'colibri' as const,
+      engineSwitched,
+      message: engineSwitched
+        ? 'Engine automatisch auf Colibri umgeschaltet.'
+        : `Modell ${model.name} aktiviert.`,
     })
   }
   if (method === 'POST' && clean === '/inference/model') {

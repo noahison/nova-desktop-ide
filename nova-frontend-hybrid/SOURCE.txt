@@ -1,6 +1,6 @@
 repo: https://github.com/noahison/nova-frontend-v2
 branch: v2-hybrid
-commit: 9c1a050c4f897a15664449d3842110518725034f
-handoff: hybrid-9c1a050
-prior: 5cde925
-note: size-aware subtle magnet hover
+commit: 028656afbc472ebfa3a93a47cff7b7843da22572
+handoff: hybrid-028656a
+prior: 9c1a050
+note: Colibri MoE model library UI aligned to catalog contract

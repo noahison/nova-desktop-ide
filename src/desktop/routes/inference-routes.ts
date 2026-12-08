@@ -115,6 +115,54 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
       },
     },
     {
+      method: "GET",
+      path: "/inference/models/colibri",
+      handle: () => s.runtime.listColibriCatalog(),
+    },
+    {
+      method: "POST",
+      path: "/inference/models/colibri/download",
+      handle: async ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) {
+          throw badRequest("Ungültige Colibri-Modell-ID.");
+        }
+        try {
+          const result = await s.runtime.downloadColibriModel(body.id);
+          if (!result.ok) throw badRequest(result.message ?? "Colibri-Download fehlgeschlagen.");
+          return { ...result, snapshot: await s.runtime.snapshot() };
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw error;
+        }
+      },
+    },
+    {
+      method: "POST",
+      path: "/inference/models/colibri/activate",
+      handle: async ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) {
+          throw badRequest("Ungültige Colibri-Modell-ID.");
+        }
+        try {
+          const previous = await s.data.publicConfig();
+          const wasColibri = previous.localEngine === "colibri";
+          if (!wasColibri) {
+            await s.data.saveConfig({ localEngine: "colibri" });
+            await s.runtime.applyLocalEngine("colibri");
+          }
+          const result = await s.runtime.activateColibriModel(body.id, {
+            localEngine: wasColibri ? "colibri" : "llama",
+            download: true,
+          });
+          if (!result.ok) throw badRequest(result.message ?? "Colibri-Modell konnte nicht aktiviert werden.");
+          return { ...result, snapshot: await s.runtime.snapshot() };
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw error;
+        }
+      },
+    },
+    {
       method: "POST",
       path: "/inference/byok",
       handle: async ({ body }) => {

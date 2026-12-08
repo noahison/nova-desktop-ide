@@ -3,30 +3,31 @@ cursor:
   subagentId: "bc-0fce24ff-aa96-5e9b-bcbc-4569f02c9384"
 ---
 
-# Handoff: Size-aware subtle magnet hover
+# Handoff: Colibri MoE model library
 
 ## SHA
 
 | | |
 | --- | --- |
-| **Artifacts** | `9c1a050c4f897a15664449d3842110518725034f` (`v2-hybrid`) |
-| Short | `9c1a050` |
-| Folder | `hybrid-9c1a050` |
-| Prior | `5cde925` |
+| **Artifacts** | `028656afbc472ebfa3a93a47cff7b7843da22572` (`v2-hybrid`) |
+| Short | `028656a` |
+| Folder | `hybrid-028656a` |
+| Prior | `9c1a050` |
 | Node | **v22.23.5** |
 | PR | none (branch only; `main` untouched) |
 
 ## What changed
 
-1. **Shared utility** — `computeMagnetMaxOffset` + `useSubtleMagnetHover`: size from `getBoundingClientRect()`, small (<220w or <56h) → 1.5–2.5 px; medium cards → ≤1% width/height, capped at 4 px. Transform-only, leave snap `cubic-bezier(0.22, 1, 0.36, 1)`, `prefers-reduced-motion` → no move. Disabled = no effect.
-2. **Applied to** — GumCard (engine/model/dashboard/spend/settings/pulse chips), Button (all CTAs), Tabs, Sidebar nav + toggle, WebSearchToggle, MagnetButton (titlebar/statusbar), EmptyState CTA.
-3. **Cursor** — existing global `cursor: pointer` on interactive controls kept.
+1. **Contract alignment** — `src/lib/model-catalog.ts` normalizes `GET /inference/models/colibri` (`source`, `upstreamSha`, `models[]`) with `engine`, `format`, `sizeTier` (`sweet-spot` | `workstation` | `ultra` | `other`), `downloadGb`, `fit` (`vram` | `tiered` | `not-enough-disk` | `not-enough-ram` | `unknown`), `fitReason`, `ultraWarning`, optional tok/s. Defensive aliases for missing/legacy fields.
+2. **Models library UI** — Engine/format badges (`GGUF · Standard` vs `Colibri MoE · Pro / Low-VRAM`), filter chips Alle / Standard (GGUF) / Pro / MoE, Colibri sections by size tier with Ultra warning, fit badge + reason, disk/VRAM/RAM stats. Download/Activate disabled on `not-enough-disk`. Confirm before Colibri download/activate when `localEngine !== colibri`; toast on `engineSwitched`.
+3. **Mock** — Full catalog covering all tiers + fit statuses; routes `GET …/colibri`, `POST …/download`, `POST …/activate` (disk refuse, runtime missing, engine switch).
+4. **Hover / a11y** — Filter chips `cursor-pointer` + `motion-reduce`; GumCard magnet hover retained.
 
 ## Build
 
 ```bash
 npm ci
-VITE_NOVA_BUILD_ID=9c1a050 npm run build
+VITE_NOVA_BUILD_ID=028656a npm run build
 ```
 
 Prefer `window.__NOVA_BUILD_ID__`.
@@ -34,15 +35,15 @@ Prefer `window.__NOVA_BUILD_ID__`.
 ## Dist files
 
 ```
-assets/index-DxEkRUGW.js
-assets/style-BzqwpIag.css
+assets/index-CAd8KcNg.js
+assets/style-CT-01qAo.css
 favicon.svg
 index.html
 ```
 
 ## Verify
 
-- typecheck / test (69) / build / audit:demo / file:// / e2e-blackscreen green
+- typecheck / test (80) / build / audit:demo / file:// / e2e-blackscreen green
 
 ## Artifacts
 

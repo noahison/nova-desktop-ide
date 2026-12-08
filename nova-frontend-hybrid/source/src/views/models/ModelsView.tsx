@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { Button } from '@/components/ui/Button'
@@ -9,20 +9,52 @@ import { Tabs } from '@/components/ui/Tabs'
 import { apiGet, apiPost, runApi } from '@/lib/api'
 import { pickModelFile } from '@/lib/electron-bridge'
 import { isColibriRuntimeMissing } from '@/lib/local-engine'
+import {
+  engineFormatBadgeKey,
+  formatGb,
+  groupColibriByTier,
+  isModelActionBlocked,
+  llamaModelsToCatalog,
+  modelFitLabelKey,
+  modelMatchesLibraryFilter,
+  normalizeColibriCatalogResponse,
+  sizeTierHintKey,
+  sizeTierLabelKey,
+  sortCatalogModels,
+  type ColibriCatalogResponse,
+  type ColibriSizeTier,
+  type ModelLibraryFilter,
+  type NormalizedCatalogModel,
+} from '@/lib/model-catalog'
 import { useToast } from '@/lib/toast'
 import { useAppStore } from '@/stores/app-store'
-import type { InferenceModel, InferenceSnapshot } from '@/types/nova'
+import type { InferenceSnapshot } from '@/types/nova'
+import { cn } from '@/lib/cn'
 
 type ModelsTab = 'library' | 'engine' | 'cloud'
 type BusyAction = 'download' | 'load' | 'restart' | 'gpu' | 'import' | 'byok' | 'cancel' | null
 
-function isInstalled(model: InferenceModel, snapshot: InferenceSnapshot | null): boolean {
+function isInstalled(model: NormalizedCatalogModel, snapshot: InferenceSnapshot | null): boolean {
   if (model.installed) return true
   return Boolean(
     snapshot?.model &&
       snapshot.model === model.id &&
       (snapshot.modelPhase === 'ready' || snapshot.status === 'ready' || snapshot.runtimePhase === 'ready'),
   )
+}
+
+function fitTone(status: NormalizedCatalogModel['fit']): string {
+  switch (status) {
+    case 'vram':
+      return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+    case 'tiered':
+      return 'border-sky-500/40 bg-sky-500/10 text-sky-100'
+    case 'not-enough-disk':
+    case 'not-enough-ram':
+      return 'border-red-500/40 bg-red-500/10 text-red-100'
+    default:
+      return 'border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)]'
+  }
 }
 
 export function ModelsView() {
@@ -39,6 +71,8 @@ export function ModelsView() {
   } = useAppStore()
   const [tab, setTab] = useState<ModelsTab>('library')
   const [snapshot, setSnapshot] = useState<InferenceSnapshot | null>(inference)
+  const [colibriCatalog, setColibriCatalog] = useState<ColibriCatalogResponse | null>(null)
+  const [libraryFilter, setLibraryFilter] = useState<ModelLibraryFilter>('all')
   const [query, setQuery] = useState('')
   const [provider, setProvider] = useState<'openai' | 'anthropic' | 'openrouter' | 'custom'>('openrouter')
   const [apiKey, setApiKey] = useState('')
@@ -46,6 +80,16 @@ export function ModelsView() {
   const [baseURL, setBaseURL] = useState('https://openrouter.ai/api/v1')
   const [busy, setBusy] = useState<BusyAction>(null)
   const [inlineError, setInlineError] = useState<string | null>(null)
+
+  async function reloadColibriCatalog() {
+    const next = await runApi(
+      () => apiGet<ColibriCatalogResponse>('/inference/models/colibri'),
+      () => {
+        /* soft-fail: library still shows llama models */
+      },
+    )
+    if (next) setColibriCatalog(normalizeColibriCatalogResponse(next))
+  }
 
   async function reload() {
     const next = await runApi(() => apiGet<InferenceSnapshot>('/inference'), (message) => {
@@ -57,6 +101,7 @@ export function ModelsView() {
       setInlineError(null)
       await refreshInference()
     }
+    await reloadColibriCatalog()
   }
 
   useEffect(() => {
@@ -77,11 +122,24 @@ export function ModelsView() {
     return () => window.clearInterval(timer)
   }, [snapshot?.download?.active])
 
-  const models = (snapshot?.models ?? []) as InferenceModel[]
-  const filtered = models.filter((model) => {
-    const hay = `${model.id} ${model.name ?? ''}`.toLowerCase()
-    return hay.includes(query.toLowerCase())
-  })
+  const catalogModels = useMemo(() => {
+    const llama = llamaModelsToCatalog(snapshot?.models ?? [])
+    const colibri = colibriCatalog?.models ?? []
+    return sortCatalogModels([...llama, ...colibri])
+  }, [snapshot?.models, colibriCatalog])
+
+  const filtered = useMemo(() => {
+    const q = query.toLowerCase()
+    return catalogModels.filter((model) => {
+      if (!modelMatchesLibraryFilter(model, libraryFilter)) return false
+      if (!q) return true
+      const hay = `${model.id} ${model.name} ${model.family ?? ''} ${model.summary ?? ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [catalogModels, libraryFilter, query])
+
+  const standardModels = filtered.filter((m) => m.engine === 'llama')
+  const colibriGroups = groupColibriByTier(filtered)
 
   async function withBusy<T>(action: BusyAction, fn: () => Promise<T>): Promise<T | null> {
     setBusy(action)
@@ -96,6 +154,13 @@ export function ModelsView() {
     }
   }
 
+  function confirmColibriEngineSwitch(action: 'download' | 'activate'): boolean {
+    if (localEngine === 'colibri') return true
+    return window.confirm(
+      t(action === 'download' ? 'models.colibriSwitchConfirmDownload' : 'models.colibriSwitchConfirmActivate'),
+    )
+  }
+
   /** Select model, then start download with setup body `{ action }` only. */
   async function startDownload(id: string) {
     const result = await withBusy('download', async () => {
@@ -106,6 +171,33 @@ export function ModelsView() {
       setSnapshot(result)
       await refreshInference()
       toast(t('models.downloadStarted'))
+    } else {
+      await reload()
+    }
+  }
+
+  async function startColibriDownload(model: NormalizedCatalogModel) {
+    if (isModelActionBlocked(model)) {
+      setInlineError(model.fitReason || t('models.fitNotEnoughDisk'))
+      toastError(model.fitReason || t('models.fitNotEnoughDisk'))
+      return
+    }
+    if (!confirmColibriEngineSwitch('download')) return
+    const result = await withBusy('download', () =>
+      apiPost<InferenceSnapshot & { engineSwitched?: boolean; message?: string }>(
+        '/inference/models/colibri/download',
+        { id: model.id },
+      ),
+    )
+    if (result) {
+      setSnapshot(result)
+      await refreshInference()
+      if (result.engineSwitched) {
+        toast(result.message || t('models.colibriEngineSwitched'))
+      } else {
+        toast(t('models.downloadStarted'))
+      }
+      await reloadColibriCatalog()
     } else {
       await reload()
     }
@@ -129,6 +221,27 @@ export function ModelsView() {
       setSnapshot(result)
       await refreshInference()
       toast(t('models.loaded'))
+    }
+  }
+
+  async function activateColibriModel(model: NormalizedCatalogModel) {
+    if (isModelActionBlocked(model)) {
+      setInlineError(model.fitReason || t('models.fitNotEnoughDisk'))
+      toastError(model.fitReason || t('models.fitNotEnoughDisk'))
+      return
+    }
+    if (!confirmColibriEngineSwitch('activate')) return
+    const result = await withBusy('load', () =>
+      apiPost<InferenceSnapshot & { engineSwitched?: boolean; message?: string }>(
+        '/inference/models/colibri/activate',
+        { id: model.id },
+      ),
+    )
+    if (result) {
+      setSnapshot(result)
+      await refreshInference()
+      toast(result.message || (result.engineSwitched ? t('models.colibriEngineSwitched') : t('models.loaded')))
+      await reloadColibriCatalog()
     }
   }
 
@@ -187,6 +300,176 @@ export function ModelsView() {
   const downloadState = snapshot?.download
   const activeGpu = snapshot?.gpuPreference ?? 'auto'
   const selectedLabel = snapshot?.modelLabel || snapshot?.model || '—'
+  const filterItems: { id: ModelLibraryFilter; label: string }[] = [
+    { id: 'all', label: t('models.filterAll') },
+    { id: 'standard', label: t('models.filterStandard') },
+    { id: 'pro', label: t('models.filterPro') },
+  ]
+
+  function renderModelCard(model: NormalizedCatalogModel) {
+    const installed = isInstalled(model, snapshot)
+    const isActive = snapshot?.model === model.id
+    const downloadingThis =
+      Boolean(downloadState?.active) &&
+      (downloadState?.targetId === model.id || (isActive && !installed))
+    const blocked = isModelActionBlocked(model)
+    const tierKey = sizeTierLabelKey(model.sizeTier)
+    const isColibri = model.engine === 'colibri'
+
+    return (
+      <GumCard
+        key={model.id}
+        as="div"
+        className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4"
+        data-testid={`model-card-${model.id}`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-medium">{model.name}</div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <span
+                className="rounded border border-[var(--border)] bg-[var(--elevated)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]"
+                data-testid="model-engine-badge"
+              >
+                {t(engineFormatBadgeKey(model))}
+              </span>
+              {tierKey ? (
+                <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                  {t(tierKey)}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-2 text-xs text-[var(--muted)]">
+              {isColibri ? (
+                <>
+                  {t('models.downloadSize')}: {formatGb(model.downloadGb)} GB
+                  {model.vramHintGb != null ? ` · VRAM ~${formatGb(model.vramHintGb)} GB` : ''}
+                  {model.ramMinGb != null ? ` · RAM ≥${formatGb(model.ramMinGb)} GB` : ''}
+                  {model.diskFreeGb != null
+                    ? ` · ${t('models.diskFree')}: ${formatGb(model.diskFreeGb)} GB`
+                    : ''}
+                </>
+              ) : (
+                <>
+                  {model.quant ?? '—'} · {formatGb(model.downloadGb)} GB · VRAM{' '}
+                  {formatGb(model.vramHintGb)} GB
+                </>
+              )}
+            </div>
+            <div className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+              {installed
+                ? isActive
+                  ? t('models.statusActive')
+                  : t('models.statusInstalled')
+                : downloadingThis
+                  ? t('models.statusDownloading')
+                  : t('models.statusAvailable')}
+            </div>
+          </div>
+          {!isColibri ? (
+            <span
+              className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                model.compatibility === 'green'
+                  ? 'bg-emerald-400'
+                  : model.compatibility === 'red'
+                    ? 'bg-red-400'
+                    : 'bg-amber-300'
+              }`}
+            />
+          ) : null}
+        </div>
+
+        {isColibri ? (
+          <div className="mt-3 space-y-2">
+            <div
+              className={cn(
+                'rounded-md border px-2.5 py-2 text-xs',
+                fitTone(model.fit),
+              )}
+              data-testid="model-fit-status"
+            >
+              <div className="font-medium">{t(modelFitLabelKey(model.fit))}</div>
+              {model.fitReason ? (
+                <div className="mt-0.5 opacity-90">{model.fitReason}</div>
+              ) : null}
+            </div>
+            {model.ultraWarning || model.sizeTier === 'ultra' ? (
+              <div
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-100"
+                data-testid="model-ultra-warning"
+              >
+                {model.ultraWarning || t('models.tierUltraHint')}
+              </div>
+            ) : null}
+            {model.estimatedTokPerSec != null ? (
+              <div className="text-[11px] text-[var(--muted)]">
+                {t('models.colibriTokPerSec')}: {formatGb(model.estimatedTokPerSec, 1)}{' '}
+                {t('models.colibriTokUnit')}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!isColibri && (model.suitability?.length ?? 0) > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-2 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+            {model.suitability.map((tag) => (
+              <span key={tag} className="rounded border border-[var(--border)] px-1.5 py-0.5">
+                {tag}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="mt-4 flex flex-col gap-2">
+          {blocked ? (
+            <p className="text-xs text-red-200" role="status">
+              {t('models.actionBlockedDisk')}
+            </p>
+          ) : null}
+          <div className="flex gap-2">
+            {installed ? (
+              <Button
+                variant="primary"
+                loading={busy === 'load'}
+                disabled={(Boolean(busy) && busy !== 'load') || blocked}
+                onClick={() =>
+                  void (isColibri ? activateColibriModel(model) : loadModel(model.id))
+                }
+              >
+                {isActive ? t('models.activate') : t('models.load')}
+              </Button>
+            ) : (
+              <Button
+                loading={busy === 'download' && !installed}
+                disabled={Boolean(busy) || Boolean(downloadState?.active) || blocked}
+                title={blocked ? model.fitReason || t('models.fitNotEnoughDisk') : undefined}
+                onClick={() =>
+                  void (isColibri ? startColibriDownload(model) : startDownload(model.id))
+                }
+              >
+                {t('models.download')}
+              </Button>
+            )}
+          </div>
+        </div>
+      </GumCard>
+    )
+  }
+
+  function renderTierSection(tier: ColibriSizeTier, models: NormalizedCatalogModel[]) {
+    const labelKey = sizeTierLabelKey(tier)
+    const hintKey = sizeTierHintKey(tier)
+    if (!labelKey || models.length === 0) return null
+    return (
+      <section key={tier} className="space-y-3" data-testid={`moe-tier-${tier}`}>
+        <div>
+          <h2 className="text-sm font-semibold text-[var(--fg)]">{t(labelKey)}</h2>
+          {hintKey ? <p className="mt-0.5 text-xs text-[var(--muted)]">{t(hintKey)}</p> : null}
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">{models.map(renderModelCard)}</div>
+      </section>
+    )
+  }
 
   return (
     <div className="flex h-full flex-col fade-in">
@@ -237,6 +520,37 @@ export function ModelsView() {
                 }}
               />
             </div>
+
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('models.libraryFilters')}>
+              {filterItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={libraryFilter === item.id}
+                  data-testid={`library-filter-${item.id}`}
+                  className={cn(
+                    'cursor-pointer rounded-md border px-3 py-1.5 text-xs transition-[transform,border-color,background-color,color] duration-150',
+                    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
+                    'motion-reduce:transition-none',
+                    libraryFilter === item.id
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--fg)]'
+                      : 'border-[var(--border)] bg-[var(--elevated)] text-[var(--muted)] hover:border-[var(--fg)]/30 hover:text-[var(--fg)]',
+                  )}
+                  onClick={() => setLibraryFilter(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {colibriCatalog?.source === 'static-fallback' ? (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                {t('models.catalogFallback')}
+                {colibriCatalog.message ? ` — ${colibriCatalog.message}` : ''}
+              </div>
+            ) : null}
+
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -255,10 +569,14 @@ export function ModelsView() {
                   </Button>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-[var(--elevated)]">
-                  <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${downloadState.percent ?? 0}%` }} />
+                  <div
+                    className="h-full bg-[var(--accent)] transition-all motion-reduce:transition-none"
+                    style={{ width: `${downloadState.percent ?? 0}%` }}
+                  />
                 </div>
                 <div className="mt-2 text-xs text-[var(--muted)]">
-                  {downloadState.downloadedMb ?? 0} / {downloadState.totalMb ?? 0} MB · {downloadState.speedMBs ?? 0} MB/s
+                  {downloadState.downloadedMb ?? 0} / {downloadState.totalMb ?? 0} MB ·{' '}
+                  {downloadState.speedMBs ?? 0} MB/s
                 </div>
               </div>
             ) : downloadState?.error ? (
@@ -266,78 +584,24 @@ export function ModelsView() {
                 {downloadState.error}
               </div>
             ) : null}
+
             {filtered.length === 0 ? (
               <EmptyState title={t('empty.noModel')} actionLabel={t('empty.noModelCta')} onAction={() => setView('models')} />
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {filtered.map((model) => {
-                  const installed = isInstalled(model, snapshot)
-                  const isActive = snapshot?.model === model.id
-                  const downloadingThis =
-                    Boolean(downloadState?.active) &&
-                    (downloadState?.targetId === model.id || (isActive && !installed))
-                  return (
-                    <GumCard
-                      key={model.id}
-                      as="div"
-                      className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="font-medium">{model.name ?? model.id}</div>
-                          <div className="mt-1 text-xs text-[var(--muted)]">
-                            {model.quant ?? '—'} · {model.sizeGb ?? '—'} GB · VRAM {model.vramGb ?? '—'} GB
-                          </div>
-                          <div className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                            {installed
-                              ? isActive
-                                ? t('models.statusActive')
-                                : t('models.statusInstalled')
-                              : downloadingThis
-                                ? t('models.statusDownloading')
-                                : t('models.statusAvailable')}
-                          </div>
-                        </div>
-                        <span
-                          className={`mt-1 h-2.5 w-2.5 rounded-full ${
-                            model.compatibility === 'green'
-                              ? 'bg-emerald-400'
-                              : model.compatibility === 'red'
-                                ? 'bg-red-400'
-                                : 'bg-amber-300'
-                          }`}
-                        />
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                        {(model.suitability ?? []).map((tag) => (
-                          <span key={tag} className="rounded border border-[var(--border)] px-1.5 py-0.5">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="mt-4 flex gap-2">
-                        {installed ? (
-                          <Button
-                            variant="primary"
-                            loading={busy === 'load'}
-                            disabled={Boolean(busy) && busy !== 'load'}
-                            onClick={() => void loadModel(model.id)}
-                          >
-                            {isActive ? t('models.activate') : t('models.load')}
-                          </Button>
-                        ) : (
-                          <Button
-                            loading={busy === 'download' && !installed}
-                            disabled={Boolean(busy) || Boolean(downloadState?.active)}
-                            onClick={() => void startDownload(model.id)}
-                          >
-                            {t('models.download')}
-                          </Button>
-                        )}
-                      </div>
-                    </GumCard>
-                  )
-                })}
+              <div className="space-y-8">
+                {standardModels.length > 0 && (libraryFilter === 'all' || libraryFilter === 'standard') ? (
+                  <section className="space-y-3" data-testid="moe-tier-standard">
+                    <div>
+                      <h2 className="text-sm font-semibold text-[var(--fg)]">{t('models.sectionStandard')}</h2>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">{t('models.sectionStandardHint')}</p>
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {standardModels.map(renderModelCard)}
+                    </div>
+                  </section>
+                ) : null}
+                {(libraryFilter === 'all' || libraryFilter === 'pro') &&
+                  colibriGroups.map((group) => renderTierSection(group.tier, group.models))}
               </div>
             )}
           </div>
@@ -421,7 +685,7 @@ export function ModelsView() {
             <select
               value={provider}
               onChange={(event) => setProvider(event.target.value as typeof provider)}
-              className="w-full rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2 text-sm outline-none"
+              className="w-full cursor-pointer rounded-md border border-[var(--border)] bg-[var(--elevated)] px-3 py-2 text-sm outline-none"
             >
               <option value="openai">OpenAI</option>
               <option value="anthropic">Anthropic</option>

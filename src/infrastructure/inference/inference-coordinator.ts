@@ -28,6 +28,17 @@ import {
 } from "../../core/inference-runtime.js";
 import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
 import { probeColibriStatus, type ColibriStatusView, type LocalEngineId } from "./colibri-status.js";
+import {
+  assertDiskForDownload,
+  colibriModelDir,
+  downloadColibriCatalogModel,
+  freeDiskGb,
+  isColibriModelInstalled,
+  loadColibriCatalog,
+  type ColibriActivateResult,
+  type ColibriCatalogResponse,
+  type ColibriDownloadResult,
+} from "./colibri-catalog.js";
 import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
 import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
 import {
@@ -159,7 +170,11 @@ async function detectOllama(fetchImpl: typeof fetch): Promise<boolean> {
 type StoredRuntime = { mode: InferenceMode; setup: SetupChoice; gpu: GpuPreference; modelId: string | null };
 
 function storedModelId(value: unknown): string | null {
-  return typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value) ? value : null;
+  if (typeof value !== "string") return null;
+  if (/^[A-Za-z0-9._-]{1,80}$/.test(value)) return value;
+  // Colibri MoE catalog selection (engine-scoped id).
+  if (/^colibri:[A-Za-z0-9._-]{1,72}$/.test(value)) return value;
+  return null;
 }
 
 function isSetupChoice(value: unknown): value is SetupChoice {
@@ -265,6 +280,8 @@ export class InferenceCoordinator {
   private library: LocalModelSpec[] = [];
   private pending: LocalModelSpec | null = null;
   private importing = false;
+  /** Active Colibri MoE catalog selection (download progress surfaces via snapshot.model). */
+  private colibriSelection: { id: string; label: string; bytes: number } | null = null;
 
   constructor(
     private readonly host: InferenceHost,
@@ -484,6 +501,169 @@ export class InferenceCoordinator {
       : "Lokale Engine: llama-server (Standard). Colibri gestoppt.");
   }
 
+  /** MoE catalog listing (live Python or static-fallback). */
+  listColibriCatalog(): ColibriCatalogResponse {
+    return loadColibriCatalog({ modelsDir: this.modelsDir });
+  }
+
+  /**
+   * Download a Colibri catalog model via setup_download.py.
+   * Refuses when free disk is insufficient. Progress updates snapshot.model.
+   */
+  async downloadColibriModel(id: string): Promise<ColibriDownloadResult> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
+      return { ok: false, id, message: "Ungültige Modell-ID." };
+    }
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    if (this.task) {
+      return { ok: false, id, message: "Ein anderer Download läuft bereits." };
+    }
+    const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
+    const entry = catalog.models.find((model) => model.id === id);
+    if (!entry) return { ok: false, id, message: `Unbekanntes Colibri-Modell: ${id}` };
+
+    if (isColibriModelInstalled(this.modelsDir, id)) {
+      const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+      this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+      this.received = bytes;
+      this.transferPhase = "idle";
+      this.error = null;
+      return {
+        ok: true,
+        id,
+        message: "Colibri-Modell ist bereits installiert.",
+        modelDir: colibriModelDir(this.modelsDir, id),
+        bytesTotal: bytes,
+        bytesDone: bytes,
+      };
+    }
+
+    const diskGate = assertDiskForDownload(entry.downloadGb, freeDiskGb(this.modelsDir) ?? entry.diskFreeGb ?? null);
+    if (!diskGate.ok) {
+      this.transferPhase = "failed";
+      this.error = diskGate.message;
+      this.host.log(diskGate.message);
+      return { ok: false, id, message: diskGate.message, diskRefused: true };
+    }
+
+    const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+    this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+    this.received = 0;
+    this.samples = [];
+    this.error = null;
+    this.transferPhase = "downloading";
+    this.cancelled = false;
+    this.host.log(`Colibri-Download startet: ${entry.name} (~${entry.downloadGb.toFixed(1)} GB).`);
+
+    const controller = new AbortController();
+    this.abort = controller;
+    let downloadOk = false;
+    this.task = (async () => {
+      try {
+        const result = await downloadColibriCatalogModel({
+          id,
+          modelsDir: this.modelsDir,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            this.received = progress.received;
+            this.transferPhase = progress.phase;
+            this.samples.push({ at: Date.now(), bytes: progress.received });
+            const cutoff = Date.now() - 10_000;
+            if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
+          },
+        });
+        if (!result.ok) {
+          this.transferPhase = this.cancelled ? "paused" : "failed";
+          this.error = result.message ?? "Colibri-Download fehlgeschlagen.";
+          this.host.log(this.error);
+          return;
+        }
+        this.received = result.bytesDone ?? bytes;
+        this.transferPhase = "idle";
+        this.error = null;
+        downloadOk = true;
+        this.host.log(`Colibri-Modell bereit: ${entry.name}`);
+      } catch (error) {
+        if (this.cancelled) {
+          this.transferPhase = "paused";
+          this.error = null;
+          return;
+        }
+        this.transferPhase = "failed";
+        this.error = error instanceof Error ? error.message : "Colibri-Download fehlgeschlagen.";
+        this.host.log(this.error);
+      } finally {
+        this.abort = undefined;
+      }
+    })().finally(() => { this.task = null; });
+
+    await this.task;
+    return {
+      ok: downloadOk,
+      id,
+      message: downloadOk ? "Colibri-Modell heruntergeladen." : this.error ?? "Download fehlgeschlagen.",
+      modelDir: colibriModelDir(this.modelsDir, id),
+      bytesTotal: bytes,
+      bytesDone: this.received,
+      diskRefused: Boolean(this.error && /Speicherplatz/i.test(this.error)),
+    };
+  }
+
+  /**
+   * Activate a Colibri catalog model. Caller must persist localEngine=colibri first
+   * (or this method returns a clear engine-switch hint). Does not touch llama default.
+   */
+  async activateColibriModel(id: string, options?: { localEngine?: LocalEngineId; download?: boolean }): Promise<ColibriActivateResult> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
+      return { ok: false, id, engineSwitched: false, localEngine: "colibri", message: "Ungültige Modell-ID." };
+    }
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+
+    const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
+    const entry = catalog.models.find((model) => model.id === id);
+    if (!entry) {
+      return { ok: false, id, engineSwitched: false, localEngine: "colibri", message: `Unbekanntes Colibri-Modell: ${id}` };
+    }
+
+    const previous = options?.localEngine ?? "llama";
+    const engineSwitched = previous !== "colibri";
+    const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+    this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+    this.modes.write({ modelId: `colibri:${entry.id}` });
+
+    const installed = isColibriModelInstalled(this.modelsDir, id);
+    const modelDir = colibriModelDir(this.modelsDir, id);
+    if (!installed && options?.download !== false) {
+      const dl = await this.downloadColibriModel(id);
+      if (!dl.ok) {
+        return {
+          ok: false,
+          id,
+          engineSwitched,
+          localEngine: "colibri",
+          needsDownload: true,
+          modelDir,
+          message: dl.message ?? "Download fehlgeschlagen.",
+        };
+      }
+    }
+
+    this.host.log(engineSwitched
+      ? `Colibri-Modell aktiviert (${entry.name}). Engine wurde auf colibri umgestellt.`
+      : `Colibri-Modell aktiviert (${entry.name}).`);
+    return {
+      ok: true,
+      id,
+      engineSwitched,
+      localEngine: "colibri",
+      needsDownload: !installed,
+      modelDir,
+      message: engineSwitched
+        ? `Engine auf Colibri umgestellt. Modell „${entry.name}“ ist aktiv.`
+        : `Modell „${entry.name}“ ist aktiv (Colibri).`,
+    };
+  }
+
   /** Remembers which local model to install. A running task keeps the model it started with. */
   async setLocalModel(id: string): Promise<void> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) throw new InferenceRuntimeError("no_tool_model");
@@ -663,10 +843,15 @@ export class InferenceCoordinator {
       byok = { provider: this.host.byokProvider(), hasKey: config.hasApiKey, baseURL: config.baseURL, model: config.model };
       localEngine = config.localEngine === "colibri" ? "colibri" : "llama";
     } catch { /* config stays empty; the key is never part of this view */ }
+    const colibriModelPath = this.colibriSelection
+      ? colibriModelDir(this.modelsDir, this.colibriSelection.id)
+      : null;
     const colibri = probeColibriStatus({
       env: process.env,
       platform: process.platform,
-      modelDir: null,
+      modelDir: localEngine === "colibri" && colibriModelPath && fs.existsSync(colibriModelPath)
+        ? colibriModelPath
+        : null,
     });
     return {
       mode: this.mode(),
@@ -735,6 +920,22 @@ export class InferenceCoordinator {
     }
     if (this.hardware) {
       const chosen = this.modes.readModel();
+      if (chosen?.startsWith("colibri:")) {
+        const colibriId = chosen.slice("colibri:".length);
+        if (!this.colibriSelection || this.colibriSelection.id !== colibriId) {
+          const catalog = loadColibriCatalog({ modelsDir: this.modelsDir, forceStatic: true });
+          const entry = catalog.models.find((model) => model.id === colibriId);
+          if (entry) {
+            this.colibriSelection = {
+              id: entry.id,
+              label: entry.name,
+              bytes: Math.max(1, Math.round(entry.downloadGb * 1_000_000_000)),
+            };
+          }
+        }
+        this.selection = { model: null, reason: "selected" };
+        return this.selection;
+      }
       if (!this.selection || (chosen !== null && this.selection.model?.id !== chosen)) {
         this.selection = resolveLocalSelection(this.hardware, this.knownModels(), chosen);
       }
@@ -743,6 +944,28 @@ export class InferenceCoordinator {
   }
 
   private modelView(): InferenceSnapshot["model"] {
+    if (this.colibriSelection) {
+      const sel = this.colibriSelection;
+      let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
+      let received = this.received;
+      if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {
+        phase = this.transferPhase;
+      } else if (isColibriModelInstalled(this.modelsDir, sel.id)) {
+        phase = "ready";
+        received = sel.bytes;
+      }
+      const error = phase === "failed" ? this.error : null;
+      return {
+        id: sel.id,
+        label: sel.label,
+        bytes: sel.bytes,
+        received,
+        supportsTools: true,
+        phase,
+        error,
+        speed: downloadSpeed(this.samples),
+      };
+    }
     const model = this.selection?.model;
     if (!model) return null;
     const paths = installedPaths(this.modelsDir, model);

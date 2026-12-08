@@ -8,6 +8,7 @@ import {
   normalizeLocalEngine,
   normalizeSidecarEngineHealth,
 } from '@/lib/local-engine'
+import { normalizeColibriCatalogResponse } from '@/lib/model-catalog'
 import type { FileNode, InferenceModel, InferenceSnapshot, PublicConfig } from '@/types/nova'
 
 type UnknownRecord = Record<string, unknown>
@@ -292,6 +293,8 @@ const INFERENCE_SNAPSHOT_PATHS = new Set([
   '/inference/model',
   '/inference/byok',
   '/inference/models/import',
+  '/inference/models/colibri/download',
+  '/inference/models/colibri/activate',
 ])
 
 function normalizeLogs(raw: unknown): unknown[] {
@@ -340,8 +343,24 @@ export function mapApiResponse(method: string, path: string, raw: unknown): unkn
   if ((method === 'GET' || method === 'POST') && clean === '/config') {
     return normalizePublicConfig(raw)
   }
+  if (method === 'GET' && clean === '/inference/models/colibri') {
+    return normalizeColibriCatalogResponse(raw)
+  }
   if (INFERENCE_SNAPSHOT_PATHS.has(clean) && (method === 'GET' || method === 'POST')) {
-    return normalizeInferenceSnapshot(raw)
+    const snapshot = normalizeInferenceSnapshot(raw)
+    // Preserve activate/download extras from the contract (engineSwitched, message).
+    const record = asRecord(raw)
+    if (record && (clean.endsWith('/colibri/download') || clean.endsWith('/colibri/activate'))) {
+      return {
+        ...snapshot,
+        engineSwitched: Boolean(record.engineSwitched),
+        message: asString(record.message) ?? undefined,
+        ok: asBoolean(record.ok),
+        id: asString(record.id),
+        localEngine: normalizeLocalEngine(record.localEngine ?? snapshot.localEngine),
+      }
+    }
+    return snapshot
   }
   return raw
 }

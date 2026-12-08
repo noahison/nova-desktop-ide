@@ -8,18 +8,18 @@ Additive integration of the clean-sheet hybrid UI into the Electron desktop app.
 | --- | --- |
 | Repo | https://github.com/noahison/nova-frontend-v2 |
 | Branch | `v2-hybrid` |
-| **Artifact SHA** | `9c1a050c4f897a15664449d3842110518725034f` |
-| Prior vendored | `84c2298` → … → `5cde925` |
-| Why `9c1a050` | Size-aware subtle magnet hover on cards/buttons/tabs/nav |
-| Handoff | Project store `internal/hybrid-9c1a050/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
-| FE notes | `internal/colibri-contract.md` (JustVugg@3f367b9); selection = `localEngine`, sidecar health stays `engine: { missing, message }` |
+| **Artifact SHA** | `028656afbc472ebfa3a93a47cff7b7843da22572` |
+| Prior vendored | `84c2298` → … → `9c1a050` |
+| Why `028656a` | Colibri MoE model library UI (engine/format, sizeTier, fit, download/activate) |
+| Handoff | Project store `internal/hybrid-028656a/{dist.tar.gz,src.tar.gz,HANDOFF.md}` |
+| FE notes | `internal/colibri-contract.md` (JustVugg@3f367b9); selection = `localEngine`; MoE catalog `GET /inference/models/colibri` |
 
 ## What was vendored from nova-frontend-v2
 
 | Path in this repo | Origin |
 | --- | --- |
-| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `9c1a050` (`index.html`, `assets/index-DxEkRUGW.js`, `assets/style-BzqwpIag.css`, `favicon.svg`) |
-| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `9c1a050` |
+| `nova-frontend-hybrid/dist/` | `dist.tar.gz` from SHA `028656a` (`index.html`, `assets/index-CAd8KcNg.js`, `assets/style-CT-01qAo.css`, `favicon.svg`) |
+| `nova-frontend-hybrid/source/` | `src.tar.gz` git archive of SHA `028656a` |
 | `nova-frontend-hybrid/HANDOFF.md` | Copy of builder handoff |
 | `nova-frontend-hybrid/SOURCE.txt` | SHA / branch pointers |
 

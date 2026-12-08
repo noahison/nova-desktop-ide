@@ -11,6 +11,9 @@ included (runtime under resources/colibri):
   setup_hw.py
   model_fit.py
   resource_plan.py
+  setup_catalog.py       # MoE download catalog (JustVugg @ 3f367b9)
+  setup_download.py      # HF download / verify for catalog entries
+  catalog-static.json    # baked fallback when Python/scripts missing
   openai_server.py
   doctor.py
   family_registry.py

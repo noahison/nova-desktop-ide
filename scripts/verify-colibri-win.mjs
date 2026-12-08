@@ -33,6 +33,10 @@ const REQUIRED_SCRIPTS = [
   "setup_hw.py",
   "model_fit.py",
   "doctor.py",
+  "setup_catalog.py",
+  "setup_download.py",
+  "family_registry.py",
+  "catalog-static.json",
 ];
 
 function resolveColibriRoot() {

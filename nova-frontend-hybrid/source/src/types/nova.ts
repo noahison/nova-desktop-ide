@@ -245,6 +245,9 @@ export interface InferenceModel {
   recommended?: boolean
   fits?: boolean
   compatibility?: 'green' | 'yellow' | 'red' | string
+  /** Optional engine hint when snapshot mixes catalogs. */
+  engine?: LocalEngine | string
+  format?: string
   [key: string]: unknown
 }
 

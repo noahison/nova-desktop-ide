@@ -185,6 +185,7 @@
           "SOURCE.txt",
           "coli",
           "*.py",
+          "catalog-static.json",
           "shaders/**/*",
           "win32-x64/**/*",
           "!**/__pycache__/**",

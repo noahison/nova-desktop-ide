@@ -72,16 +72,23 @@ jobs:
           set -e
           echo "=== win-unpacked/resources/colibri (required scripts + colibri.exe) ==="
           node scripts/verify-colibri-win.mjs release-final/win-unpacked --strict --list
-      - name: Spot-check NSIS installer contains Colibri scripts (7z)
+      - name: Spot-check packaged app archive contains Colibri (nested nsis.7z)
         shell: bash
         run: |
           set -e
-          INSTALLER=$(ls release-final/*hybrid*-win-*.exe | head -1)
-          echo "Inspecting installer: $INSTALLER"
-          # NSIS archives are readable by 7z on windows-2022 runners.
-          # Use grep (ripgrep is not installed on the runner image).
-          7z l -ba "$INSTALLER" | tee /tmp/nsis-listing.txt >/dev/null
-          grep -E 'resources[/\\]colibri[/\\](openai_server\.py|resource_plan\.py|setup_hw\.py|model_fit\.py|doctor\.py|setup_catalog\.py|setup_download\.py|family_registry\.py|catalog-static\.json|win32-x64[/\\]colibri\.exe)' /tmp/nsis-listing.txt || true
+          # electron-builder packs win-unpacked into *.nsis.7z, then wraps that in the outer .exe.
+          # Listing the outer installer does not show individual resources — inspect the nested 7z.
+          ARCHIVE=$(ls release-final/*x64.nsis.7z 2>/dev/null | head -1 || true)
+          if [ -z "$ARCHIVE" ]; then
+            ARCHIVE=$(ls release-final/*.nsis.7z 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$ARCHIVE" ]; then
+            echo "No *.nsis.7z found — falling back to win-unpacked verify only (already strict above)."
+            ls -la release-final | head -40
+            exit 0
+          fi
+          echo "Inspecting app archive: $ARCHIVE"
+          7z l -ba "$ARCHIVE" | tee /tmp/nsis-listing.txt >/dev/null
           missing=0
           for needle in \
             "resources/colibri/openai_server.py" \
@@ -95,26 +102,23 @@ jobs:
             "resources/colibri/catalog-static.json" \
             "resources/colibri/win32-x64/colibri.exe"
           do
-            alt="${needle//\//\\}"
-            if grep -F "$needle" /tmp/nsis-listing.txt >/dev/null \
-              || grep -F "$alt" /tmp/nsis-listing.txt >/dev/null \
-              || grep -Fi "$(basename "$needle")" /tmp/nsis-listing.txt | grep -Fi colibri >/dev/null; then
+            base=$(basename "$needle")
+            # 7z -ba lines are space-separated; paths may use \ or /.
+            if grep -Fi "colibri" /tmp/nsis-listing.txt | grep -Fi "$base" >/dev/null; then
               echo "OK: $needle"
             else
-              # electron-builder / NSIS often stores as \$PLUGINSDIR\app-64\... or resources\colibri\...
-              if grep -Fi "colibri" /tmp/nsis-listing.txt | grep -Fi "$(basename "$needle")" >/dev/null; then
-                echo "OK (basename match): $needle"
-              else
-                echo "MISSING in NSIS archive: $needle"
-                missing=1
-              fi
+              echo "MISSING in app archive: $needle"
+              missing=1
             fi
           done
           if [ "$missing" != "0" ]; then
-            echo "NSIS listing sample (colibri):"
+            echo "Archive listing sample (colibri):"
             grep -Fi "colibri" /tmp/nsis-listing.txt | head -80 || true
+            echo "Full listing head:"
+            head -40 /tmp/nsis-listing.txt || true
             exit 1
           fi
+          echo "Nested nsis.7z Colibri spot-check passed."
       - name: List release artifacts
         if: always()
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length

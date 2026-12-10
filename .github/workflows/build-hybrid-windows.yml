@@ -79,7 +79,9 @@ jobs:
           INSTALLER=$(ls release-final/*hybrid*-win-*.exe | head -1)
           echo "Inspecting installer: $INSTALLER"
           # NSIS archives are readable by 7z on windows-2022 runners.
-          7z l -ba "$INSTALLER" | tee /tmp/nsis-listing.txt | rg -n "resources/colibri/(openai_server\.py|resource_plan\.py|setup_hw\.py|model_fit\.py|doctor\.py|setup_catalog\.py|setup_download\.py|family_registry\.py|catalog-static\.json|win32-x64/colibri\.exe)" || true
+          # Use grep (ripgrep is not installed on the runner image).
+          7z l -ba "$INSTALLER" | tee /tmp/nsis-listing.txt >/dev/null
+          grep -E 'resources[/\\]colibri[/\\](openai_server\.py|resource_plan\.py|setup_hw\.py|model_fit\.py|doctor\.py|setup_catalog\.py|setup_download\.py|family_registry\.py|catalog-static\.json|win32-x64[/\\]colibri\.exe)' /tmp/nsis-listing.txt || true
           missing=0
           for needle in \
             "resources/colibri/openai_server.py" \
@@ -93,22 +95,24 @@ jobs:
             "resources/colibri/catalog-static.json" \
             "resources/colibri/win32-x64/colibri.exe"
           do
-            if ! rg -F "$needle" /tmp/nsis-listing.txt >/dev/null; then
-              # NSIS may store with backslashes
-              alt="${needle//\//\\}"
-              if ! rg -F "$alt" /tmp/nsis-listing.txt >/dev/null; then
+            alt="${needle//\//\\}"
+            if grep -F "$needle" /tmp/nsis-listing.txt >/dev/null \
+              || grep -F "$alt" /tmp/nsis-listing.txt >/dev/null \
+              || grep -Fi "$(basename "$needle")" /tmp/nsis-listing.txt | grep -Fi colibri >/dev/null; then
+              echo "OK: $needle"
+            else
+              # electron-builder / NSIS often stores as \$PLUGINSDIR\app-64\... or resources\colibri\...
+              if grep -Fi "colibri" /tmp/nsis-listing.txt | grep -Fi "$(basename "$needle")" >/dev/null; then
+                echo "OK (basename match): $needle"
+              else
                 echo "MISSING in NSIS archive: $needle"
                 missing=1
-              else
-                echo "OK (backslash path): $alt"
               fi
-            else
-              echo "OK: $needle"
             fi
           done
           if [ "$missing" != "0" ]; then
-            echo "NSIS listing sample:"
-            rg -i "colibri" /tmp/nsis-listing.txt | head -80 || true
+            echo "NSIS listing sample (colibri):"
+            grep -Fi "colibri" /tmp/nsis-listing.txt | head -80 || true
             exit 1
           fi
       - name: List release artifacts

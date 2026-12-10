@@ -147,6 +147,29 @@ describe("colibri local engine", () => {
     // Scripts found; binary still missing → available false with colibri.exe listed.
     expect(status.runtimeMissing).toEqual(expect.arrayContaining(["colibri.exe"]));
     expect(status.message).not.toMatch(/Installationsdateien fehlen/i);
+    expect(status.message).toMatch(/resources[/\\]colibri/i);
+    expect(status.message).toMatch(/llama\.cpp|llama-server/i);
+  });
+
+  it("resolves only process.resourcesPath/colibri when app.isPackaged", () => {
+    const fake = tempDir();
+    const resourcesPath = path.join(fake, "Program Files", "Nova", "resources");
+    const packaged = path.join(resourcesPath, "colibri");
+    const decoy = path.join(fake, "resources", "colibri");
+    fs.mkdirSync(packaged, { recursive: true });
+    fs.mkdirSync(decoy, { recursive: true });
+    for (const name of ["openai_server.py", "resource_plan.py"]) {
+      fs.writeFileSync(path.join(packaged, name), "# packaged\n");
+      fs.writeFileSync(path.join(decoy, name), "# decoy\n");
+    }
+    const roots = colibriResourceRoots({
+      isPackaged: true,
+      resourcesPath,
+      appRoot: path.join(fake, "app.asar"),
+      env: { NOVA_IS_PACKAGED: "1", NOVA_RESOURCES_PATH: resourcesPath },
+    });
+    expect(roots).toEqual([path.resolve(packaged)]);
+    expect(findColibriRoot(roots)).toBe(path.resolve(packaged));
   });
 
   it("reports clear missing-files message when packaged resourcesPath is empty", () => {

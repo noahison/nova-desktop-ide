@@ -65,17 +65,36 @@ describe("colibri MoE catalog", () => {
 
   it("computes fit against mocked hardware (vram / tiered / not-enough-disk)", () => {
     const sweet = { disk_gb: 23.1, ram_min_gb: 10, ram_good_gb: 24, size_class: "small", dense_gb: 4 };
-    expect(fitCatalogEntryAgainstHardware(sweet, { ramTotalGb: 64, diskFreeGb: 500, vramGb: 24 }, "gpu").fit).toBe("vram");
-    expect(fitCatalogEntryAgainstHardware(sweet, { ramTotalGb: 32, diskFreeGb: 500 }, "ram").fit).toBe("tiered");
-    expect(
-      fitCatalogEntryAgainstHardware(
-        { disk_gb: 429, ram_min_gb: 16, ram_good_gb: 64, size_class: "large" },
-        { ramTotalGb: 64, diskFreeGb: 50 },
-      ).fit,
-    ).toBe("not-enough-disk");
+    const vram = fitCatalogEntryAgainstHardware(sweet, { ramTotalGb: 64, diskFreeGb: 500, vramGb: 24 }, "gpu");
+    expect(vram.fit).toBe("vram");
+    expect(vram.fitReason).toMatch(/Läuft im VRAM/i);
+    const tiered = fitCatalogEntryAgainstHardware(sweet, { ramTotalGb: 32, diskFreeGb: 500 }, "ram");
+    expect(tiered.fit).toBe("tiered");
+    expect(tiered.fitReason).toMatch(/Läuft per RAM\/NVMe-Tiering/i);
+    const disk = fitCatalogEntryAgainstHardware(
+      { disk_gb: 429, ram_min_gb: 16, ram_good_gb: 64, size_class: "large" },
+      { ramTotalGb: 64, diskFreeGb: 50 },
+    );
+    expect(disk.fit).toBe("not-enough-disk");
+    expect(disk.fitReason).toMatch(/Nicht genug Speicherplatz/i);
     expect(
       fitCatalogEntryAgainstHardware(sweet, { ramTotalGb: 4, diskFreeGb: 500 }).fit,
     ).toBe("not-enough-ram");
+  });
+
+  it("exposes sweet-spot / workstation / ultra MoE tiers including Qwen3.6-35B", () => {
+    const catalog = loadColibriCatalog({
+      modelsDir: tempDir(),
+      forceStatic: true,
+      hardwareOverride: { ramTotalGb: 64, diskFreeGb: 2000, vramGb: 16 },
+    });
+    const ids = catalog.models.map((m) => m.id);
+    expect(ids).toContain("qwen36-35b");
+    expect(catalog.models.some((m) => m.sizeTier === "sweet-spot")).toBe(true);
+    expect(catalog.models.some((m) => m.sizeTier === "workstation")).toBe(true);
+    expect(catalog.models.some((m) => m.sizeTier === "ultra" && Boolean(m.ultraWarning))).toBe(true);
+    // Upstream setup_catalog excludes OLMoE (needs conversion); engine support remains in family_registry.
+    expect(ids.some((id) => id.toLowerCase().includes("olmoe"))).toBe(false);
   });
 
   it("refuses downloads when free disk is insufficient", () => {

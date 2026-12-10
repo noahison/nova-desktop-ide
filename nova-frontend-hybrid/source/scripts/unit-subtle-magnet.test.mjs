@@ -32,16 +32,21 @@ describe('computeMagnetMaxOffset', () => {
     assert.ok(chip.maxOffsetX >= 1.5 && chip.maxOffsetX <= 2.5)
   })
 
-  it('caps medium cards at 4 px and ~1% of width', () => {
+  it('keeps medium cards in the 3–4 px band (~1% width, floored at 3)', () => {
     const card = computeMagnetMaxOffset(320, 96)
     assert.equal(card.sizeClass, 'medium')
     assert.equal(card.maxOffsetX, 3.2) // 1% of 320
-    assert.ok(card.maxOffsetX <= 4)
-    assert.ok(card.maxOffsetY <= 4)
+    assert.ok(card.maxOffsetX >= 3 && card.maxOffsetX <= 4)
+    assert.ok(card.maxOffsetY >= 3 && card.maxOffsetY <= 4)
+
+    const narrowMedium = computeMagnetMaxOffset(250, 80)
+    assert.equal(narrowMedium.sizeClass, 'medium')
+    assert.equal(narrowMedium.maxOffsetX, 3) // 1% of 250 = 2.5 → floored to 3
+    assert.equal(narrowMedium.maxOffsetY, 3)
 
     const wide = computeMagnetMaxOffset(600, 120)
     assert.equal(wide.maxOffsetX, 4) // 1% would be 6 → capped
-    assert.equal(wide.maxOffsetY, Math.min(4, 120 * 0.01))
+    assert.equal(wide.maxOffsetY, 3) // 1% of 120 = 1.2 → floored to 3
   })
 
   it('maps pointer offsets within max bounds', () => {

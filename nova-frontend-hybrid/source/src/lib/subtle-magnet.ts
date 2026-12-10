@@ -19,7 +19,7 @@ export function isSmallMagnetTarget(width: number, height: number): boolean {
 /**
  * Compute max pointer follow offsets from element bounds.
  * - Small (buttons, tabs, sidebar, toggles): 1.5–2.5 px
- * - Medium cards: ~1% of dimension, capped at 4 px (typically 3–4 px)
+ * - Medium/large cards: 3–4 px (≈1% of axis, floored at 3, capped at 4)
  */
 export function computeMagnetMaxOffset(width: number, height: number): MagnetMaxOffset {
   const w = Math.max(0, width)
@@ -32,9 +32,9 @@ export function computeMagnetMaxOffset(width: number, height: number): MagnetMax
     return { maxOffsetX: max, maxOffsetY: max, sizeClass: 'small' }
   }
 
-  // Medium+: never more than ~1% of the axis, hard-capped at 4 px.
-  const maxOffsetX = round2(Math.min(4, w * 0.01))
-  const maxOffsetY = round2(Math.min(4, h * 0.01))
+  // Medium+: about 1% of the axis, never below 3 px, never above 4 px.
+  const maxOffsetX = round2(clamp(w * 0.01, 3, 4))
+  const maxOffsetY = round2(clamp(h * 0.01, 3, 4))
   return { maxOffsetX, maxOffsetY, sizeClass: 'medium' }
 }
 

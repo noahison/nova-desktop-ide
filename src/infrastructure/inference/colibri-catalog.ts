@@ -197,7 +197,7 @@ export function fitCatalogEntryAgainstHardware(
   if (diskBytes != null && diskBytes < needDisk) {
     return {
       fit: "not-enough-disk",
-      fitReason: `Download benötigt ca. ${(needDisk / GB).toFixed(0)} GB freien Speicher; frei ca. ${hardware.diskFreeGb?.toFixed(0)} GB.`,
+      fitReason: `Nicht genug Speicherplatz — Download benötigt ca. ${(needDisk / GB).toFixed(0)} GB; frei ca. ${hardware.diskFreeGb?.toFixed(0)} GB.`,
     };
   }
   const mapped = mapAssessToFit(
@@ -207,7 +207,7 @@ export function fitCatalogEntryAgainstHardware(
   if (mapped.fit === "vram") {
     return {
       fit: "vram",
-      fitReason: "Gewichte passen weitgehend in den GPU-VRAM (model_fit: gpu).",
+      fitReason: "Läuft im VRAM — Gewichte passen weitgehend auf die GPU.",
       placementTier: "gpu",
     };
   }
@@ -217,8 +217,8 @@ export function fitCatalogEntryAgainstHardware(
       fit: "tiered",
       fitReason:
         entry.size_class === "small"
-          ? `Modell läuft aus dem RAM (Ziel ca. ${entry.ram_good_gb} GB).`
-          : "Dichter Teil im RAM; Experten streamen von NVMe (Tiering).",
+          ? `Läuft per RAM/NVMe-Tiering — Ziel ca. ${entry.ram_good_gb} GB RAM.`
+          : "Läuft per RAM/NVMe-Tiering — dichter Teil im RAM, Experten von NVMe.",
       placementTier: place,
     };
   }
@@ -257,10 +257,10 @@ function toModel(
   if (raw.status === "needs-disk") fit = "not-enough-disk";
   if (raw.status === "needs-ram") fit = "not-enough-ram";
   if (!fitReason) {
-    if (fit === "vram") fitReason = "Läuft mit Gewichten im GPU-VRAM.";
-    else if (fit === "tiered") fitReason = "Läuft mit RAM/NVMe-Tiering.";
-    else if (fit === "not-enough-disk") fitReason = "Zu wenig freier Speicherplatz für den Download.";
-    else if (fit === "not-enough-ram") fitReason = "Zu wenig RAM für den dichten Residual-Anteil.";
+    if (fit === "vram") fitReason = "Läuft im VRAM.";
+    else if (fit === "tiered") fitReason = "Läuft per RAM/NVMe-Tiering.";
+    else if (fit === "not-enough-disk") fitReason = "Nicht genug Speicherplatz für den Download.";
+    else if (fit === "not-enough-ram") fitReason = "Nicht genug RAM für den dichten Residual-Anteil.";
     else fitReason = "Fit unbekannt (Hardware nicht gemessen).";
   }
   return {
@@ -601,7 +601,7 @@ export function assertDiskForDownload(
   if (diskFreeGb < need) {
     return {
       ok: false,
-      message: `Zu wenig freier Speicherplatz: Download ca. ${downloadGb.toFixed(1)} GB (plus Reserve → ~${need.toFixed(0)} GB nötig), frei ca. ${diskFreeGb.toFixed(0)} GB.`,
+      message: `Nicht genug Speicherplatz: Download ca. ${downloadGb.toFixed(1)} GB (plus Reserve → ~${need.toFixed(0)} GB nötig), frei ca. ${diskFreeGb.toFixed(0)} GB.`,
     };
   }
   return { ok: true };

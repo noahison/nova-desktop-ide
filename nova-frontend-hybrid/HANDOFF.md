@@ -50,3 +50,12 @@ index.html
 - `src.tar.gz`
 - `dist.tar.gz`
 - this `HANDOFF.md`
+
+---
+
+## Follow-up (feat/v2-hybrid-ui rebuild)
+
+- Magnet hover: medium cards floored at **3–4 px** (`computeMagnetMaxOffset`).
+- Dist rebuilt: `assets/index-CvgopBQv.js`, `assets/style-BnzRFJLg.css`.
+- Packaging CI: Colibri PE verify is **strict before and after** Windows NSIS; NSIS archive spot-check hard-fails if scripts/`colibri.exe` missing.
+- Fit copy aligned to „Läuft im VRAM“ / „Läuft per RAM/NVMe-Tiering“ / „Nicht genug Speicherplatz“.

@@ -46,18 +46,14 @@ jobs:
             make
           path-type: minimal
         continue-on-error: true
-      - name: Build Colibri Windows binary (soft-fail)
+      - name: Build + verify Colibri Windows binary (strict before package)
         shell: bash
         run: |
-          set +e
+          set -e
           export PATH="/ucrt64/bin:/usr/bin:$PATH"
           node scripts/build-colibri-win.mjs
-          echo "Colibri build step finished (see BUILD-STATUS.txt; llama packaging continues either way)"
-        continue-on-error: true
-      - name: Verify Colibri PE before package (soft)
-        shell: bash
-        run: node scripts/verify-colibri-win.mjs resources/colibri --list
-        continue-on-error: true
+          # Soft-exit build script still writes BUILD-STATUS; require a real PE + scripts before packaging.
+          node scripts/verify-colibri-win.mjs resources/colibri --strict --list
       - name: Set short build id
         shell: bash
         run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -115,7 +111,6 @@ jobs:
             rg -i "colibri" /tmp/nsis-listing.txt | head -80 || true
             exit 1
           fi
-        continue-on-error: true
       - name: List release artifacts
         if: always()
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length

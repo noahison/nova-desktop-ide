@@ -199,6 +199,8 @@ export function probeColibriStatus(options?: {
 }): ColibriStatusView {
   const platform = options?.platform ?? process.platform;
   const env = options?.env ?? process.env;
+  const packaged = isPackagedRuntime(env, options?.isPackaged);
+  const resourcesPath = (options?.resourcesPath?.trim() || resolvePackagedResourcesPath(env) || "").trim();
   const roots = options?.roots ?? colibriResourceRoots({
     isPackaged: options?.isPackaged,
     resourcesPath: options?.resourcesPath,
@@ -241,13 +243,19 @@ export function probeColibriStatus(options?: {
 
   if (missing.length) {
     const label = missing.join(", ");
+    const packagedHint = packaged
+      ? ` Gesucht unter ${path.join(resourcesPath || "(NOVA_RESOURCES_PATH)", "colibri")}.`
+      : "";
     const pythonHint = missing.includes("python")
       ? " Python 3 installieren und in PATH legen (Windows: python.org, „Add python.exe to PATH“)."
+      : "";
+    const exeHint = missing.some((item) => item === "colibri.exe" || item === "colibri")
+      ? " Das Windows-Bundle muss colibri.exe unter resources/colibri/win32-x64/ mitliefern (CI-Build)."
       : "";
     return {
       available: false,
       runtimeMissing: missing,
-      message: `Colibri-Laufzeit fehlt: ${label}.${pythonHint} Standard-Engine bleibt llama-server.`,
+      message: `Colibri-Laufzeit fehlt: ${label}.${packagedHint}${exeHint}${pythonHint} Standard-Engine bleibt llama-server (llama.cpp).`,
       plan,
     };
   }

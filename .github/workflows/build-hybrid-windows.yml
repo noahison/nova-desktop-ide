@@ -130,11 +130,13 @@ jobs:
         run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length
         shell: pwsh
       - name: Upload installer
+        # Soft-fail: packaging/verify can succeed while Actions artifact storage quota is exhausted.
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: nova-hybrid-windows-installer
           # NSIS only — avoid shipping win-unpacked helper .exe blobs as the artifact.
           path: release-final/*hybrid*-win-*.exe
-          if-no-files-found: error
-          retention-days: 14
+          if-no-files-found: warn
+          retention-days: 3

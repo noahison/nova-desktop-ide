@@ -68,16 +68,19 @@ const ISSUE_REASONS: Record<WhisperIssue, string> = {
 const MODEL_FILES = ["ggml-tiny-q5_1.bin", "ggml-tiny.bin", "ggml-base-q5_1.bin", "ggml-small.bin"];
 const WINDOWS_BINARIES = ["whisper-cli.exe", "main.exe"];
 const UNIX_BINARIES = ["whisper-cli", "main"];
-/** A stuck whisper-cli (SDL2 init, ggml load) must not hold the overlay open. */
+/** A stuck whisper-cli (ggml load / DLL resolve) must not hold the overlay open. */
 export const TRANSCRIBE_TIMEOUT_MS = 15_000;
 /** If the process exits but its pipes never close, return with the output already received. */
 const EXIT_GRACE_MS = 1_000;
 const MAX_STDOUT_CHARS = 20_000;
 const MAX_STDERR_CHARS = 4_000;
+/** Windows STATUS_DLL_NOT_FOUND — process dies before stderr is useful. */
+export const STATUS_DLL_NOT_FOUND = 0xc0000135;
 /** whisper.cpp diagnostics for a missing, truncated or incompatible ggml model. */
 const MODEL_FAILURE = /failed to load model|invalid model|bad magic|not a valid|failed to initialize whisper context/i;
 /** Loader and runtime failures that mean whisper-cli will not produce a transcript. */
-const DLL_FAILURE = /SDL2\.dll|sdl2\.dll|ggml[-a-z0-9_]*\.dll|specified module could not be found|could not be located in the dynamic link library|failed to load (?:the )?(?:shared )?(?:library|dll)|SDL_Init failed/i;
+const DLL_FAILURE = /SDL2\.dll|sdl2\.dll|ggml[-a-z0-9_]*\.dll|vcomp140\.dll|msvcp140\.dll|vcruntime140(?:_1)?\.dll|specified module could not be found|could not be located in the dynamic link library|failed to load (?:the )?(?:shared )?(?:library|dll)|SDL_Init failed/i;
+const DLL_USER_MESSAGE = "Die lokale Transkription wurde durch eine fehlende oder blockierende Bibliothek (ggml, OpenMP/VCOMP oder MSVC-Runtime) abgebrochen.";
 
 export type LocalDictationCode = "not_configured" | "invalid_audio" | "failed" | "model_invalid" | "storage" | "dictation_timeout" | "transcription_failed";
 
@@ -255,23 +258,55 @@ export function createLocalTranscriber(options: { env: NodeJS.ProcessEnv; modelD
   return new WhisperCppTranscriber(setup.paths, options.run, options.exists);
 }
 
+/** Normalize Node's signed Windows exit codes to an unsigned NTSTATUS-style value. */
+export function unsignedExitCode(code: number | null | undefined): number | null {
+  if (code == null || !Number.isFinite(code)) return null;
+  return code < 0 ? code + 0x100000000 : code;
+}
+
+export function formatWhisperExitCode(code: number | null | undefined): string {
+  if (code == null) return "null";
+  const unsigned = unsignedExitCode(code) ?? 0;
+  return `${code} (0x${unsigned.toString(16).toUpperCase()})`;
+}
+
+export function isDllNotFoundExit(code: number | null | undefined): boolean {
+  return unsignedExitCode(code) === STATUS_DLL_NOT_FOUND;
+}
+
 /** A model or DLL failure visible on stderr. Undefined when the text is only a warning. */
 function fatalWhisperStderr(stderr: string): LocalDictationError | undefined {
   if (MODEL_FAILURE.test(stderr)) return new LocalDictationError("model_invalid", "Die Whisper-Modelldatei ist beschädigt oder passt nicht zu diesem Programm.");
-  if (DLL_FAILURE.test(stderr)) return new LocalDictationError("transcription_failed", "Die lokale Transkription wurde durch eine fehlende oder blockierende Bibliothek (SDL2 oder ggml) abgebrochen.");
+  if (DLL_FAILURE.test(stderr)) return new LocalDictationError("transcription_failed", DLL_USER_MESSAGE);
   return undefined;
 }
 
 /** Maps a non-zero whisper.cpp exit to a user-facing error. Raw stderr is logged, never returned. */
-export function classifyWhisperExit(stderr: string, outputOverflow: boolean): LocalDictationError {
+export function classifyWhisperExit(stderr: string, outputOverflow: boolean, exitCode: number | null = null): LocalDictationError {
   if (outputOverflow) return new LocalDictationError("failed", "Die Aufnahme ist zu lang für die lokale Transkription.");
+  if (isDllNotFoundExit(exitCode)) return new LocalDictationError("transcription_failed", DLL_USER_MESSAGE);
   return fatalWhisperStderr(stderr) ?? new LocalDictationError("transcription_failed", "Die lokale Transkription ist fehlgeschlagen.");
 }
 
-function logWhisperDiagnostic(reason: string, stderr: string): void {
+export type WhisperDiagnosticContext = {
+  reason: string;
+  bin?: string;
+  cwd?: string;
+  exitCode?: number | null;
+  stderr?: string;
+};
+
+function logWhisperDiagnostic(context: WhisperDiagnosticContext): void {
   try {
-    const snippet = stderr.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(-400);
-    console.error(snippet ? `[dictation] ${reason}: ${snippet}` : `[dictation] ${reason}`);
+    const snippet = (context.stderr ?? "").replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(-800);
+    const parts = [
+      `[dictation] ${context.reason}`,
+      context.bin ? `bin=${context.bin}` : "",
+      context.cwd ? `cwd=${context.cwd}` : "",
+      context.exitCode !== undefined ? `exit=${formatWhisperExitCode(context.exitCode)}` : "",
+      snippet ? `stderr=${snippet}` : "stderr=(empty)",
+    ].filter(Boolean);
+    console.error(parts.join(" | "));
   } catch { /* a broken log pipe must not keep the overlay open */ }
 }
 
@@ -296,7 +331,7 @@ export type WhisperChild = {
 export type WhisperSpawn = (
   bin: string,
   args: readonly string[],
-  options: { cwd: string; shell: false; windowsHide: true; stdio: ["ignore", "pipe", "pipe"] },
+  options: { cwd: string; env?: NodeJS.ProcessEnv; shell: false; windowsHide: true; stdio: ["ignore", "pipe", "pipe"] },
 ) => WhisperChild;
 
 export type WhisperRunOptions = {
@@ -353,6 +388,7 @@ export async function runWhisperCpp(request: WhisperProcessRequest, options: Whi
   const timeoutMs = options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
   const spawnProcess: WhisperSpawn = options.spawnProcess ?? (spawn as unknown as WhisperSpawn);
   const killTree = options.spawnProcess === undefined;
+  const binDir = path.dirname(request.bin);
   const { dir, wavPath } = writeTemporaryWav(request.wav);
   try {
     return await new Promise<string>((resolve, reject) => {
@@ -369,15 +405,32 @@ export async function runWhisperCpp(request: WhisperProcessRequest, options: Whi
         if (timer) clearTimeout(timer);
         if (exitTimer) clearTimeout(exitTimer);
         if (error) {
-          logWhisperDiagnostic(error.code === "dictation_timeout"
-            ? "whisper-cli produced no transcript before the timeout; the process was stopped (SDL2 or ggml often block without stderr)"
-            : "whisper-cli failed", stderr);
+          logWhisperDiagnostic({
+            reason: error.code === "dictation_timeout"
+              ? "whisper-cli produced no transcript before the timeout; process stopped"
+              : "whisper-cli failed",
+            bin: request.bin,
+            cwd: binDir,
+            exitCode,
+            stderr,
+          });
           reject(error);
         } else resolve(text ?? "");
       };
       let child: WhisperChild;
       try {
-        child = spawnProcess(request.bin, whisperCppArguments(request.model, wavPath), { cwd: path.dirname(request.bin), shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        const spawnEnv = {
+          ...process.env,
+          // Ensure ggml/whisper/MSVC DLLs resolve next to whisper-cli.exe even if cwd alone is insufficient.
+          PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+        };
+        child = spawnProcess(request.bin, whisperCppArguments(request.model, wavPath), {
+          cwd: binDir,
+          env: spawnEnv,
+          shell: false,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
       } catch (error) {
         finish(spawnFailure(error as NodeJS.ErrnoException));
         return;
@@ -415,12 +468,13 @@ export async function runWhisperCpp(request: WhisperProcessRequest, options: Whi
         if (settled) return;
         exitTimer = setTimeout(() => {
           stopWhisperProcess(child, false);
-          finish(exitCode === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout);
+          finish(exitCode === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow, exitCode), stdout);
         }, EXIT_GRACE_MS);
       });
       child.on("close", (code) => {
         const status = code ?? exitCode;
-        finish(status === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow), stdout);
+        exitCode = status;
+        finish(status === 0 && !overflow ? undefined : classifyWhisperExit(stderr, overflow, status), stdout);
       });
     });
   } finally {

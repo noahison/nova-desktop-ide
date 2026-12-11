@@ -150,7 +150,8 @@
           "main",
           "*.dll",
           "ggml-*.bin",
-          "LICENSE-whisper.cpp.txt"
+          "LICENSE-whisper.cpp.txt",
+          "SOURCE.txt"
         ]
       },
       {

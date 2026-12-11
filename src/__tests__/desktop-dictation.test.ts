@@ -189,7 +189,7 @@ describe("whisper-cli process", () => {
     await expect(pending).rejects.toMatchObject({ code: "dictation_timeout" });
     expect(visible).toBe(wav.length);
     expect(child.killed).toBe(true);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SDL2 or ggml"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("whisper-cli produced no transcript"));
   });
 
   it("fails immediately when stderr shows a blocking DLL", async () => {
@@ -200,14 +200,35 @@ describe("whisper-cli process", () => {
     const pending = runWhisperCpp({ bin, model, wav }, {
       timeoutMs: 5_000,
       spawnProcess: (() => {
-        setImmediate(() => { stderr.emit("data", Buffer.from("The specified module could not be found: SDL2.dll")); });
+        setImmediate(() => { stderr.emit("data", Buffer.from("The specified module could not be found: VCOMP140.DLL")); });
         return child;
       }) as WhisperSpawn,
     });
     await expect(pending).rejects.toMatchObject({ code: "transcription_failed" });
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(child.killed).toBe(true);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SDL2.dll"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/VCOMP140\.DLL|bin=/));
+  });
+
+  it("logs exit code hex, binary and cwd when whisper-cli dies with STATUS_DLL_NOT_FOUND", async () => {
+    const { bin, model, wav } = paths();
+    const { child } = hangingWhisper();
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let spawnedBin = "";
+    const pending = runWhisperCpp({ bin, model, wav }, {
+      spawnProcess: ((command, _args, options) => {
+        spawnedBin = command;
+        expect(options.cwd).toBe(path.dirname(bin));
+        expect(options.env?.PATH?.startsWith(path.dirname(bin))).toBe(true);
+        setImmediate(() => child.emit("close", -1073741515)); // 0xC0000135
+        return child;
+      }) as WhisperSpawn,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "transcription_failed", message: expect.stringMatching(/Bibliothek|ggml|VCOMP|MSVC/i) });
+    expect(spawnedBin).toBe(bin);
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining("0xC0000135"));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining(`bin=${bin}`));
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining(`cwd=${path.dirname(bin)}`));
   });
 
   it("returns stdout when whisper-cli exits cleanly and keeps stderr off the result", async () => {

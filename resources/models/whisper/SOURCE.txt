@@ -1,0 +1,7 @@
+Whisper.cpp Windows CPU binaries: ggerganov/whisper.cpp release b5907
+  asset: whisper-bin-x64.zip (non-BLAS)
+  used: whisper-cli.exe + whisper.dll + ggml*.dll (not whisper-stream / SDL2)
+Model: ggml-tiny-q5_1.bin (bundled separately)
+App-local MSVC runtime (VC++ 2015-2022 Redistributable 14.44.35211):
+  msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll, vcomp140.dll
+  (OpenMP: ggml-base.dll / ggml-cpu-*.dll import VCOMP140.DLL)

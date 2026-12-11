@@ -123,7 +123,8 @@ describe("local whisper diagnostics", () => {
     expect(classifyWhisperExit("whisper_init_from_file: failed to load model", false)).toMatchObject({ code: "model_invalid" });
     expect(classifyWhisperExit("", true).message).toContain("zu lang");
     expect(classifyWhisperExit("segfault", false)).toMatchObject({ code: "transcription_failed" });
-    expect(classifyWhisperExit("The specified module could not be found: SDL2.dll", false).message).toMatch(/SDL2 oder ggml/);
+    expect(classifyWhisperExit("The specified module could not be found: VCOMP140.DLL", false).message).toMatch(/Bibliothek|ggml|VCOMP|MSVC/i);
+    expect(classifyWhisperExit("", false, -1073741515).message).toMatch(/Bibliothek|ggml|VCOMP|MSVC/i);
   });
 });
 

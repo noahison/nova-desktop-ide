@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/Button'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Tabs } from '@/components/ui/Tabs'
 import { apiGet } from '@/lib/api'
-import { onDictationToggle, reportDictation } from '@/lib/electron-bridge'
 import type { DictationCapability } from '@/types/nova'
 
 type DictationTab = 'status' | 'overlay'
-type OverlayPhase = 'idle' | 'listening' | 'transcribing' | 'error'
 
+/**
+ * Settings / status surface for system dictation.
+ * Capture + Whisper run in the always-mounted `SystemDictation` component —
+ * this view must not register a second onDictationToggle handler.
+ */
 export function DictationView() {
   const { t } = useTranslation()
   const [tab, setTab] = useState<DictationTab>('status')
@@ -17,8 +19,6 @@ export function DictationView() {
   const [autoPaste, setAutoPaste] = useState(() => localStorage.getItem('nova.dictation.autoPaste') !== '0')
   const [mic, setMic] = useState(() => localStorage.getItem('nova.dictation.mic') ?? 'default')
   const [level, setLevel] = useState(18)
-  const [phase, setPhase] = useState<OverlayPhase>('idle')
-  const [lastText, setLastText] = useState('')
 
   useEffect(() => {
     void apiGet<DictationCapability>('/dictation').then(setCapability)
@@ -26,46 +26,10 @@ export function DictationView() {
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (phase === 'listening') setLevel(12 + Math.round(Math.random() * 70))
-    }, 120)
+      setLevel(12 + Math.round(Math.random() * 40))
+    }, 400)
     return () => window.clearInterval(id)
-  }, [phase])
-
-  useEffect(() => {
-    return onDictationToggle((action) => {
-      if (action === 'start') {
-        setPhase('listening')
-        reportDictation({ phase: 'listening' })
-      } else {
-        setPhase('transcribing')
-        reportDictation({ phase: 'transcribing' })
-        window.setTimeout(() => {
-          setPhase('idle')
-          setLastText('Demo transcript')
-          reportDictation({ phase: 'done', text: 'Demo transcript' })
-        }, 900)
-      }
-    })
   }, [])
-
-  function simulateListen() {
-    setPhase('listening')
-    reportDictation({ phase: 'listening' })
-    window.setTimeout(() => {
-      setPhase('transcribing')
-      reportDictation({ phase: 'transcribing' })
-      window.setTimeout(() => {
-        setPhase('idle')
-        setLastText('Lokaler Diktat-Test')
-        reportDictation({ phase: 'done', text: 'Lokaler Diktat-Test' })
-      }, 1000)
-    }, 1500)
-  }
-
-  function simulateError() {
-    setPhase('error')
-    reportDictation({ phase: 'error', message: 'Whisper timeout after 15s' })
-  }
 
   const ready = capability?.local.ready
 
@@ -100,7 +64,7 @@ export function DictationView() {
                 <div className="mt-2 text-xs text-[var(--muted)]">{capability.local.reason}</div>
               ) : null}
             </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4 space-y-3">
+            <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <div>
                 <div className="text-xs text-[var(--muted)]">{t('dictation.hotkey')}</div>
                 <div className="mt-1 text-sm">{t('dictation.hotkeyFixed')}</div>
@@ -139,30 +103,10 @@ export function DictationView() {
             </div>
           </div>
         ) : (
-          <div className="mx-auto flex max-w-lg flex-col items-center gap-6 pt-10">
-            <div className="flex h-40 w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--panel)]">
-              {phase === 'listening' ? (
-                <div className="flex items-end gap-1">
-                  {Array.from({ length: 12 }).map((_, index) => (
-                    <span
-                      key={index}
-                      className="wave-bar w-1.5 rounded-full bg-[var(--accent)]"
-                      style={{ height: `${16 + ((index * 17) % 40)}px`, animationDelay: `${index * 0.05}s` }}
-                    />
-                  ))}
-                </div>
-              ) : null}
-              {phase === 'transcribing' ? <div className="animate-pulse-soft text-sm text-[var(--muted)]">{t('dictation.transcribing')}</div> : null}
-              {phase === 'error' ? <div className="text-sm text-red-300">{t('dictation.error')}</div> : null}
-              {phase === 'idle' ? <div className="text-sm text-[var(--muted)]">{lastText || 'Idle'}</div> : null}
-            </div>
-            <div className="flex gap-2">
-              <Button variant="primary" onClick={simulateListen}>
-                {t('dictation.listening')}
-              </Button>
-              <Button variant="danger" onClick={simulateError}>
-                Timeout
-              </Button>
+          <div className="mx-auto flex max-w-lg flex-col items-center gap-4 pt-10 text-center">
+            <p className="text-sm text-[var(--muted)]">{t('dictation.overlayHint')}</p>
+            <div className="flex h-24 w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--panel)] text-sm text-[var(--muted)]">
+              {t('dictation.hotkeyFixed')}
             </div>
           </div>
         )}

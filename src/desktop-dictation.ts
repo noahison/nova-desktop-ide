@@ -242,7 +242,8 @@ export class WhisperCppTranscriber implements LocalTranscriber {
     if (!this.available()) throw new LocalDictationError("not_configured", ISSUE_REASONS.removed);
     const pcm = Buffer.from(request.audioBase64, "base64");
     const at16k = resamplePcm16le(pcm, request.sampleRate, 16000);
-    const text = (await this.run({ bin: this.paths.bin, model: this.paths.model, wav: pcm16leToWav(at16k, 16000) })).replace(/\s+/g, " ").trim();
+    const raw = (await this.run({ bin: this.paths.bin, model: this.paths.model, wav: pcm16leToWav(at16k, 16000) })).replace(/\s+/g, " ").trim();
+    const text = /^\[?\s*BLANK_AUDIO\s*\]?$/i.test(raw) || /^\[?\s*Silence\s*\]?$/i.test(raw) ? "" : raw;
     if (!text) throw new LocalDictationError("failed", "Keine Sprache erkannt.");
     return text;
   }

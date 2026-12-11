@@ -295,7 +295,18 @@
     "transcribing": "Transcribing…",
     "error": "Error / timeout",
     "ready": "Ready",
-    "notReady": "Not ready"
+    "notReady": "Not ready",
+    "overlayHint": "Hold Ctrl+Space. Esc or clicking the overlay cancels.",
+    "errors": {
+      "ended": "Dictation cancelled",
+      "unsupported": "Speech recognition is not available in this window.",
+      "audio-capture": "No microphone detected or permission denied.",
+      "no-speech": "Nothing recognized",
+      "local-failed": "Local transcription failed.",
+      "dictation-timeout": "Transcription timed out",
+      "not-allowed": "Microphone access was denied.",
+      "network": "Chromium speech service unreachable (firewall/VPN)."
+    }
   },
   "knowledge": {
     "hub": "Knowledge Hub",

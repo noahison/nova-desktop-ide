@@ -108,14 +108,15 @@ function clearDictationHide(): void {
   clearTimeout(dictationHide);
   dictationHide = undefined;
 }
-function showDictationOverlay(message: string): void {
+function showDictationOverlay(message: string, interactive = false): void {
   if (!message) {
     if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.hide();
     return;
   }
   if (!dictationOverlay || dictationOverlay.isDestroyed()) {
+    const preloadPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.cjs");
     dictationOverlay = new BrowserWindow({
-      width: 300,
+      width: 320,
       height: 52,
       frame: false,
       transparent: true,
@@ -124,25 +125,37 @@ function showDictationOverlay(message: string): void {
       minimizable: false,
       maximizable: false,
       closable: false,
+      // Never steal focus from the target caret window.
       focusable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
       show: false,
       hasShadow: false,
       backgroundColor: "#00000000",
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      webPreferences: {
+        preload: preloadPath,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
     });
-    dictationOverlay.setIgnoreMouseEvents(true);
     dictationOverlay.setAlwaysOnTop(true, "screen-saver");
+  }
+  // Allow a click on the pill to cancel while listening/transcribing; ignore otherwise.
+  try {
+    dictationOverlay.setIgnoreMouseEvents(!interactive, { forward: true });
+  } catch {
+    dictationOverlay.setIgnoreMouseEvents(!interactive);
   }
   const area = screen.getPrimaryDisplay().workArea;
   dictationOverlay.setBounds({
-    x: Math.round(area.x + (area.width - 300) / 2),
+    x: Math.round(area.x + (area.width - 320) / 2),
     y: Math.round(area.y + area.height - 52 - 64),
-    width: 300,
+    width: 320,
     height: 52,
   });
-  void dictationOverlay.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(dictationOverlayDocument(message))}`);
+  const html = dictationOverlayDocument(message, { cancelHint: interactive });
+  void dictationOverlay.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   if (!dictationOverlay.isVisible()) dictationOverlay.showInactive();
 }
 function attachDictationHotkey(): void {
@@ -154,7 +167,19 @@ function attachDictationHotkey(): void {
       return () => {
         stopPoll();
         if (registered) globalShortcut.unregister(DICTATION_ACCELERATOR);
+        try { globalShortcut.unregister("Escape"); } catch { /* may be inactive */ }
       };
+    },
+    setCancelShortcut: (active) => {
+      if (active) {
+        try {
+          globalShortcut.register("Escape", () => {
+            if (dictation && dictation.getPhase() !== "idle") dictation.cancel();
+          });
+        } catch { /* already registered */ }
+      } else {
+        try { globalShortcut.unregister("Escape"); } catch { /* ignore */ }
+      }
     },
     send: (action) => {
       if (window && !window.isDestroyed()) window.webContents.send("nova-dictation-toggle", action);
@@ -165,7 +190,9 @@ function attachDictationHotkey(): void {
         if (dictationOverlay && !dictationOverlay.isDestroyed()) dictationOverlay.hide();
         return;
       }
-      showDictationOverlay(message);
+      const phase = dictation?.getPhase() ?? "idle";
+      const interactive = phase === "listening" || phase === "transcribing";
+      showDictationOverlay(message, interactive);
     },
     hideLater: (ms) => {
       clearDictationHide();
@@ -177,14 +204,25 @@ function attachDictationHotkey(): void {
     setBackgroundWork: (active) => {
       if (window && !window.isDestroyed()) window.webContents.setBackgroundThrottling(!active);
     },
-    writeClipboard: (text) => { clipboard.writeText(text); },
+    writeClipboard: async (text: string) => {
+      const previous = await Promise.resolve(clipboard.readText());
+      await Promise.resolve(clipboard.writeText(text));
+      return previous;
+    },
+    restoreClipboard: async (previous: string) => {
+      await Promise.resolve(clipboard.writeText(previous ?? ""));
+    },
     pasteKeys: () => pasteIntoForeground(),
   });
   dictation.register();
 }
 ipcMain.on("nova-dictation-report", (event, value) => {
+  // Accept reports from the main renderer (and ignore unrelated windows).
   if (!window || event.sender !== window.webContents) return;
   void dictation?.report(value);
+});
+ipcMain.on("nova-dictation-cancel", () => {
+  dictation?.cancel();
 });
 const token = randomBytes(32).toString("hex");
 app.setName("Local Agent Command Center");
@@ -242,7 +280,13 @@ async function launchBackend(): Promise<number> {
   configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
   configureColibriPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot });
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
-  const whisperDir = process.env.AUTOMATON_WHISPER_DIR || (app.isPackaged ? path.join(process.resourcesPath, "models", "whisper") : path.join(appRoot, "resources", "models", "whisper"));
+  const resourcesPath = process.env.NOVA_RESOURCES_PATH || process.resourcesPath;
+  const whisperDir = process.env.AUTOMATON_WHISPER_DIR
+    || (app.isPackaged
+      ? path.join(resourcesPath, "models", "whisper")
+      : path.join(appRoot, "resources", "models", "whisper"));
+  process.env.AUTOMATON_WHISPER_DIR = whisperDir;
+  process.env.NOVA_RESOURCES_PATH = resourcesPath;
   const { child, ready } = startBackend({
     appRoot,
     userData: app.getPath("userData"),
@@ -251,7 +295,7 @@ async function launchBackend(): Promise<number> {
     smokeTest,
     storage: vaultStorage,
     isPackaged: app.isPackaged,
-    resourcesPath: process.resourcesPath,
+    resourcesPath,
   }, {
     onMonitorStatus: (active) => { monitorActive = active; updateTray(); },
     onNotification: (message) => { if (Notification.isSupported()) new Notification({ title: "Automaton", body: message }).show(); },

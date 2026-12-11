@@ -3,6 +3,7 @@ import { Sidebar } from '@/components/shell/Sidebar'
 import { Statusbar } from '@/components/shell/Statusbar'
 import { CommandPalette } from '@/components/shell/CommandPalette'
 import { ConnectionBanner } from '@/components/shell/ConnectionBanner'
+import { SystemDictation } from '@/components/dictation/SystemDictation'
 import { useAppStore } from '@/stores/app-store'
 import { DashboardView } from '@/views/dashboard/DashboardView'
 import { ChatView } from '@/views/chat/ChatView'
@@ -41,6 +42,8 @@ export function AppShell() {
       </div>
       <Statusbar />
       <CommandPalette />
+      {/* Global Ctrl+Space listener — must stay mounted on every view. */}
+      <SystemDictation />
     </div>
   )
 }

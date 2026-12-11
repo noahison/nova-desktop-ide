@@ -24,7 +24,7 @@ const novaDesktop = {
   onDictationToggle(callback) {
     if (typeof callback !== "function") return () => undefined;
     const listener = (_event, action) => {
-      if (action === "start" || action === "stop") callback(action);
+      if (action === "start" || action === "stop" || action === "cancel") callback(action);
     };
     ipcRenderer.on("nova-dictation-toggle", listener);
     return () => {
@@ -40,6 +40,9 @@ const novaDesktop = {
     if (phase === "done" && payload.paste === false) message.paste = false;
     if (phase === "error" && typeof payload.message === "string") message.message = payload.message;
     ipcRenderer.send("nova-dictation-report", message);
+  },
+  cancelDictation() {
+    ipcRenderer.send("nova-dictation-cancel");
   },
   minimize() { ipcRenderer.send("nova-window-minimize"); },
   maximize() { ipcRenderer.send("nova-window-maximize"); },

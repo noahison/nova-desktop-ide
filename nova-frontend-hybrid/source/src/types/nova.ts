@@ -10,7 +10,7 @@ export type AppView =
   | 'pulse'
   | 'settings'
 
-export type DictationToggle = 'start' | 'stop'
+export type DictationToggle = 'start' | 'stop' | 'cancel'
 export type DictationReport =
   | { phase: 'listening' | 'active' | 'transcribing' }
   | { phase: 'done'; text: string }

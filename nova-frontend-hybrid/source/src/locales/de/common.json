@@ -295,7 +295,18 @@
     "transcribing": "Transkribiert…",
     "error": "Fehler / Timeout",
     "ready": "Bereit",
-    "notReady": "Nicht bereit"
+    "notReady": "Nicht bereit",
+    "overlayHint": "Halte Ctrl+Leertaste gedrückt. Esc oder Klick aufs Overlay bricht ab.",
+    "errors": {
+      "ended": "Diktat abgebrochen",
+      "unsupported": "Spracherkennung ist in diesem Fenster nicht verfügbar.",
+      "audio-capture": "Kein Mikrofon erkannt oder Berechtigung fehlt.",
+      "no-speech": "Nichts erkannt",
+      "local-failed": "Die lokale Transkription ist fehlgeschlagen.",
+      "dictation-timeout": "Zeitüberschreitung – Transkription fehlgeschlagen",
+      "not-allowed": "Mikrofonzugriff wurde verweigert.",
+      "network": "Chromium-Spracherkennung nicht erreichbar (Firewall/VPN)."
+    }
   },
   "knowledge": {
     "hub": "Knowledge Hub",

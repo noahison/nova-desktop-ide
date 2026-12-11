@@ -19,7 +19,8 @@ export const WINDOWS_PASTE_SCRIPT = [
   "foreach ($key in @(0x11,0xA2,0xA3,0x12,0xA4,0xA5,0x10,0xA0,0xA1,0x5B,0x5C)) { [NovaPaste]::Up([byte]$key) }",
   "$deadline = [DateTime]::UtcNow.AddMilliseconds(1200)",
   "while (([NovaPaste]::IsDown(0x11) -or [NovaPaste]::IsDown(0xA2) -or [NovaPaste]::IsDown(0xA3)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 20 }",
-  "Start-Sleep -Milliseconds 40",
+  "Start-Sleep -Milliseconds 45",
+
   "[NovaPaste]::Down(0x11)",
   "[NovaPaste]::Down(0x56)",
   "[NovaPaste]::Up(0x56)",
@@ -39,7 +40,7 @@ function run(command: string, args: string[]): Promise<void> {
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error("paste timed out"));
-    }, 5000);
+    }, 3_000);
     child.once("error", (error) => {
       clearTimeout(timer);
       reject(error);

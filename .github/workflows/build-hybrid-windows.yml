@@ -66,6 +66,12 @@ jobs:
       - name: Verify packaged llama-server.exe (PE, not LFS pointer)
         shell: bash
         run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
+      - name: Verify packaged Whisper (cli + model + DLLs)
+        shell: bash
+        run: |
+          set -e
+          echo "=== win-unpacked/resources/models/whisper ==="
+          node scripts/verify-whisper-win.mjs release-final/win-unpacked --strict --list
       - name: Verify packaged Colibri scripts+PE (strict)
         shell: bash
         run: |

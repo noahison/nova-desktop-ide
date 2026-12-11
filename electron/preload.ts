@@ -16,7 +16,7 @@ const novaDesktop = {
   onDictationToggle(callback: unknown): () => void {
     if (typeof callback !== "function") return () => undefined;
     const listener = (_event: unknown, action: unknown) => {
-      if (action === "start" || action === "stop") callback(action);
+      if (action === "start" || action === "stop" || action === "cancel") callback(action);
     };
     ipcRenderer.on("nova-dictation-toggle", listener);
     return () => { ipcRenderer.removeListener("nova-dictation-toggle", listener); };
@@ -26,6 +26,9 @@ const novaDesktop = {
     const phase = (payload as { phase?: unknown }).phase;
     if (phase !== "listening" && phase !== "active" && phase !== "transcribing" && phase !== "done" && phase !== "error") return;
     ipcRenderer.send("nova-dictation-report", payload);
+  },
+  cancelDictation(): void {
+    ipcRenderer.send("nova-dictation-cancel");
   },
   getBuildId(): string {
     return NOVA_BUILD_ID;

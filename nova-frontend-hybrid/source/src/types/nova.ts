@@ -330,3 +330,4 @@ export type SettingsCategory =
   | 'browser'
   | 'rag'
   | 'security'
+  | 'about'

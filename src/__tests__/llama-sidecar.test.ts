@@ -30,7 +30,7 @@ function resourcePatternMatches(pattern: string, relativePath: string): boolean 
 
 describe("llama sidecar", () => {
   it("points each desktop target at its own bundled binary", () => {
-    const resourcesPath = path.join("Program Files", "Local Agent Command Center", "resources");
+    const resourcesPath = path.join("Program Files", "NOVA Desktop IDE", "resources");
     expect(llamaBinaryPath({ isPackaged: true, resourcesPath, appRoot: path.join(resourcesPath, "app.asar"), platform: "win32", arch: "x64" })).toBe(path.join(resourcesPath, "llama", "win32-x64", "llama-server.exe"));
     expect(llamaBinaryPath({ isPackaged: true, resourcesPath: path.join("app", "resources"), appRoot: "src", platform: "win32", arch: "x64" })).toBe(path.join("app", "resources", "llama", "win32-x64", "llama-server.exe"));
     expect(llamaBinaryPath({ isPackaged: false, resourcesPath: "", appRoot: "src", platform: "darwin", arch: "arm64" })).toBe(path.join("src", "resources", "llama", "darwin-arm64", "llama-server"));

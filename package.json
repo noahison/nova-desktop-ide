@@ -1,7 +1,7 @@
 {
   "name": "@noahison/local-agent-command-center",
   "version": "0.2.1",
-  "description": "Local Agent Command Center: an independent desktop interface for a local AI agent runtime",
+  "description": "NOVA Desktop IDE: a local-first desktop interface for a local AI agent runtime",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -45,6 +45,7 @@
     "build:desktop:win:hybrid:zip": "node scripts/fetch-llama-win.mjs && node scripts/verify-llama-win-package.mjs --source resources/llama/win32-x64 && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win zip",
     "fetch:llama:win": "node scripts/fetch-llama-win.mjs",
     "verify:llama:win": "node scripts/verify-llama-win-package.mjs",
+    "licenses:collect": "node scripts/collect-third-party-notices.mjs",
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
     "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron desktop-dist/main.js",
@@ -92,11 +93,11 @@
   },
   "build": {
     "appId": "com.local.commandcenter",
-    "productName": "Local Agent Command Center",
+    "productName": "NOVA Desktop IDE",
     "directories": {
       "output": "release-final"
     },
-    "artifactName": "${productName}-hybrid-${version}-${os}-${arch}.${ext}",
+    "artifactName": "NOVA-Desktop-IDE-hybrid-${version}-${os}-${arch}.${ext}",
     "executableName": "NovaDesktopIDE-hybrid",
     "extraMetadata": {
       "main": "desktop-dist/main.js"
@@ -109,6 +110,7 @@
       "LICENSE",
       "THIRD_PARTY_LICENSES.txt",
       "THIRD_PARTY_LICENSES.md",
+      "THIRD_PARTY_LICENSES.json",
       "package.json",
       "!**/__tests__/**",
       "!**/test/**",
@@ -139,6 +141,10 @@
       {
         "from": "THIRD_PARTY_LICENSES.md",
         "to": "licenses/THIRD_PARTY_LICENSES.md"
+      },
+      {
+        "from": "THIRD_PARTY_LICENSES.json",
+        "to": "licenses/THIRD_PARTY_LICENSES.json"
       },
       {
         "from": "resources/models/whisper",
@@ -217,6 +223,10 @@
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "shortcutName": "NOVA Desktop IDE",
+      "uninstallDisplayName": "NOVA Desktop IDE"
     },
     "mac": {
       "icon": "build/icon.icns",

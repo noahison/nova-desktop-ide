@@ -117,6 +117,7 @@
       "settingsBrowser": "Live-Browser",
       "settingsRag": "Index & Token-Budget",
       "settingsSecurity": "Freigaben & Audit",
+      "settingsAbout": "Lizenzen & lokale Daten",
       "newChat": "Leere Unterhaltung starten",
       "openFolder": "Arbeitsordner wählen",
       "planMode": "Plan vor Änderungen erzwingen",
@@ -389,6 +390,7 @@
     "browser": "Browser & Netzwerk",
     "rag": "Code Intelligence & RAG",
     "security": "Sicherheit & Policies",
+    "about": "Über NOVA & Lizenzen",
     "language": "Sprache",
     "theme": "Theme",
     "magnetic": "Magnetic Hover",
@@ -404,5 +406,18 @@
     "pulse": "Wochenimpuls erzeugt einen lokalen KI-Wochenbericht zu den gewählten Themen.",
     "spend": "Beträge sind lokale Schätzungen auf Basis der konfigurierten Preise — keine Anbieterabrechnung.",
     "dictation": "Globales Diktat läuft über Whisper im Desktop-Prozess. Hotkey und Overlay werden vom Electron-Main gesteuert."
+  },
+  "about": {
+    "title": "Über NOVA & Lizenzen",
+    "lead": "NOVA Desktop IDE ist eine lokale Desktop-Anwendung (MIT).",
+    "local": "Chats, die SQLite-Datenbank, lokales Wissen, Inferenz und der OS-Tresor bleiben auf diesem Rechner. Ein vorhandenes Profil unter „Local Agent Command Center“ wird weiterverwendet, solange dort die Daten liegen.",
+    "network": "Netzwerk entsteht beim Modell-Download, bei optionalen Updates, bei eingeschalteter Websuche und bei optionalen Cloud-Schlüsseln.",
+    "models": "Heruntergeladene GGUF- und Colibri-Modelle behalten die Lizenz ihrer Herausgeber. Die App-Lizenz gilt nicht für die Gewichte.",
+    "appLicense": "App-Lizenz: MIT.",
+    "inventory": "Paketstand {{date}}: {{counts}}. Vollständige Liste: {{file}}.",
+    "inventoryLoading": "Lizenzliste wird geladen…",
+    "inventoryMissing": "Die Lizenzliste konnte nicht geladen werden. THIRD_PARTY_LICENSES.txt liegt neben der Installation.",
+    "noCopyleft": "In den Produktionsbäumen von Backend, Electron-npm-Paket und beiden Frontends ist kein reines LGPL-, GPL- oder AGPL-Paket gemeldet. Chromium-Hinweise liefert die Electron-Distribution als LICENSES.chromium.html.",
+    "dual": "Pakete mit einer Copyleft-Alternative werden unter der freizügigen Lizenz verwendet:"
   }
 }

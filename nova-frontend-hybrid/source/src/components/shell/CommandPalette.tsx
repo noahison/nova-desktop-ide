@@ -54,6 +54,7 @@ export function CommandPalette() {
       { id: 'browser', label: t('settings.browser'), subtitle: t('command.sub.settingsBrowser') },
       { id: 'rag', label: t('settings.rag'), subtitle: t('command.sub.settingsRag') },
       { id: 'security', label: t('settings.security'), subtitle: t('command.sub.settingsSecurity') },
+      { id: 'about', label: t('settings.about'), subtitle: t('command.sub.settingsAbout') },
     ]
     const navigation = views.map((view) => ({
       id: `view-${view.id}`,

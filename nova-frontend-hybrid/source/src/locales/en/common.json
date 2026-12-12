@@ -117,6 +117,7 @@
       "settingsBrowser": "Live browser",
       "settingsRag": "Index & token budget",
       "settingsSecurity": "Approvals & audit",
+      "settingsAbout": "Licenses & local data",
       "newChat": "Start an empty conversation",
       "openFolder": "Choose workspace folder",
       "planMode": "Require a plan before edits",
@@ -389,6 +390,7 @@
     "browser": "Browser & Network",
     "rag": "Code Intelligence & RAG",
     "security": "Security & Policies",
+    "about": "About NOVA & licenses",
     "language": "Language",
     "theme": "Theme",
     "magnetic": "Magnetic hover",
@@ -404,5 +406,18 @@
     "pulse": "Weekly pulse generates a local AI briefing for the selected topics.",
     "spend": "Amounts are local estimates from configured prices — not provider billing.",
     "dictation": "Global dictation runs through Whisper in the desktop process. Hotkey and overlay are owned by Electron main."
+  },
+  "about": {
+    "title": "About NOVA & licenses",
+    "lead": "NOVA Desktop IDE is a local desktop application (MIT).",
+    "local": "Chats, the SQLite database, local knowledge, inference, and the OS vault stay on this machine. An existing Local Agent Command Center profile is kept when that folder already holds the data.",
+    "network": "The app uses the network for model downloads, optional updates, web search after you turn it on, and optional cloud keys.",
+    "models": "Downloaded GGUF and Colibri models keep their publishers' licenses. The app license does not cover the weights.",
+    "appLicense": "App license: MIT.",
+    "inventory": "Package snapshot {{date}}: {{counts}}. Full list: {{file}}.",
+    "inventoryLoading": "Loading the license list…",
+    "inventoryMissing": "The license list could not be loaded. THIRD_PARTY_LICENSES.txt sits next to the installation.",
+    "noCopyleft": "The backend, Electron npm package, and both frontend production trees report no LGPL-only, GPL-only, or AGPL package. Chromium notices ship with Electron as LICENSES.chromium.html.",
+    "dual": "Packages that also offer a copyleft alternative are used under the permissive license:"
   }
 }

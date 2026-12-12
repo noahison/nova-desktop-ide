@@ -315,7 +315,7 @@ export class DictationHotkey {
     this.held = false;
     try { this.host.setCancelShortcut?.(false); } catch { /* optional */ }
     try { this.host.setBackgroundWork(false); } catch { /* window may be closing */ }
-    try { this.host.setTray("Automaton"); } catch { /* tray optional */ }
+    try { this.host.setTray("NOVA Desktop IDE"); } catch { /* tray optional */ }
     try {
       this.host.setOverlay(message, true);
       this.host.hideLater(hideMs);

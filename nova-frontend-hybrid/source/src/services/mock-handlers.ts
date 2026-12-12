@@ -843,6 +843,23 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     })
   }
   if (method === 'GET' && clean === '/config') return ok(demo.config)
+  if (method === 'GET' && clean === '/licenses') {
+    return ok({
+      product: 'NOVA Desktop IDE',
+      appLicense: 'MIT',
+      generated: '2026-12-12',
+      inventoryAvailable: true,
+      inventoryFile: 'THIRD_PARTY_LICENSES.txt',
+      counts: { backend: 0, 'nova-frontend-hybrid': 0 },
+      copyleft: [],
+      dual: [{ name: 'jszip', version: '3.10.2', license: '(MIT OR GPL-3.0-or-later)', source: 'backend' }],
+      unknown: [],
+      bundled: [
+        { name: 'llama.cpp', license: 'MIT' },
+        { name: 'Colibri', license: 'Apache-2.0' },
+      ],
+    })
+  }
   if (method === 'POST' && clean === '/config') {
     if (b.localEngine === 'colibri' || b.localEngine === 'llama') {
       // Simulate async switch latency for loading UI.

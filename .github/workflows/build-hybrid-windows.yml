@@ -54,6 +54,12 @@ jobs:
           node scripts/build-colibri-win.mjs
           # Soft-exit build script still writes BUILD-STATUS; require a real PE + scripts before packaging.
           node scripts/verify-colibri-win.mjs resources/colibri --strict --list
+      - name: Optional Windows code signing
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/configure-win-signing.mjs
       - name: Set short build id
         shell: bash
         run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -63,6 +69,7 @@ jobs:
           NOVA_UI: hybrid
           npm_config_msvs_version: "2022"
           DEBUG: electron-builder
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Verify packaged win-vulkan binary (PE, no LFS pointer, no CUDA stubs)
         shell: bash
         run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked

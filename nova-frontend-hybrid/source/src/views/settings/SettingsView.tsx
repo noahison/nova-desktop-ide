@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
+import { AboutNotice } from '@/views/settings/AboutNotice'
 import { Button } from '@/components/ui/Button'
 import { GumCard } from '@/components/ui/GumCard'
 import { apiGet, apiPost, BACKEND_GAPS, isDemoApi, runApi } from '@/lib/api'
@@ -18,6 +19,7 @@ const CATEGORIES: SettingsCategory[] = [
   'browser',
   'rag',
   'security',
+  'about',
 ]
 
 export function SettingsView() {
@@ -99,6 +101,7 @@ export function SettingsView() {
     browser: t('settings.browser'),
     rag: t('settings.rag'),
     security: t('settings.security'),
+    about: t('settings.about'),
   }
 
   const cards = useMemo(() => {
@@ -348,6 +351,12 @@ export function SettingsView() {
             </pre>
           </div>
         ),
+      },
+      {
+        id: 'about-nova',
+        category: 'about' as const,
+        title: t('about.title'),
+        body: <AboutNotice />,
       },
       {
         id: 'backend-gaps',

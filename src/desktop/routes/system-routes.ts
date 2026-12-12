@@ -2,6 +2,7 @@ import { hasOnlyKeys, hasSingleKey } from "../../core/validation.js";
 import { DesktopConfigError } from "../../desktop-data.js";
 import { badRequest, HttpError } from "../../infrastructure/http/http-error.js";
 import type { DesktopMonitor } from "../../heartbeat/desktop-monitor.js";
+import { loadLicenseNotice } from "../licenses-notice.js";
 import { reply, type Route } from "../router.js";
 import type { DesktopServices } from "../services.js";
 
@@ -54,6 +55,7 @@ export function systemRoutes(s: DesktopServices): Route[] {
       },
     },
     { method: "GET", path: "/status", handle: () => s.data.status() },
+    { method: "GET", path: "/licenses", handle: () => loadLicenseNotice() },
     { method: "GET", path: "/config", handle: () => s.data.publicConfig() },
     {
       method: "POST",

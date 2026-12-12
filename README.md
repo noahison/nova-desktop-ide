@@ -1,4 +1,4 @@
-# Local Agent Command Center
+# NOVA Desktop IDE
 
 An independent, experimental Electron desktop interface for a local AI agent runtime. NOVA combines chat, specialist agents, local knowledge, manually triggered workflows and approval-gated actions in a React interface. It is not affiliated with or endorsed by the authors of the upstream project.
 
@@ -32,9 +32,9 @@ npm --prefix nova-frontend exec -- vitest run
 pnpm run build:desktop --dir
 ```
 
-The directory build is written to `release/`. For installers use `pnpm run build:desktop:win`, `pnpm run build:desktop:mac`, or `pnpm run build:desktop:linux` on a suitable host. Builds are unsigned unless signing is separately configured; macOS distribution also requires signing and notarization. Native SQLite is rebuilt for Electron.
+The directory build is written to `release/`. For installers use `pnpm run build:desktop:win`, `pnpm run build:desktop:mac`, or `pnpm run build:desktop:linux` on a suitable host. Windows installers are signed only when `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` are both set; otherwise the build stays unsigned. macOS distribution also requires signing and notarization. Native SQLite is rebuilt for Electron.
 
-The backend listens on a dynamically assigned loopback port. Local data and encrypted configuration are stored in Electron's `userData` directory. The new application name and ID use a different data directory from older builds: existing data and API keys are **not migrated automatically**. Preserve the old data before deciding whether to migrate it; OS-encrypted keys may need to be entered again.
+The backend listens on a dynamically assigned loopback port. Local data and encrypted configuration are stored in Electron's `userData` directory. The installer id stays `com.local.commandcenter` so an upgrade does not register a second app. On startup the app keeps using `%APPDATA%\Local Agent Command Center` (or the platform equivalent) when that folder already holds `state.db`, `desktop-config.json`, or `inference-runtime.json` and the new `NOVA Desktop IDE` folder does not. If both folders have state, the newer files are used and the other folder is left in place. Downloaded models under `~/.nova/models` are not moved. OS-encrypted keys stay readable only in the profile that created them.
 
 ## Safety and limitations
 

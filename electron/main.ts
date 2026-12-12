@@ -6,6 +6,8 @@ import { sendToBackend, startBackend } from "./backend-process.js";
 import { stopActiveBrowser } from "./browser-session.js";
 import { configureColibriPaths } from "./colibri-sidecar.js";
 import { configureLlamaPaths, logStartupHealth, stopActiveSidecar } from "./llama-sidecar.js";
+import { PRODUCT_NAME } from "./product.js";
+import { chooseUserDataDir, fsUserDataProbe } from "./user-data-dir.js";
 import { startWindowsKeyWatch } from "./dictation-keys.js";
 import { DICTATION_ACCELERATOR, dictationCopy, DictationHotkey } from "./dictation-hotkey.js";
 import { dictationOverlayDocument } from "./dictation-overlay.js";
@@ -57,7 +59,7 @@ function updateTray(): void {
 function setAppMenu(): void {
   if (!licensePath) return;
   const copy = menuCopy(uiLocale);
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "Local Agent Command Center", submenu: [{ label: copy.data, click: () => { void shell.openPath(app.getPath("userData")); } }, { label: copy.licenses, click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: copy.quit }] }]));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: PRODUCT_NAME, submenu: [{ label: copy.data, click: () => { void shell.openPath(app.getPath("userData")); } }, { label: copy.licenses, click: () => { void shell.openPath(licensePath); } }, { type: "separator" }, { role: "quit", label: copy.quit }] }]));
 }
 ipcMain.handle("nova-pick-directory", async (event) => {
   const host = window;
@@ -225,13 +227,17 @@ ipcMain.on("nova-dictation-cancel", () => {
   dictation?.cancel();
 });
 const token = randomBytes(32).toString("hex");
-app.setName("Local Agent Command Center");
+app.setName(PRODUCT_NAME);
 const smokeTest = process.argv.includes("--desktop-smoke-test");
 const hybridVerify = process.argv.includes("--hybrid-verify");
 const smokeDir = process.env.AUTOMATON_DESKTOP_SMOKE_DIR;
 if (smokeTest || hybridVerify) {
   if (!smokeDir || !path.isAbsolute(smokeDir)) throw new Error("A separate absolute smoke-test directory is required.");
   app.setPath("userData", smokeDir);
+} else {
+  const choice = chooseUserDataDir(app.getPath("appData"), fsUserDataProbe());
+  if (choice.explicit) app.setPath("userData", choice.dir);
+  console.info(`[nova] userData reason=${choice.reason} dir=${choice.dir}`);
 }
 function writeSmokeResult(result: Record<string, unknown>): void {
   if ((smokeTest || hybridVerify) && smokeDir) {
@@ -299,10 +305,10 @@ async function launchBackend(): Promise<number> {
     resourcesPath,
   }, {
     onMonitorStatus: (active) => { monitorActive = active; updateTray(); },
-    onNotification: (message) => { if (Notification.isSupported()) new Notification({ title: "Automaton", body: message }).show(); },
+    onNotification: (message) => { if (Notification.isSupported()) new Notification({ title: PRODUCT_NAME, body: message }).show(); },
     onExit: () => {
       if (stopping) return;
-      dialog.showErrorBox("Local Agent Command Center", "Der Hintergrunddienst wurde beendet. Bitte starte die App neu.");
+      dialog.showErrorBox(PRODUCT_NAME, "Der Hintergrunddienst wurde beendet. Bitte starte die App neu.");
       app.quit();
     },
   });
@@ -321,7 +327,7 @@ async function start(): Promise<void> {
     height: 800,
     minWidth: 760,
     minHeight: 550,
-    title: "Local Agent Command Center",
+    title: PRODUCT_NAME,
     autoHideMenuBar: true,
     backgroundColor: "#f4f4f5",
     webPreferences: { preload: preloadPath, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, devTools: true },
@@ -354,7 +360,7 @@ async function start(): Promise<void> {
   });
   if (!smokeTest && !hybridVerify) {
     const icon = app.isPackaged ? path.join(process.resourcesPath, "tray", process.platform === "win32" ? "icon.ico" : "icon.png") : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", process.platform === "win32" ? "icon.ico" : "icon.png");
-    tray = new Tray(icon); tray.setToolTip("Automaton"); updateTray(); tray.on("double-click", showWindow);
+    tray = new Tray(icon); tray.setToolTip(PRODUCT_NAME); updateTray(); tray.on("double-click", showWindow);
     window.on("close", event => { if (!stopping) { event.preventDefault(); window?.hide(); } });
   }
   const allowMicrophone = (_contents: unknown, permission: string) => permission === "media";
@@ -393,7 +399,7 @@ async function start(): Promise<void> {
       if (pageBackground !== 'rgb(9, 9, 11)') throw Error('NOVA stylesheet missing: ' + pageBackground);
       return { title: document.title, reactNavigation: true, mode: mode.mode, locksVerified: true, pageBackground };
     })()`, true) as { title: string; reactNavigation: boolean; mode: string; locksVerified: boolean; pageBackground: string };
-    if (!window.isVisible() || checks.title !== "Local Agent Command Center") throw new Error("React desktop window did not render");
+    if (!window.isVisible() || checks.title !== PRODUCT_NAME) throw new Error("React desktop window did not render");
     writeSmokeResult({ ok: true, windowVisible: true, ...checks, port, sqliteVerified: true, vaultVerified: true, userData: app.getPath("userData") });
     app.quit();
     return;
@@ -432,7 +438,7 @@ else {
   app.on("second-instance", showWindow);
   app.whenReady().then(start).catch((error: unknown) => {
     if (smokeTest || hybridVerify) { writeSmokeResult({ ok: false, error: error instanceof Error ? error.message : "Desktop startup failed" }); app.exit(1); }
-    else { dialog.showErrorBox("Local Agent Command Center", "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
+    else { dialog.showErrorBox(PRODUCT_NAME, "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", () => {

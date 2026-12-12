@@ -44,7 +44,7 @@ export class DesktopData {
   constructor(readonly dir: string, vault?: SecretVault) {
     if (!path.isAbsolute(dir)) throw new Error("Absolute userData path required");
     this.settings = new DesktopConfigStore(dir, vault, (message) => this.log(message));
-    this.log("Command Center gestartet; lokale Sicherheitsprüfungen aktiv.");
+    this.log("NOVA Desktop IDE gestartet; lokale Sicherheitsprüfungen aktiv.");
   }
 
   get configPath(): string { return this.settings.configPath; }

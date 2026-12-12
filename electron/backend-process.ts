@@ -51,6 +51,7 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
       // Backend is a plain Node fork — no process.resourcesPath. Colibri/llama probes need this.
       NOVA_IS_PACKAGED: options.isPackaged ? "1" : "0",
       NOVA_RESOURCES_PATH: options.resourcesPath || "",
+      NOVA_APP_ROOT: options.appRoot,
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

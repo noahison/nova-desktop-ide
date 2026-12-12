@@ -226,7 +226,8 @@
     },
     "nsis": {
       "shortcutName": "NOVA Desktop IDE",
-      "uninstallDisplayName": "NOVA Desktop IDE"
+      "uninstallDisplayName": "NOVA Desktop IDE",
+      "include": "build/uninstaller.nsh"
     },
     "mac": {
       "icon": "build/icon.icns",

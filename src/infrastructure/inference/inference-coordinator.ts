@@ -28,6 +28,7 @@ import {
 } from "../../core/inference-runtime.js";
 import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
 import { probeColibriStatus, type ColibriStatusView, type LocalEngineId } from "./colibri-status.js";
+import { listManagedModels, removeManagedModel, type ManagedModelFile } from "./model-files.js";
 import {
   assertDiskForDownload,
   colibriModelDir,
@@ -543,6 +544,15 @@ export class InferenceCoordinator {
       : "Lokale Engine: llama-server (Standard). Colibri gestoppt.");
   }
 
+  managedModels(): { root: string; files: ManagedModelFile[] } {
+    return listManagedModels(this.modelsDir);
+  }
+
+  deleteManagedModel(id: string): { ok: boolean; removedBytes: number; message: string } {
+    if (this.gate.active || this.importing || this.task) throw new InferenceRuntimeError("session_locked");
+    return removeManagedModel(this.modelsDir, id);
+  }
+
   /** MoE catalog listing (live Python or static-fallback). */
   listColibriCatalog(): ColibriCatalogResponse {
     return loadColibriCatalog({ modelsDir: this.modelsDir });
@@ -555,6 +565,10 @@ export class InferenceCoordinator {
   async downloadColibriModel(id: string, options?: { waitForCompletion?: boolean }): Promise<ColibriDownloadResult> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
       return { ok: false, id, message: "Ungültige Modell-ID." };
+    }
+    const runtime = probeColibriStatus();
+    if (!runtime.available) {
+      return { ok: false, id, message: runtime.message ?? "Colibri ist optional und braucht Python 3.10 sowie colibri.exe." };
     }
     if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
     if (this.task) {
@@ -689,6 +703,16 @@ export class InferenceCoordinator {
       return { ok: false, id, engineSwitched: false, localEngine: "colibri", message: "Ungültige Modell-ID." };
     }
     if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    const runtime = probeColibriStatus();
+    if (!runtime.available) {
+      return {
+        ok: false,
+        id,
+        engineSwitched: false,
+        localEngine: "colibri",
+        message: runtime.message ?? "Colibri ist optional und braucht Python 3.10 sowie colibri.exe.",
+      };
+    }
 
     const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
     const entry = catalog.models.find((model) => model.id === id);

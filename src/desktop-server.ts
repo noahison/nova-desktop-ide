@@ -11,6 +11,7 @@ import { serveFrontend } from "./infrastructure/http/static-frontend.js";
 import { budgetProblem, problemBody } from "./infrastructure/llm/provider-errors.js";
 import { Reply, RouteTable, type RouteContext } from "./desktop/router.js";
 import { DesktopServices, type DesktopServerOptions } from "./desktop/services.js";
+import { checkForUpdate } from "./desktop/update-check.js";
 import { browserRoutes } from "./desktop/routes/browser-routes.js";
 import { chatRoutes } from "./desktop/routes/chat-routes.js";
 import { codeRoutes } from "./desktop/routes/code-routes.js";
@@ -63,6 +64,13 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
   if (!SESSION_TOKEN_PATTERN.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const services = new DesktopServices(options);
+  if (process.env.NOVA_UPDATE_CHECK === "1") {
+    const current = process.env.NOVA_APP_VERSION || "0.2.1";
+    void checkForUpdate({ current }).then((status) => {
+      if (status.updateAvailable) console.info(`[nova] update ${status.latest ?? ""} ${status.url ?? ""}`.trim());
+      else if (!status.ok && status.error) console.info(`[nova] ${status.error}`);
+    }).catch(() => undefined);
+  }
   const routes = new RouteTable([
     ...dictationRoutes(services),
     ...pulseRoutes(services),

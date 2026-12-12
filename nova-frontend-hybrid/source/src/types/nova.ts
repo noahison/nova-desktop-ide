@@ -29,6 +29,7 @@ export interface NovaDesktopApi {
   openAgentsWindow?: () => void
   /** Open http(s) URL via Electron shell when available. */
   openExternal?: (url: string) => void
+  openPath?: (target: string) => Promise<boolean>
 }
 
 export interface ChatSource {
@@ -300,6 +301,8 @@ export interface DictationCapability {
     reason?: string
     issue?: string
   }
+  platform?: string
+  windowsOnly?: boolean
 }
 
 export interface PulseNewsResponse {

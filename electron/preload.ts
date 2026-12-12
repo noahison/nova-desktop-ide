@@ -33,6 +33,9 @@ const novaDesktop = {
   getBuildId(): string {
     return NOVA_BUILD_ID;
   },
+  openPath(target: unknown): Promise<boolean> {
+    return ipcRenderer.invoke("nova-open-path", target).then((value: unknown) => value === true);
+  },
 };
 
 contextBridge.exposeInMainWorld("novaDesktop", novaDesktop);

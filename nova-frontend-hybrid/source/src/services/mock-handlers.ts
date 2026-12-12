@@ -1470,6 +1470,32 @@ export async function demoHandle<T>(method: string, path: string, body?: unknown
     return ok(demo.settingsExtras)
   }
   if (method === 'GET' && clean === '/demo/settings') return ok(demo.settingsExtras)
+  if (method === 'GET' && clean === '/update') {
+    return ok({
+      ok: true,
+      current: '0.2.1',
+      latest: '0.2.1',
+      url: null,
+      updateAvailable: false,
+      error: null,
+    })
+  }
+  if (method === 'POST' && clean === '/diagnostics/export') {
+    return ok({ file: '', bytes: 0, redacted: true })
+  }
+  if (method === 'GET' && clean === '/diagnostics/paths') {
+    return ok({ logsDir: '', modelsDir: '' })
+  }
+  if (method === 'GET' && clean === '/inference/models/files') {
+    return ok({ root: 'C:\\Users\\demo\\.nova\\models', files: [] })
+  }
+  if (method === 'GET' && clean === '/inference/monitor') {
+    return ok({
+      model: { id: 'demo', label: 'Demo' },
+      process: { vramPercent: null },
+      session: { contextPercent: 0 },
+    })
+  }
 
   return ok({ ok: true, path: clean, method })
 }

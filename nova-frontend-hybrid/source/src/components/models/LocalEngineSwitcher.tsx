@@ -3,6 +3,7 @@ import { GumCard } from '@/components/ui/GumCard'
 import { cn } from '@/lib/cn'
 import type { LocalEngine } from '@/lib/local-engine'
 import { ColibriStatusPanel } from '@/components/models/ColibriStatusPanel'
+import { isColibriRuntimeMissing } from '@/lib/local-engine'
 import type { ColibriInfo } from '@/types/nova'
 
 type Props = {
@@ -56,6 +57,10 @@ export function LocalEngineSwitcher({
         </p>
       ) : null}
 
+      <p className="text-xs text-[var(--muted)]" data-testid="colibri-pro-label">
+        {t('models.engineColibriBadge')}
+      </p>
+
       {error ? (
         <div
           className="rounded-md border border-red-500/35 bg-red-950/35 px-3 py-2 text-sm text-red-100"
@@ -66,7 +71,7 @@ export function LocalEngineSwitcher({
         </div>
       ) : null}
 
-      {value === 'colibri' ? (
+      {value === 'colibri' || isColibriRuntimeMissing(colibri) ? (
         <ColibriStatusPanel colibri={colibri} hardware={hardware} />
       ) : (
         <p className="text-xs text-[var(--muted)]">{t('models.engineLlamaActiveHint')}</p>

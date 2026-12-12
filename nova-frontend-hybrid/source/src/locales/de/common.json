@@ -145,6 +145,10 @@
     "sourcesCount": "Quellen ({{count}})",
     "webSearchError": "Websuche",
     "untitled": "Neuer Chat",
+    "engine": "Engine",
+    "modelNow": "Modell",
+    "context": "Kontext",
+    "vram": "VRAM",
     "attach": "Anhang",
     "send": "Senden",
     "liveBrowser": "Live-Browser",
@@ -206,6 +210,12 @@
     "cancelling": "Wird abgebrochen…",
     "cancelTimeout": "Abbruch dauert zu lange — Status lokal zurückgesetzt. Partial-Daten werden beim nächsten Start bereinigt.",
     "delete": "Löschen",
+    "storageTitle": "Speicherort",
+    "storageRoot": "Ordner",
+    "storageEmpty": "Keine heruntergeladenen GGUF- oder MoE-Dateien in diesem Ordner.",
+    "storageDeleteConfirm": "{{name}} vom Datenträger löschen?",
+    "storageDeleted": "Modell gelöscht.",
+    "storageDeleteFailed": "Löschen fehlgeschlagen.",
     "load": "Modell laden",
     "activate": "Aktivieren",
     "stop": "Engine stoppen",
@@ -224,7 +234,8 @@
     "engineLlamaHint": "Bewährte lokale Engine für die meisten Modelle.",
     "engineLlamaActiveHint": "Aktive Engine: llama.cpp. Für Low-VRAM-Szenarien Colibri wählen.",
     "engineColibri": "Pro / Low-VRAM (Colibri)",
-    "engineColibriHint": "Optionale Engine für knappen GPU-Speicher.",
+    "engineColibriHint": "Optional / Pro – Python erforderlich",
+    "engineColibriBadge": "Optional / Pro – Python 3.10 und colibri.exe erforderlich. Fehlt etwas, bleibt llama.cpp aktiv.",
     "engineSwitching": "Engine wird umgeschaltet…",
     "colibriStatusTitle": "Colibri-Status & Hardware-Plan",
     "colibriRuntimeMissingTitle": "Laufzeit fehlt",
@@ -346,6 +357,7 @@
     "transcribing": "Transkribiert…",
     "error": "Fehler / Timeout",
     "ready": "Bereit",
+    "windowsOnly": "Aktuell nur Windows. Auf diesem System gibt es kein lokales Whisper-Diktat.",
     "notReady": "Nicht bereit",
     "overlayHint": "Halte Ctrl+Leertaste gedrückt. Esc oder Klick aufs Overlay bricht ab.",
     "errors": {
@@ -419,5 +431,25 @@
     "inventoryMissing": "Die Lizenzliste konnte nicht geladen werden. THIRD_PARTY_LICENSES.txt liegt neben der Installation.",
     "noCopyleft": "In den Produktionsbäumen von Backend, Electron-npm-Paket und beiden Frontends ist kein reines LGPL-, GPL- oder AGPL-Paket gemeldet. Chromium-Hinweise liefert die Electron-Distribution als LICENSES.chromium.html.",
     "dual": "Pakete mit einer Copyleft-Alternative werden unter der freizügigen Lizenz verwendet:"
+  },
+  "recovery": {
+    "body": "Die lokale Engine ist nicht bereit. Du kannst es erneut versuchen, auf die CPU wechseln, den Datenordner öffnen oder den Demo-Modus nutzen.",
+    "retry": "Erneut versuchen",
+    "cpu": "Auf CPU wechseln",
+    "logs": "Log-Ordner öffnen",
+    "demo": "Demo-Modus nutzen",
+    "logsMissing": "Der Datenordner ist nicht bekannt.",
+    "logsPath": "Datenordner: {{path}}"
+  },
+  "care": {
+    "title": "Updates & Diagnose",
+    "checkUpdate": "Nach Updates suchen",
+    "updateAvailable": "Neue Version {{latest}}. {{url}}",
+    "updateCurrent": "Installiert ist {{current}}. Keine neuere Release gefunden.",
+    "updateFailed": "Die Update-Prüfung ist fehlgeschlagen. Die App läuft weiter.",
+    "export": "Diagnose exportieren",
+    "exportHint": "Enthält Version, System, Engine-Status und gekürzte Logs. Keine API-Schlüssel, Sitzungstokens oder Chat-Texte.",
+    "exportReady": "Diagnose gespeichert ({{bytes}} Bytes): {{file}}",
+    "exportFailed": "Der Export ist fehlgeschlagen."
   }
 }

@@ -41,6 +41,8 @@ describe("local dictation interface", () => {
       webSpeech: "renderer",
       webSpeechNote: expect.stringContaining("Firewall"),
       local: { engine: "whisper.cpp", ready: false, reason: expect.stringContaining("nicht enthalten") },
+      platform: process.platform,
+      windowsOnly: process.platform !== "win32",
     });
     const audio = Buffer.alloc(20_000, 1).toString("base64");
     const blocked = await request("/dictation/transcribe", "POST", { audioBase64: audio, sampleRate: 16000 });

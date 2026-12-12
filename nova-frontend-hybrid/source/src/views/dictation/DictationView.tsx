@@ -32,6 +32,7 @@ export function DictationView() {
   }, [])
 
   const ready = capability?.local.ready
+  const windowsOnly = capability?.windowsOnly === true
 
   return (
     <div className="flex h-full flex-col fade-in">
@@ -53,6 +54,11 @@ export function DictationView() {
       <div className="min-h-0 flex-1 overflow-auto p-4">
         {tab === 'status' ? (
           <div className="mx-auto max-w-xl space-y-4">
+            {windowsOnly ? (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-50" data-testid="dictation-windows-only" role="status">
+                {t('dictation.windowsOnly')}
+              </div>
+            ) : null}
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <div className="text-sm">
                 whisper-cli:{' '}
@@ -64,6 +70,7 @@ export function DictationView() {
                 <div className="mt-2 text-xs text-[var(--muted)]">{capability.local.reason}</div>
               ) : null}
             </div>
+            {windowsOnly ? null : (
             <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4">
               <div>
                 <div className="text-xs text-[var(--muted)]">{t('dictation.hotkey')}</div>
@@ -101,6 +108,7 @@ export function DictationView() {
                 {t('dictation.autoPaste')}
               </label>
             </div>
+            )}
           </div>
         ) : (
           <div className="mx-auto flex max-w-lg flex-col items-center gap-4 pt-10 text-center">

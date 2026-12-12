@@ -16,6 +16,7 @@ import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -67,6 +68,18 @@ ipcMain.handle("nova-pick-directory", async (event) => {
   return chooseProjectDirectory({
     showOpenDialog: (options) => dialog.showOpenDialog(host, options),
   });
+});
+ipcMain.handle("nova-open-path", async (event, target: unknown) => {
+  if (!window || event.sender !== window.webContents || typeof target !== "string" || target.includes("\0") || target.length > 1024) return false;
+  const resolved = path.resolve(target);
+  const roots = [path.resolve(app.getPath("userData")), path.resolve(os.homedir(), ".nova")];
+  const allowed = roots.some((root) => {
+    const relative = path.relative(root, resolved);
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  });
+  if (!allowed) return false;
+  const error = await shell.openPath(resolved);
+  return error === "";
 });
 ipcMain.handle("nova-pick-model", async (event) => {
   if (!window || event.sender !== window.webContents) return null;
@@ -283,6 +296,7 @@ async function launchBackend(): Promise<number> {
   const userData = app.getPath("userData");
   const buildId = resolveDesktopBuildId(appRoot);
   process.env.NOVA_BUILD_ID = buildId;
+  process.env.NOVA_APP_VERSION = app.getVersion();
   configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
   configureColibriPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot });
   await logStartupHealth();

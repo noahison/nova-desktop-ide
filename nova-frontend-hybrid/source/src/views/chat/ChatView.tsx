@@ -2,7 +2,9 @@ import { FolderOpen, MoreHorizontal, PanelLeft, Paperclip, Plus, Trash2 } from '
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChatSources } from '@/components/chat/ChatSources'
+import { ChatStatusStrip } from '@/components/chat/ChatStatusStrip'
 import { WebSearchToggle } from '@/components/chat/WebSearchToggle'
+import { RuntimeRecovery } from '@/components/shell/RuntimeRecovery'
 import { SendErrorBanner, WorkingIndicator } from '@/components/chat/WorkingIndicator'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -682,6 +684,8 @@ export function ChatView() {
           ]}
           className="min-w-0 shrink-0 px-3 sm:px-4"
         />
+        <ChatStatusStrip />
+        <RuntimeRecovery />
 
         {tab === 'chat' ? (
           <>

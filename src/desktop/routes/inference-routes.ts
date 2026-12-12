@@ -65,6 +65,22 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
       },
     },
     { method: "GET", path: "/inference/models/suggestions", handle: () => ({ models: s.runtime.suggestions() }) },
+    { method: "GET", path: "/inference/models/files", handle: () => s.runtime.managedModels() },
+    {
+      method: "DELETE",
+      path: "/inference/models/files",
+      handle: ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || body.id.length > 120 || body.id.includes("..") || body.id.includes("/") || body.id.includes("\\")) {
+          throw badRequest("Unbekanntes Modell.");
+        }
+        try {
+          return s.runtime.deleteManagedModel(body.id);
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw badRequest("Das Modell konnte nicht gelöscht werden.");
+        }
+      },
+    },
     {
       method: "GET",
       path: "/inference/models/search",

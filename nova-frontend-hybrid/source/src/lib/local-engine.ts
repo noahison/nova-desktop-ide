@@ -45,6 +45,9 @@ export interface ColibriInfo {
   runtimeMissing?: string[]
   message?: string | null
   plan?: ColibriPlan | null
+  tier?: 'optional-pro'
+  pythonVersion?: string | null
+  enginePath?: string | null
 }
 
 export interface SidecarEngineHealth {
@@ -214,6 +217,9 @@ export function normalizeColibriInfo(raw: unknown): ColibriInfo | null {
     runtimeMissing: runtimeMissing.length ? runtimeMissing : undefined,
     message: asString(record.message),
     plan: normalizeColibriPlan(record.plan),
+    tier: record.tier === 'optional-pro' ? 'optional-pro' : undefined,
+    pythonVersion: asString(record.pythonVersion),
+    enginePath: asString(record.enginePath),
   }
 }
 

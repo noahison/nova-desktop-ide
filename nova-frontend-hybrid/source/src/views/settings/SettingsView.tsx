@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
 import { AboutNotice } from '@/views/settings/AboutNotice'
+import { ProductCare } from '@/views/settings/ProductCare'
 import { Button } from '@/components/ui/Button'
 import { GumCard } from '@/components/ui/GumCard'
 import { apiGet, apiPost, BACKEND_GAPS, isDemoApi, runApi } from '@/lib/api'
@@ -357,6 +358,12 @@ export function SettingsView() {
         category: 'about' as const,
         title: t('about.title'),
         body: <AboutNotice />,
+      },
+      {
+        id: 'product-care',
+        category: 'about' as const,
+        title: t('care.title'),
+        body: <ProductCare />,
       },
       {
         id: 'backend-gaps',

@@ -145,6 +145,10 @@
     "sourcesCount": "Sources ({{count}})",
     "webSearchError": "Web search",
     "untitled": "New chat",
+    "engine": "Engine",
+    "modelNow": "Model",
+    "context": "Context",
+    "vram": "VRAM",
     "attach": "Attach",
     "send": "Send",
     "liveBrowser": "Live Browser",
@@ -206,6 +210,12 @@
     "cancelling": "Cancelling…",
     "cancelTimeout": "Cancel is taking too long — UI reset locally. Partial data is cleaned on the next start.",
     "delete": "Delete",
+    "storageTitle": "Storage",
+    "storageRoot": "Folder",
+    "storageEmpty": "No downloaded GGUF or MoE files in this folder.",
+    "storageDeleteConfirm": "Delete {{name}} from disk?",
+    "storageDeleted": "Model deleted.",
+    "storageDeleteFailed": "Delete failed.",
     "load": "Load model",
     "activate": "Activate",
     "stop": "Stop engine",
@@ -224,7 +234,8 @@
     "engineLlamaHint": "Proven local engine for most models.",
     "engineLlamaActiveHint": "Active engine: llama.cpp. Choose Colibri for low-VRAM scenarios.",
     "engineColibri": "Pro / Low-VRAM (Colibri)",
-    "engineColibriHint": "Optional engine for tight GPU memory.",
+    "engineColibriHint": "Optional / Pro – Python required",
+    "engineColibriBadge": "Optional / Pro – needs Python 3.10 and colibri.exe. llama.cpp stays active when something is missing.",
     "engineSwitching": "Switching engine…",
     "colibriStatusTitle": "Colibri status & hardware plan",
     "colibriRuntimeMissingTitle": "Runtime missing",
@@ -346,6 +357,7 @@
     "transcribing": "Transcribing…",
     "error": "Error / timeout",
     "ready": "Ready",
+    "windowsOnly": "Currently Windows only. Local Whisper dictation is not available on this system.",
     "notReady": "Not ready",
     "overlayHint": "Hold Ctrl+Space. Esc or clicking the overlay cancels.",
     "errors": {
@@ -419,5 +431,25 @@
     "inventoryMissing": "The license list could not be loaded. THIRD_PARTY_LICENSES.txt sits next to the installation.",
     "noCopyleft": "The backend, Electron npm package, and both frontend production trees report no LGPL-only, GPL-only, or AGPL package. Chromium notices ship with Electron as LICENSES.chromium.html.",
     "dual": "Packages that also offer a copyleft alternative are used under the permissive license:"
+  },
+  "recovery": {
+    "body": "The local engine is not ready. You can try again, switch to CPU, open the data folder, or use demo mode.",
+    "retry": "Try again",
+    "cpu": "Switch to CPU",
+    "logs": "Open log folder",
+    "demo": "Use demo mode",
+    "logsMissing": "The data folder is unknown.",
+    "logsPath": "Data folder: {{path}}"
+  },
+  "care": {
+    "title": "Updates & diagnostics",
+    "checkUpdate": "Check for updates",
+    "updateAvailable": "New version {{latest}}. {{url}}",
+    "updateCurrent": "{{current}} is installed. No newer release was found.",
+    "updateFailed": "The update check failed. The app keeps running.",
+    "export": "Export diagnostics",
+    "exportHint": "Includes version, system, engine status, and shortened logs. No API keys, session tokens, or chat text.",
+    "exportReady": "Diagnostics saved ({{bytes}} bytes): {{file}}",
+    "exportFailed": "Export failed."
   }
 }

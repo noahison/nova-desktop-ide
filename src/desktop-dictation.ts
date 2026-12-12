@@ -45,6 +45,9 @@ export type DictationCapability = {
   webSpeech: "renderer";
   webSpeechNote: string;
   local: LocalEngineStatus;
+  platform: NodeJS.Platform;
+  /** Local Whisper capture is shipped for Windows. Other platforms get an explicit notice. */
+  windowsOnly: boolean;
 };
 
 export type WhisperPaths = { bin: string; model: string };
@@ -118,6 +121,8 @@ export function dictationCapability(transcriber: LocalTranscriber): DictationCap
     webSpeech: "renderer",
     webSpeechNote: "Die Web Speech API läuft im Fenster ohne API-Schlüssel der App. Chromium kontaktiert dafür einen externen Sprachdienst und bricht hinter Firewall oder VPN ab.",
     local: transcriber.describe(),
+    platform: process.platform,
+    windowsOnly: process.platform !== "win32",
   };
 }
 

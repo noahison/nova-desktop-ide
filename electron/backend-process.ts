@@ -52,6 +52,8 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
       NOVA_IS_PACKAGED: options.isPackaged ? "1" : "0",
       NOVA_RESOURCES_PATH: options.resourcesPath || "",
       NOVA_APP_ROOT: options.appRoot,
+      NOVA_APP_VERSION: process.env.NOVA_APP_VERSION || "0.2.1",
+      NOVA_UPDATE_CHECK: options.smokeTest ? "0" : (process.env.NOVA_UPDATE_CHECK || "1"),
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });

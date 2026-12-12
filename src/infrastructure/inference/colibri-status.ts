@@ -46,10 +46,47 @@ export type ColibriPlanView = {
 
 export type ColibriStatusView = {
   available: boolean;
+  /** Always optional. The standard engine stays llama.cpp. */
+  tier: "optional-pro";
   runtimeMissing?: string[];
   message?: string;
   plan?: ColibriPlanView;
+  pythonVersion?: string | null;
+  enginePath?: string | null;
 };
+
+/** Colibri scripts target CPython 3.10 or newer. */
+export const MIN_COLIBRI_PYTHON: readonly [number, number] = [3, 10];
+
+export function parsePythonVersion(text: string): { major: number; minor: number } | null {
+  const match = text.trim().match(/(\d+)\.(\d+)/);
+  if (!match) return null;
+  return { major: Number(match[1]), minor: Number(match[2]) };
+}
+
+export function pythonMeetsMinimum(version: { major: number; minor: number } | null, min: readonly [number, number] = MIN_COLIBRI_PYTHON): boolean {
+  if (!version) return false;
+  return version.major > min[0] || (version.major === min[0] && version.minor >= min[1]);
+}
+
+export function readPythonVersion(python: string, run: (binary: string) => string | null = defaultPythonVersion): { version: string | null; ok: boolean } {
+  const parsed = parsePythonVersion(run(python) ?? "");
+  return { version: parsed ? `${parsed.major}.${parsed.minor}` : null, ok: pythonMeetsMinimum(parsed) };
+}
+
+function defaultPythonVersion(python: string): string | null {
+  try {
+    const result = spawnSync(python, ["-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"], {
+      encoding: "utf8",
+      timeout: 4_000,
+      windowsHide: true,
+    });
+    if (result.status !== 0) return null;
+    return String(result.stdout ?? "").trim();
+  } catch {
+    return null;
+  }
+}
 
 export function isLocalEngineId(value: unknown): value is LocalEngineId {
   return value === "llama" || value === "colibri";
@@ -215,8 +252,9 @@ export function probeColibriStatus(options?: {
     const searched = roots.length ? roots.join(" | ") : "(keine Suchpfade)";
     return {
       available: false,
+      tier: "optional-pro",
       runtimeMissing: missing,
-      message: `Colibri-Installationsdateien fehlen unter resources/colibri (gesucht: ${searched}).`,
+      message: `Colibri ist optional (Pro, Python ${MIN_COLIBRI_PYTHON.join(".")}+ erforderlich). Installationsdateien fehlen unter resources/colibri (gesucht: ${searched}).`,
       plan: {
         mode: "unavailable",
         fit: "unknown",
@@ -226,7 +264,13 @@ export function probeColibriStatus(options?: {
     };
   }
   const python = resolvePythonBinary(options?.env ?? process.env, platform);
+  let pythonVersion: string | null = null;
   if (!python) missing.push("python");
+  else {
+    const checked = readPythonVersion(python);
+    pythonVersion = checked.version;
+    if (!checked.ok) missing.push(`python>=${MIN_COLIBRI_PYTHON.join(".")}`);
+  }
   const requiredScripts = ["openai_server.py", "resource_plan.py", "setup_hw.py", "model_fit.py"];
   for (const script of requiredScripts) {
     if (!fs.existsSync(path.join(root, script))) missing.push(script);
@@ -246,23 +290,29 @@ export function probeColibriStatus(options?: {
     const packagedHint = packaged
       ? ` Gesucht unter ${path.join(resourcesPath || "(NOVA_RESOURCES_PATH)", "colibri")}.`
       : "";
-    const pythonHint = missing.includes("python")
-      ? " Python 3 installieren und in PATH legen (Windows: python.org, „Add python.exe to PATH“)."
+    const pythonHint = missing.some((item) => item === "python" || item.startsWith("python>="))
+      ? ` Python ${MIN_COLIBRI_PYTHON.join(".")} oder neuer installieren und in PATH legen (Windows: python.org, „Add python.exe to PATH“).`
       : "";
     const exeHint = missing.some((item) => item === "colibri.exe" || item === "colibri")
       ? " Das Windows-Bundle muss colibri.exe unter resources/colibri/win32-x64/ mitliefern (CI-Build)."
       : "";
     return {
       available: false,
+      tier: "optional-pro",
       runtimeMissing: missing,
-      message: `Colibri-Laufzeit fehlt: ${label}.${packagedHint}${exeHint}${pythonHint} Standard-Engine bleibt llama-server (llama.cpp).`,
+      pythonVersion,
+      enginePath: engine,
+      message: `Colibri ist optional (Pro). Voraussetzung fehlt: ${label}.${packagedHint}${exeHint}${pythonHint} Die Standard-Engine bleibt llama.cpp.`,
       plan,
     };
   }
   return {
     available: true,
+    tier: "optional-pro",
     runtimeMissing: [],
-    message: "Colibri-Laufzeit bereit (Pro / Low-VRAM). Modell muss als Safetensors-Ordner vorliegen.",
+    pythonVersion,
+    enginePath: engine,
+    message: "Colibri ist bereit (Optional / Pro, Python vorhanden). Modell muss als Safetensors-Ordner vorliegen.",
     plan,
   };
 }

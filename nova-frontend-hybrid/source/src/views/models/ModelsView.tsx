@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LocalEngineSwitcher } from '@/components/models/LocalEngineSwitcher'
+import { ModelStoragePanel } from '@/views/models/ModelStoragePanel'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { GumCard } from '@/components/ui/GumCard'
@@ -746,6 +747,7 @@ export function ModelsView() {
               </div>
             ) : null}
 
+            <ModelStoragePanel />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}

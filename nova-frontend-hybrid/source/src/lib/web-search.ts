@@ -6,7 +6,8 @@
  * - Poll: GET /inference → activity.phase === "web_search"; optional activity.webResults count.
  * - Title: refresh GET /chats after first answer (backend assignChatTitle).
  *
- * Default for new users (no stored key): **true**. Explicit `0` stays off.
+ * Default for new users (no stored key): **false** (privacy / local-first).
+ * Explicit `1` is the only opt-in. Explicit `0` stays off.
  */
 
 import type { ChatSource, InferenceActivity } from '@/types/nova'
@@ -26,16 +27,16 @@ export function hasStoredWebSearchPreference(storage?: Pick<Storage, 'getItem'> 
   }
 }
 
-/** Default **true** when unset; honor saved `0`/`1`. */
+/** Default **false** when unset; honor saved `0`/`1`. Web search is opt-in. */
 export function readWebSearchEnabled(storage?: Pick<Storage, 'getItem'> | null): boolean {
   try {
     const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
-    if (!store) return true
+    if (!store) return false
     const value = store.getItem(WEB_SEARCH_STORAGE_KEY)
-    if (value === null || value === undefined || value === '') return true
+    if (value === null || value === undefined || value === '') return false
     return value === '1'
   } catch {
-    return true
+    return false
   }
 }
 

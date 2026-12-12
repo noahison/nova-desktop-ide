@@ -238,6 +238,10 @@ describe('electron adapter against mocked fetch', () => {
     assert.equal(installed.installed, true)
     assert.equal(other.installed, false)
     assert.equal(snap.download?.active, false)
+    assert.equal(snap.hardwareProfile.ramBytes, 16e9)
+    assert.equal(snap.hardwareProfile.freeDiskBytes, 1e12)
+    assert.equal(snap.hardwareProfile.backend, 'none')
+    assert.equal(snap.selectionReason, 'selected')
   })
 
   it('rejects setup bodies with extra id field in mock', async () => {

@@ -22,6 +22,7 @@ cursor:
 2. **Models library UI** — Engine/format badges (`GGUF · Standard` vs `Colibri MoE · Pro / Low-VRAM`), filter chips Alle / Standard (GGUF) / Pro / MoE, Colibri sections by size tier with Ultra warning, fit badge + reason, disk/VRAM/RAM stats. Download/Activate disabled on `not-enough-disk`. Confirm before Colibri download/activate when `localEngine !== colibri`; toast on `engineSwitched`.
 3. **Mock** — Full catalog covering all tiers + fit statuses; routes `GET …/colibri`, `POST …/download`, `POST …/activate` (disk refuse, runtime missing, engine switch).
 4. **Hover / a11y** — Filter chips `cursor-pointer` + `motion-reduce`; GumCard magnet hover retained.
+5. **Web search** — default **off** until the user opts in (`nova.chat.webSearch`).
 
 ## Build
 

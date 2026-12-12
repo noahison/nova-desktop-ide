@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessLlamaBackend, engineBinaryIssue, gpuLaunchPlans, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, llamaLaunchArgs, modelRoots, readExtraModelRoots, resolveLlamaBinary, vramFitTargetMiB, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
+import { assessLlamaBackend, assessStartupHealth, engineBinaryIssue, gpuLaunchPlans, isAllowedModelFile, isExecutableFile, isMetalBackendFile, llamaBinaryCandidates, llamaBinaryPath, llamaLaunchArgs, modelRoots, readExtraModelRoots, resolveLlamaBinary, scanModelFragments, vramFitTargetMiB, WINDOWS_CUDA_RUNTIME_DLLS, WINDOWS_VULKAN_RUNTIME_DLL, LlamaSidecar, type LlamaSpawn } from "../../electron/llama-sidecar.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -422,16 +422,45 @@ describe("llama sidecar", () => {
     expect(logs[0]).toContain("mode=metal -ngl 36");
   });
 
-  it("packs every CUDA DLL and the Metal library through extraResources", () => {
+  it("ships Vulkan DLLs and excludes unused CUDA stubs from extraResources", () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")) as { build: { extraResources: Array<{ from?: string; filter?: string[] }> } };
     const filters = pkg.build.extraResources.find((item) => item.from === "resources/llama")?.filter ?? [];
-    const covered = (relativePath: string) => filters.some((pattern) => resourcePatternMatches(pattern, relativePath));
-    for (const name of ["llama-server.exe", "ggml.dll", "llama.dll", "llama-common.dll", ...WINDOWS_CUDA_RUNTIME_DLLS]) {
-      expect(covered(`win32-x64/${name}`), name).toBe(true);
+    const included = (relativePath: string) => {
+      let match = false;
+      for (const pattern of filters) {
+        const negated = pattern.startsWith("!");
+        const body = negated ? pattern.slice(1) : pattern;
+        if (!resourcePatternMatches(body, relativePath)) continue;
+        match = !negated;
+      }
+      return match;
+    };
+    for (const name of ["llama-server.exe", "ggml.dll", "llama.dll", "llama-common.dll", WINDOWS_VULKAN_RUNTIME_DLL]) {
+      expect(included(`win32-x64/${name}`), name).toBe(true);
     }
-    expect(covered("darwin-arm64/llama-server")).toBe(true);
-    expect(covered("darwin-arm64/libggml-metal.dylib")).toBe(true);
-    expect(covered("darwin-arm64/libggml-metal.1.dylib")).toBe(true);
-    expect(covered("darwin-arm64/LICENSE")).toBe(true);
+    for (const name of WINDOWS_CUDA_RUNTIME_DLLS) {
+      expect(included(`win32-x64/${name}`), name).toBe(false);
+    }
+    expect(included("win32-x64/model.gguf.partial")).toBe(false);
+    expect(included("darwin-arm64/llama-server")).toBe(true);
+    expect(included("darwin-arm64/libggml-metal.dylib")).toBe(true);
+    expect(included("darwin-arm64/libggml-metal.1.dylib")).toBe(true);
+    expect(included("darwin-arm64/LICENSE")).toBe(true);
+  });
+
+  it("reports startup health for the binary, a free port, and broken fragments", async () => {
+    const dir = tempDir();
+    const missing = await assessStartupHealth({ binaryPath: null, binaryDetail: "fehlt", modelsDir: dir, allocatePort: async () => 18080 });
+    expect(missing).toMatchObject({ ok: false, binaryOk: false, portFree: true, fragmentsOk: true });
+    fs.writeFileSync(path.join(dir, "model.gguf.partial"), "");
+    fs.writeFileSync(path.join(dir, "resume.gguf.partial"), "bytes");
+    fs.writeFileSync(path.join(dir, "weights.gguf"), "version https://git-lfs.github.com/spec/v1\n");
+    expect(scanModelFragments(dir).broken.sort()).toEqual(["model.gguf.partial", "weights.gguf"]);
+    expect(scanModelFragments(dir).resumable).toEqual(["resume.gguf.partial"]);
+    const blocked = await assessStartupHealth({ binaryPath: path.join(dir, "llama-server.exe"), modelsDir: dir, allocatePort: async () => 0 });
+    expect(blocked).toMatchObject({ ok: false, binaryOk: true, portFree: false, fragmentsOk: false });
+    const clean = tempDir();
+    const ready = await assessStartupHealth({ binaryPath: path.join(clean, "llama-server.exe"), modelsDir: clean, allocatePort: async () => 9 });
+    expect(ready.ok).toBe(true);
   });
 });

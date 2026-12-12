@@ -113,6 +113,45 @@ function normalizeDemoInference(raw: UnknownRecord): InferenceSnapshot {
   }
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
+}
+
+function hardwareProfile(hardware: unknown) {
+  const record = asRecord(hardware)
+  if (!record) return null
+  const ramBytes = asNumber(record.ramBytes)
+  if (ramBytes === undefined) return null
+  const backend =
+    asString(record.gpuBackend) ??
+    (record.cuda === true ? 'cuda' : record.metal === true ? 'metal' : 'none')
+  return {
+    gpuName: asString(record.gpuName) ?? null,
+    backend,
+    vramBytes: asNumber(record.vramBytes) ?? null,
+    ramBytes,
+    freeDiskBytes: asNumber(record.freeDiskBytes) ?? 0,
+    cpuCores: asNumber(record.cpuCores) ?? 0,
+    arch: asString(record.arch) ?? '',
+  }
+}
+
+function runtimeHealth(raw: unknown) {
+  const record = asRecord(raw)
+  if (!record) return null
+  return {
+    ok: record.ok === true,
+    binaryOk: record.binaryOk === true,
+    portFree: record.portFree === true,
+    fragmentsOk: record.fragmentsOk !== false,
+    binaryDetail: asString(record.binaryDetail) ?? null,
+    portDetail: asString(record.portDetail) ?? null,
+    fragments: stringList(record.fragments),
+    resumable: stringList(record.resumable),
+  }
+}
+
 function hardwareLabel(hardware: unknown): string {
   const record = asRecord(hardware)
   if (!record) return typeof hardware === 'string' ? hardware : 'CPU'
@@ -157,6 +196,7 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
     return {
       id,
       name: label,
+      bytes: sizeBytes || undefined,
       sizeGb: sizeBytes ? Math.round((sizeBytes / (1024 ** 3)) * 10) / 10 : undefined,
       installed,
       recommended: Boolean(item.recommended),
@@ -216,6 +256,9 @@ function normalizeDesktopInference(raw: UnknownRecord): InferenceSnapshot {
     modelLabel: asString(selected?.label),
     port: null,
     hardware: hardwareLabel(raw.hardware),
+    hardwareProfile: hardwareProfile(raw.hardware),
+    runtimeHealth: runtimeHealth(raw.runtimeHealth),
+    selectionReason: asString(raw.selectionReason) ?? null,
     localEngine,
     colibri,
     gpuPreference: preference,

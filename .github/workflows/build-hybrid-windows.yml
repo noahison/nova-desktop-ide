@@ -63,7 +63,7 @@ jobs:
           NOVA_UI: hybrid
           npm_config_msvs_version: "2022"
           DEBUG: electron-builder
-      - name: Verify packaged llama-server.exe (PE, not LFS pointer)
+      - name: Verify packaged win-vulkan binary (PE, no LFS pointer, no CUDA stubs)
         shell: bash
         run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
       - name: Verify packaged Whisper (cli + model + PE import closure)

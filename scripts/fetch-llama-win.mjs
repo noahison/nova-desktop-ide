@@ -8,13 +8,10 @@
  */
 import { execFileSync } from "node:child_process";
 import {
-  closeSync,
   createWriteStream,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  readSync,
   readdirSync,
   rmSync,
   statSync,
@@ -24,6 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { assessLlamaTree, expectedFlavor, isCudaStubName, isFragmentName, isLfsPointerFile, isPeFile } from "./llama-win-pack.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dest = path.join(root, "resources", "llama", "win32-x64");
@@ -36,32 +34,20 @@ const assetName =
       ? `llama-${tag}-bin-win-cuda-12.4-x64.zip`
       : `llama-${tag}-bin-win-vulkan-x64.zip`;
 const url = `https://github.com/ggml-org/llama.cpp/releases/download/${tag}/${assetName}`;
-const LFS_PREFIX = "version https://git-lfs.github.com/spec/v1";
-const MIN_EXE = 4096;
-
-function isPointer(file) {
-  try {
-    const head = readFileSync(file, { encoding: "utf8", flag: "r" }).slice(0, 64);
-    return head.startsWith(LFS_PREFIX);
-  } catch {
-    return false;
-  }
-}
-
-function isPeExe(file) {
-  try {
-    const stat = statSync(file);
-    if (!stat.isFile() || stat.size < MIN_EXE) return false;
-    const buf = Buffer.alloc(2);
-    const fd = openSync(file, "r");
+function purgeLeftovers(dir, flavor) {
+  for (const name of readdirSync(dir)) {
+    const file = path.join(dir, name);
+    let stat;
     try {
-      readSync(fd, buf, 0, 2, 0);
-    } finally {
-      closeSync(fd);
+      stat = statSync(file);
+    } catch {
+      continue;
     }
-    return buf[0] === 0x4d && buf[1] === 0x5a;
-  } catch {
-    return false;
+    if (!stat.isFile() || name === ".gitkeep") continue;
+    const drop = isFragmentName(name) || isLfsPointerFile(file) || (flavor !== "cuda" && isCudaStubName(name));
+    if (!drop) continue;
+    rmSync(file, { force: true });
+    console.log(`[fetch-llama-win] removed ${name}`);
   }
 }
 
@@ -101,8 +87,10 @@ function collectFiles(dir, acc = []) {
   return acc;
 }
 
-function shouldKeep(name) {
+function shouldKeep(name, packFlavor) {
   const lower = name.toLowerCase();
+  if (isFragmentName(name)) return false;
+  if (packFlavor !== "cuda" && isCudaStubName(name)) return false;
   if (lower === "llama-server.exe") return true;
   if (lower.endsWith(".dll")) return true;
   if (lower.startsWith("license")) return true;
@@ -111,13 +99,12 @@ function shouldKeep(name) {
 
 async function main() {
   mkdirSync(dest, { recursive: true });
-  const existing = path.join(dest, "llama-server.exe");
-  if (existsSync(existing) && isPeExe(existing) && !isPointer(existing)) {
-    const impl = path.join(dest, "llama-server-impl.dll");
-    if (existsSync(impl) && statSync(impl).size > 1_000_000) {
-      console.log(`[fetch-llama-win] already have PE engine at ${existing} (${statSync(existing).size} bytes); skip download`);
-      return;
-    }
+  const packFlavor = expectedFlavor();
+  purgeLeftovers(dest, packFlavor);
+  const ready = assessLlamaTree(dest, packFlavor);
+  if (ready.ok) {
+    console.log(`[fetch-llama-win] already have ${packFlavor} engine in ${dest}; skip download`);
+    return;
   }
 
   const work = path.join(tmpdir(), `nova-llama-win-${process.pid}`);
@@ -126,31 +113,34 @@ async function main() {
   const zipPath = path.join(work, assetName);
   console.log(`[fetch-llama-win] downloading ${url}`);
   await download(url, zipPath);
-  console.log(`[fetch-llama-win] zip size ${statSync(zipPath).size} bytes`);
+  const zipSize = statSync(zipPath).size;
+  console.log(`[fetch-llama-win] zip size ${zipSize} bytes`);
+  if (zipSize < 5_000_000) {
+    throw new Error(`[fetch-llama-win] zip is incomplete (${zipSize} bytes): ${url}`);
+  }
   const unpacked = path.join(work, "out");
   extractZip(zipPath, unpacked);
 
   let copied = 0;
   for (const file of collectFiles(unpacked)) {
     const base = path.basename(file);
-    if (!shouldKeep(base)) continue;
+    if (!shouldKeep(base, packFlavor)) continue;
+    if (isLfsPointerFile(file)) continue;
     const target = path.join(dest, base);
-    if (base.toLowerCase().startsWith("license") && existsSync(target) && !isPointer(target) && statSync(target).size > 200) {
+    if (base.toLowerCase().startsWith("license") && existsSync(target) && !isLfsPointerFile(target) && statSync(target).size > 200) {
       continue;
     }
     writeFileSync(target, readFileSync(file));
     copied += 1;
   }
 
-  const server = path.join(dest, "llama-server.exe");
-  if (!isPeExe(server)) {
-    throw new Error(`[fetch-llama-win] llama-server.exe missing or not a PE after extract (${server})`);
+  purgeLeftovers(dest, packFlavor);
+  const report = assessLlamaTree(dest, packFlavor);
+  if (!report.ok || !isPeFile(path.join(dest, "llama-server.exe"))) {
+    throw new Error(`[fetch-llama-win] ${report.errors.join("; ") || "llama-server.exe is not a PE"}`);
   }
   const impl = path.join(dest, "llama-server-impl.dll");
-  if (!existsSync(impl) || statSync(impl).size < 1_000_000) {
-    throw new Error(`[fetch-llama-win] llama-server-impl.dll missing or too small after extract`);
-  }
-  console.log(`[fetch-llama-win] wrote ${copied} files; llama-server.exe=${statSync(server).size} llama-server-impl.dll=${statSync(impl).size}`);
+  console.log(`[fetch-llama-win] wrote ${copied} files; flavor=${packFlavor} llama-server.exe=${statSync(path.join(dest, "llama-server.exe")).size} llama-server-impl.dll=${statSync(impl).size}`);
   rmSync(work, { recursive: true, force: true });
 }
 

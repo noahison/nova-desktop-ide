@@ -469,6 +469,93 @@ export function describeMissingLlamaBinary(input: {
   return `kein gültiges llama-server Binary unter: ${roots.slice(0, 6).join(" | ") || "(keine Suchpfade)"}`;
 }
 
+export interface ModelFragmentScan {
+  broken: string[];
+  resumable: string[];
+}
+
+/** Same rules as `scanDownloadFragments` in the desktop backend. */
+export function scanModelFragments(dir: string): ModelFragmentScan {
+  const broken: string[] = [];
+  const resumable: string[] = [];
+  if (!dir) return { broken, resumable };
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return { broken, resumable }; }
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let stat: fs.Stats;
+    try { stat = fs.statSync(file); } catch { continue; }
+    if (!stat.isFile()) continue;
+    const lower = name.toLowerCase();
+    if (lower.endsWith(".crdownload") || lower.endsWith(".download") || lower.endsWith(".tmp")) {
+      broken.push(name);
+      continue;
+    }
+    if (lower.endsWith(".partial")) {
+      if (stat.size <= 0) broken.push(name);
+      else resumable.push(name);
+      continue;
+    }
+    if (!lower.endsWith(".gguf")) continue;
+    if (stat.size <= 0) {
+      broken.push(name);
+      continue;
+    }
+    try {
+      const buf = Buffer.alloc(Math.min(80, stat.size));
+      const fd = fs.openSync(file, "r");
+      try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+      if (buf.toString("utf8").startsWith(GIT_LFS_POINTER_PREFIX)) broken.push(name);
+    } catch {
+      broken.push(name);
+    }
+  }
+  return { broken, resumable };
+}
+
+export interface StartupHealth {
+  ok: boolean;
+  binaryOk: boolean;
+  portFree: boolean;
+  fragmentsOk: boolean;
+  detail: string;
+}
+
+/**
+ * Startup check: engine binary present and executable, a loopback port can be
+ * bound, and the model folder has no broken download fragments.
+ */
+export async function assessStartupHealth(input: {
+  binaryPath: string | null;
+  binaryDetail?: string | null;
+  modelsDir: string;
+  allocatePort: () => Promise<number>;
+}): Promise<StartupHealth> {
+  const binaryOk = Boolean(input.binaryPath);
+  const scan = scanModelFragments(input.modelsDir);
+  let portFree = false;
+  let portDetail = "";
+  try {
+    const port = await input.allocatePort();
+    portFree = Number.isInteger(port) && port > 0 && port <= 65535;
+    if (!portFree) portDetail = "Kein freier Loopback-Port.";
+  } catch {
+    portDetail = "Kein freier Loopback-Port.";
+  }
+  const parts = [
+    binaryOk ? "" : (input.binaryDetail?.trim() || "llama-server fehlt oder ist nicht ausführbar."),
+    portDetail,
+    scan.broken.length > 0 ? `Fragmente: ${scan.broken.slice(0, 5).join(", ")}` : "",
+  ].filter((part) => part.length > 0);
+  return {
+    ok: binaryOk && portFree && scan.broken.length === 0,
+    binaryOk,
+    portFree,
+    fragmentsOk: scan.broken.length === 0,
+    detail: parts.join(" "),
+  };
+}
+
 export class LlamaSidecar {
   private child: ChildProcess | undefined;
   private status: SidecarStatus = { phase: "stopped", port: null, baseUrl: null, detail: null };
@@ -484,6 +571,24 @@ export class LlamaSidecar {
   constructor(private readonly deps: LlamaSidecarDeps) {}
 
   current(): SidecarStatus { return copyStatus(this.status); }
+
+  /** Binary, free loopback port, and model-folder fragments. Does not spawn llama-server. */
+  async startupHealth(): Promise<StartupHealth> {
+    const binary = this.deps.resolveBinary();
+    const platform = this.deps.platform ?? process.platform;
+    const detail = binary ? null : describeMissingLlamaBinary({
+      resourceRoots: engineLayout().resourceRoots,
+      modelDirs: engineLayout().modelDirs,
+      platform,
+      arch: process.arch,
+    });
+    return assessStartupHealth({
+      binaryPath: binary,
+      binaryDetail: detail,
+      modelsDir: pathConfig.modelsDir,
+      allocatePort: this.deps.allocatePort,
+    });
+  }
 
   /**
    * Looks up the engine without spawning it and without touching the network.
@@ -715,6 +820,18 @@ export function sharedSidecar(deps?: LlamaSidecarDeps): LlamaSidecar {
     });
   }
   return shared;
+}
+
+/** Logged once from the Electron main process before the window opens. */
+export async function logStartupHealth(): Promise<void> {
+  try {
+    const health = await sharedSidecar().startupHealth();
+    const line = `[nova] runtime-health binary=${health.binaryOk ? "ok" : "fail"} port=${health.portFree ? "ok" : "fail"} fragments=${health.fragmentsOk ? "ok" : "fail"}${health.detail ? ` ${health.detail}` : ""}`;
+    if (health.ok) console.info(line);
+    else console.error(line);
+  } catch (error) {
+    console.error(`[nova] runtime-health ${error instanceof Error ? error.message : "fehlgeschlagen"}`);
+  }
 }
 
 export async function stopActiveSidecar(): Promise<void> {

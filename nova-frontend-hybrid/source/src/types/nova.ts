@@ -188,6 +188,27 @@ export interface InferenceActivity {
   webResults?: number | null
 }
 
+export interface HardwareProfileView {
+  gpuName: string | null
+  backend: string
+  vramBytes: number | null
+  ramBytes: number
+  freeDiskBytes: number
+  cpuCores: number
+  arch: string
+}
+
+export interface RuntimeHealthView {
+  ok: boolean
+  binaryOk: boolean
+  portFree: boolean
+  fragmentsOk: boolean
+  binaryDetail: string | null
+  portDetail: string | null
+  fragments: string[]
+  resumable: string[]
+}
+
 export interface InferenceSnapshot {
   mode?: 'local' | 'byok'
   status?: string
@@ -195,6 +216,9 @@ export interface InferenceSnapshot {
   modelLabel?: string
   port?: number | null
   hardware?: string
+  hardwareProfile?: HardwareProfileView | null
+  runtimeHealth?: RuntimeHealthView | null
+  selectionReason?: string | null
   download?: {
     active?: boolean
     percent?: number
@@ -237,6 +261,7 @@ export interface InferenceSnapshot {
 export interface InferenceModel {
   id: string
   name?: string
+  bytes?: number
   sizeGb?: number
   quant?: string
   vramGb?: number

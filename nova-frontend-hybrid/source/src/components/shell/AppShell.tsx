@@ -13,10 +13,24 @@ import { DictationView } from '@/views/dictation/DictationView'
 import { KnowledgeView } from '@/views/knowledge/KnowledgeView'
 import { PulseView } from '@/views/pulse/PulseView'
 import { SettingsView } from '@/views/settings/SettingsView'
+import { FirstRunView } from '@/views/first-run/FirstRunView'
+import { needsHybridFirstRun } from '@/lib/first-run'
 
 export function AppShell() {
-  const { view, connectionState } = useAppStore()
+  const { view, connectionState, inference, apiMode } = useAppStore()
   const blocked = connectionState === 'unreachable'
+  const setup = inference?.setup as { prompt?: boolean } | undefined
+  const awaitingInference = connectionState === 'connected' && apiMode !== 'demo' && !inference
+  const firstRun =
+    !blocked &&
+    view !== 'settings' &&
+    (awaitingInference ||
+      needsHybridFirstRun({
+        apiMode,
+        mode: inference?.mode,
+        modelPhase: inference?.modelPhase,
+        setupPrompt: Boolean(setup?.prompt),
+      }))
 
   return (
     <div className="flex h-full flex-col overflow-hidden" style={{ background: 'var(--surface-glow)' }}>
@@ -30,13 +44,14 @@ export function AppShell() {
               <p className="max-w-md text-sm text-[var(--muted-strong)]">Backend nicht erreichbar. Wechsle in den Demo-Modus oder versuche es erneut.</p>
             </div>
           ) : null}
-          {!blocked && view === 'dashboard' ? <DashboardView /> : null}
-          {!blocked && view === 'chat' ? <ChatView /> : null}
-          {!blocked && view === 'code' ? <CodeView /> : null}
-          {!blocked && view === 'models' ? <ModelsView /> : null}
-          {!blocked && view === 'dictation' ? <DictationView /> : null}
-          {!blocked && view === 'knowledge' ? <KnowledgeView /> : null}
-          {!blocked && view === 'pulse' ? <PulseView /> : null}
+          {firstRun ? <FirstRunView /> : null}
+          {!blocked && !firstRun && view === 'dashboard' ? <DashboardView /> : null}
+          {!blocked && !firstRun && view === 'chat' ? <ChatView /> : null}
+          {!blocked && !firstRun && view === 'code' ? <CodeView /> : null}
+          {!blocked && !firstRun && view === 'models' ? <ModelsView /> : null}
+          {!blocked && !firstRun && view === 'dictation' ? <DictationView /> : null}
+          {!blocked && !firstRun && view === 'knowledge' ? <KnowledgeView /> : null}
+          {!blocked && !firstRun && view === 'pulse' ? <PulseView /> : null}
           {!blocked && view === 'settings' ? <SettingsView /> : null}
         </main>
       </div>

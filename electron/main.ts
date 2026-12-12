@@ -5,7 +5,7 @@ import { menuCopy, menuLocale, type MenuLocale } from "./menus.js";
 import { sendToBackend, startBackend } from "./backend-process.js";
 import { stopActiveBrowser } from "./browser-session.js";
 import { configureColibriPaths } from "./colibri-sidecar.js";
-import { configureLlamaPaths, stopActiveSidecar } from "./llama-sidecar.js";
+import { configureLlamaPaths, logStartupHealth, stopActiveSidecar } from "./llama-sidecar.js";
 import { startWindowsKeyWatch } from "./dictation-keys.js";
 import { DICTATION_ACCELERATOR, dictationCopy, DictationHotkey } from "./dictation-hotkey.js";
 import { dictationOverlayDocument } from "./dictation-overlay.js";
@@ -279,6 +279,7 @@ async function launchBackend(): Promise<number> {
   process.env.NOVA_BUILD_ID = buildId;
   configureLlamaPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot, modelsDir: path.join(userData, "models"), userData });
   configureColibriPaths({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot });
+  await logStartupHealth();
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const resourcesPath = process.env.NOVA_RESOURCES_PATH || process.resourcesPath;
   const whisperDir = process.env.AUTOMATON_WHISPER_DIR

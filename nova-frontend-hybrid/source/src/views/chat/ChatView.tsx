@@ -691,6 +691,13 @@ export function ChatView() {
                   <p className="max-w-md text-sm leading-relaxed text-[var(--muted-strong)]">
                     {t('chat.emptyStart')}
                   </p>
+                  <div className="flex max-w-xl flex-wrap items-center justify-center gap-2" data-testid="chat-starters">
+                    {(['chat.starterLocal', 'chat.starterCode', 'chat.starterExplain'] as const).map((key) => (
+                      <Button key={key} variant="secondary" onClick={() => void send(t(key))}>
+                        {t(key)}
+                      </Button>
+                    ))}
+                  </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <Button
                       onClick={() => {

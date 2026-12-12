@@ -7,7 +7,7 @@ import type { GitSnapshot } from '@/types/nova'
 
 export function Statusbar() {
   const { t } = useTranslation()
-  const { workspaceRoot, inference, harnessMode, status, setView } = useAppStore()
+  const { workspaceRoot, inference, harnessMode, status, setView, webSearchEnabled } = useAppStore()
   const [git, setGit] = useState<GitSnapshot | null>(null)
 
   useEffect(() => {
@@ -40,6 +40,14 @@ export function Statusbar() {
         {t('footer.harness')}: <span className="text-[var(--fg)]">{harnessMode}</span>
       </MagnetButton>
       <div className="flex-1" />
+      <span
+        data-testid="statusbar-web-search"
+        data-web-search={webSearchEnabled ? 'on' : 'off'}
+        className={webSearchEnabled ? 'text-amber-200' : ''}
+        title={webSearchEnabled ? t('chat.webNetwork') : t('chat.webLocalOnly')}
+      >
+        {webSearchEnabled ? t('footer.webOn') : t('footer.webOff')}
+      </span>
       <MagnetButton type="button" className="transition duration-150 hover:text-[var(--fg)]" onClick={() => setView('models')}>
         {model} · {t('footer.hardware')}: {hardware}
       </MagnetButton>

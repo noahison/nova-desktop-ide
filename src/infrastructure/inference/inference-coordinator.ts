@@ -46,6 +46,7 @@ import {
   cleanupOrphanPartials,
 } from "./download-cleanup.js";
 import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
+import { buildRuntimeHealth, type RuntimeHealthReport } from "./runtime-health.js";
 import {
   MODEL_SUGGESTIONS,
   buildImportedSpec,
@@ -129,6 +130,8 @@ export interface InferenceSnapshot {
   localEngine: LocalEngineId;
   /** Colibri readiness + hardware plan (always present for FE). */
   colibri: ColibriStatusView;
+  /** Binary present, loopback port free, no broken download fragments. */
+  runtimeHealth: RuntimeHealthReport;
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
   /** Transient chat-pipeline activity for the hybrid working indicator (web search, etc.). */
   activity?: {
@@ -944,6 +947,11 @@ export class InferenceCoordinator {
     await this.ensureSelection();
     this.noteOllama();
     const runtime = await this.runtimeView();
+    const runtimeHealth = await buildRuntimeHealth({
+      binaryOk: runtime.phase !== "missing_binary",
+      binaryDetail: runtime.phase === "missing_binary" ? runtime.detail ?? null : null,
+      modelsDir: this.modelsDir,
+    });
     let byok: InferenceSnapshot["byok"] = { provider: null, hasKey: false, baseURL: "", model: "" };
     let localEngine: LocalEngineId = "llama";
     try {
@@ -981,8 +989,9 @@ export class InferenceCoordinator {
             ? withInferenceDetail("runtime_unhealthy", runtime.detail).message
             : null,
       },
-      localEngine,
+localEngine,
       colibri,
+      runtimeHealth,
       activity: this.chatActivity,
       byok,
     };

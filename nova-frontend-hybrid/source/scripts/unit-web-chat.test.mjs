@@ -14,6 +14,7 @@ const {
 } = await import('../src/lib/web-search.ts')
 const { summarizeChatTitle, isPlaceholderChatName } = await import('../src/lib/chat-title.ts')
 const { plannedPhases, resolveActivePhase, formatPhaseLabel } = await import('../src/lib/chat-phases.ts')
+const { needsHybridFirstRun, starterModelTier, formatGib } = await import('../src/lib/first-run.ts')
 
 function memoryStorage(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -26,10 +27,10 @@ function memoryStorage(seed = {}) {
 }
 
 describe('web search toggle persistence', () => {
-  it('defaults to true when unset, preserves explicit false', () => {
+  it('defaults to false when unset, preserves an explicit opt-in', () => {
     const store = memoryStorage()
     assert.equal(hasStoredWebSearchPreference(store), false)
-    assert.equal(readWebSearchEnabled(store), true)
+    assert.equal(readWebSearchEnabled(store), false)
     writeWebSearchEnabled(false, store)
     assert.equal(store.getItem(WEB_SEARCH_STORAGE_KEY), '0')
     assert.equal(hasStoredWebSearchPreference(store), true)
@@ -158,5 +159,23 @@ describe('dashboard → chat handoff order', () => {
     ])
     assert.equal(text, 'Plattenspieler Beratung bitte')
     assert.equal(steps.includes('api-post-chat'), false)
+  })
+})
+
+describe('hybrid first run', () => {
+  it('stays on the guided flow until a local model is ready', () => {
+    assert.equal(needsHybridFirstRun({ apiMode: 'demo', setupPrompt: true, mode: 'local', modelPhase: 'missing' }), false)
+    assert.equal(needsHybridFirstRun({ apiMode: 'desktop', setupPrompt: true, mode: 'byok', modelPhase: null }), true)
+    assert.equal(needsHybridFirstRun({ apiMode: 'desktop', setupPrompt: false, mode: 'byok', modelPhase: null }), false)
+    assert.equal(needsHybridFirstRun({ apiMode: 'desktop', setupPrompt: false, mode: 'local', modelPhase: 'downloading' }), true)
+    assert.equal(needsHybridFirstRun({ apiMode: 'desktop', setupPrompt: false, mode: 'local', modelPhase: 'verifying' }), true)
+    assert.equal(needsHybridFirstRun({ apiMode: 'desktop', setupPrompt: false, mode: 'local', modelPhase: 'ready' }), false)
+  })
+
+  it('classifies the starter quant by size', () => {
+    assert.equal(starterModelTier(2.1 * 1024 ** 3), 'fast')
+    assert.equal(starterModelTier(4.4 * 1024 ** 3), 'balanced')
+    assert.equal(formatGib(16 * 1024 ** 3), '16 GB')
+    assert.equal(formatGib(null), '—')
   })
 })

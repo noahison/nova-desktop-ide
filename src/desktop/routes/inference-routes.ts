@@ -28,7 +28,7 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
       path: "/inference/setup",
       handle: async ({ body }) => {
         if (!hasSingleKey(body, "action") || (body.action !== "start" && body.action !== "cancel")) throw badRequest("Ungültige Modellaktion.");
-        if (body.action === "cancel") s.runtime.cancelDownload();
+        if (body.action === "cancel") await s.runtime.cancelDownload();
         else await s.runtime.startDownload();
         return s.runtime.snapshot();
       },
@@ -65,6 +65,22 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
       },
     },
     { method: "GET", path: "/inference/models/suggestions", handle: () => ({ models: s.runtime.suggestions() }) },
+    { method: "GET", path: "/inference/models/files", handle: () => s.runtime.managedModels() },
+    {
+      method: "DELETE",
+      path: "/inference/models/files",
+      handle: ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || body.id.length > 120 || body.id.includes("..") || body.id.includes("/") || body.id.includes("\\")) {
+          throw badRequest("Unbekanntes Modell.");
+        }
+        try {
+          return s.runtime.deleteManagedModel(body.id);
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw badRequest("Das Modell konnte nicht gelöscht werden.");
+        }
+      },
+    },
     {
       method: "GET",
       path: "/inference/models/search",
@@ -111,6 +127,69 @@ export function inferenceRoutes(s: DesktopServices): Route[] {
         } catch (error) {
           if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
           throw badRequest("Dieses Modell kann auf diesem Rechner nicht verwendet werden.");
+        }
+      },
+    },
+    {
+      method: "GET",
+      path: "/inference/models/colibri",
+      handle: () => s.runtime.listColibriCatalog(),
+    },
+    {
+      method: "POST",
+      path: "/inference/models/colibri/download",
+      handle: async ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) {
+          throw badRequest("Ungültige Colibri-Modell-ID.");
+        }
+        try {
+          const previous = await s.data.publicConfig();
+          const wasColibri = previous.localEngine === "colibri";
+          if (!wasColibri) {
+            await s.data.saveConfig({ localEngine: "colibri" });
+            await s.runtime.applyLocalEngine("colibri");
+          }
+          const result = await s.runtime.downloadColibriModel(body.id, { waitForCompletion: false });
+          if (!result.ok) throw badRequest(result.message ?? "Colibri-Download fehlgeschlagen.");
+          return {
+            ...result,
+            ok: true,
+            localEngine: "colibri",
+            engineSwitched: !wasColibri,
+            message: !wasColibri
+              ? "Engine auf Colibri umgestellt. Download gestartet."
+              : result.message,
+            snapshot: await s.runtime.snapshot(),
+          };
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw error;
+        }
+      },
+    },
+    {
+      method: "POST",
+      path: "/inference/models/colibri/activate",
+      handle: async ({ body }) => {
+        if (!hasSingleKey(body, "id") || typeof body.id !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) {
+          throw badRequest("Ungültige Colibri-Modell-ID.");
+        }
+        try {
+          const previous = await s.data.publicConfig();
+          const wasColibri = previous.localEngine === "colibri";
+          if (!wasColibri) {
+            await s.data.saveConfig({ localEngine: "colibri" });
+            await s.runtime.applyLocalEngine("colibri");
+          }
+          const result = await s.runtime.activateColibriModel(body.id, {
+            localEngine: wasColibri ? "colibri" : "llama",
+            download: false,
+          });
+          if (!result.ok) throw badRequest(result.message ?? "Colibri-Modell konnte nicht aktiviert werden.");
+          return { ...result, snapshot: await s.runtime.snapshot() };
+        } catch (error) {
+          if (error instanceof InferenceRuntimeError && error.code === "session_locked") throw conflict(error.message, { code: error.code });
+          throw error;
         }
       },
     },

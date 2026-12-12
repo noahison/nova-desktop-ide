@@ -11,6 +11,7 @@ import { serveFrontend } from "./infrastructure/http/static-frontend.js";
 import { budgetProblem, problemBody } from "./infrastructure/llm/provider-errors.js";
 import { Reply, RouteTable, type RouteContext } from "./desktop/router.js";
 import { DesktopServices, type DesktopServerOptions } from "./desktop/services.js";
+import { checkForUpdate } from "./desktop/update-check.js";
 import { browserRoutes } from "./desktop/routes/browser-routes.js";
 import { chatRoutes } from "./desktop/routes/chat-routes.js";
 import { codeRoutes } from "./desktop/routes/code-routes.js";
@@ -23,7 +24,19 @@ import { workflowRoutes } from "./desktop/routes/workflow-routes.js";
 
 export type { DesktopServerOptions } from "./desktop/services.js";
 
-const FRONTEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "nova-frontend", "dist");
+/** Classic = existing nova-frontend; hybrid = v2-hybrid UI. Default on this branch: hybrid. Override with NOVA_UI=classic. */
+export function resolveFrontendDir(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")): string {
+  const ui = (process.env.NOVA_UI || "hybrid").trim().toLowerCase();
+  if (ui === "classic" || ui === "legacy" || ui === "v1") return path.join(root, "nova-frontend", "dist");
+  return path.join(root, "nova-frontend-hybrid", "dist");
+}
+
+/** Short desktop build id for hybrid Titlebar (env from Electron main / CI). */
+export function resolveNovaBuildId(): string {
+  const raw = (process.env.NOVA_BUILD_ID || process.env.VITE_NOVA_BUILD_ID || "").trim();
+  const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32);
+  return cleaned || "dev";
+}
 
 function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
   if (res.headersSent) return;
@@ -51,6 +64,13 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
   if (!SESSION_TOKEN_PATTERN.test(token)) throw new Error("Invalid desktop session token");
   const nonce = randomBytes(16).toString("base64");
   const services = new DesktopServices(options);
+  if (process.env.NOVA_UPDATE_CHECK === "1") {
+    const current = process.env.NOVA_APP_VERSION || "0.2.1";
+    void checkForUpdate({ current }).then((status) => {
+      if (status.updateAvailable) console.info(`[nova] update ${status.latest ?? ""} ${status.url ?? ""}`.trim());
+      else if (!status.ok && status.error) console.info(`[nova] ${status.error}`);
+    }).catch(() => undefined);
+  }
   const routes = new RouteTable([
     ...dictationRoutes(services),
     ...pulseRoutes(services),
@@ -69,7 +89,7 @@ export function createDesktopServer(token: string, options: DesktopServerOptions
     applySecurityHeaders(res, nonce);
     const url = new URL(req.url || "/", origin);
     if (!isTrustedRequest(req, url.pathname, token, port)) { res.writeHead(404).end(); return; }
-    if (serveFrontend(req, res, url.pathname, token, FRONTEND_DIR)) return;
+    if (serveFrontend(req, res, url.pathname, token, resolveFrontendDir(), { nonce, buildId: resolveNovaBuildId() })) return;
     const routePath = apiRoute(url.pathname, token);
     if (routePath === null) { sendJson(res, 404, { error: "Nicht gefunden." }); return; }
 

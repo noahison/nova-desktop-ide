@@ -3,6 +3,7 @@ import path from "node:path";
 import { LOCAL_SPEND_LIMIT_USD } from "../../core/budget.js";
 import { isByokProvider, type ByokProviderId } from "../../core/inference-runtime.js";
 import { checkProviderBaseUrl, DEFAULT_BASE_URL, hasOnlyKeys, isFiniteInRange, isModelId, resolveModel } from "../../core/validation.js";
+import { isLocalEngineId, type LocalEngineId } from "../inference/colibri-status.js";
 import { loadProjectOpenAiEnv } from "../../local-provider.js";
 
 export interface SecretVault { encrypt(value: string): Promise<string>; decrypt(value: string): Promise<string>; available(): Promise<boolean>; }
@@ -35,6 +36,8 @@ type StoredConfig = {
   byokProvider?: string;
   byokSecrets?: Partial<Record<ByokProviderId, string>>;
   uiMode?: "simple" | "pro";
+  /** Local inference engine. Default llama; optional Colibri (Pro / Low-VRAM). */
+  localEngine?: LocalEngineId;
 };
 
 export type PublicConfig = {
@@ -50,6 +53,7 @@ export type PublicConfig = {
   allowUnknownModelPrices: boolean;
   monthlyLimitUsd: number;
   secretStorage: "electron-safeStorage";
+  localEngine: LocalEngineId;
 };
 
 export type ProviderConfig = {
@@ -64,7 +68,7 @@ export type ProviderConfig = {
   budgetPath: string;
 };
 
-const EDITABLE_FIELDS = ["apiKey", "model", "baseURL", "dailyLimitUsd", "inputPriceUsdPerMillion", "outputPriceUsdPerMillion", "allowUnknownModelPrices"] as const;
+const EDITABLE_FIELDS = ["apiKey", "model", "baseURL", "dailyLimitUsd", "inputPriceUsdPerMillion", "outputPriceUsdPerMillion", "allowUnknownModelPrices", "localEngine"] as const;
 const MAX_PRICE_USD_PER_MILLION = 100_000;
 
 /** Strips credentials, query and fragment for display; an unparsable URL becomes empty. */
@@ -188,6 +192,7 @@ export class DesktopConfigStore {
       allowUnknownModelPrices: config.allowUnknownModelPrices === true,
       monthlyLimitUsd: LOCAL_SPEND_LIMIT_USD,
       secretStorage: "electron-safeStorage",
+      localEngine: config.localEngine === "colibri" ? "colibri" : "llama",
     };
   }
 
@@ -270,6 +275,10 @@ export class DesktopConfigStore {
         throw new DesktopConfigError(`Das Tageslimit muss größer als 0 und höchstens ${LOCAL_SPEND_LIMIT_USD} USD sein.`);
       }
       next.dailyLimitUsd = limit as number | null;
+    }
+    if (input.localEngine !== undefined) {
+      if (!isLocalEngineId(input.localEngine)) throw new DesktopConfigError("Ungültige lokale Engine. Erlaubt: llama oder colibri.");
+      next.localEngine = input.localEngine;
     }
     this.write(next);
     this.log("Einstellungen gespeichert (ohne Ausgabe von Schlüsseln).");

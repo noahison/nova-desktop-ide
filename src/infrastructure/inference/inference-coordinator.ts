@@ -15,6 +15,7 @@ import {
   normalizeGpuPreference,
   recommendGpuLayers,
   resolveLocalSelection,
+  withInferenceDetail,
   type ByokProviderId,
   type GpuBackend,
   type GpuPreference,
@@ -26,8 +27,27 @@ import {
   type SelectionReason,
 } from "../../core/inference-runtime.js";
 import { downloadSpeed, contextFillPercent, memoryPercent, tokensPerSecond, type DownloadRate } from "../../core/inference-metrics.js";
+import { probeColibriStatus, type ColibriStatusView, type LocalEngineId } from "./colibri-status.js";
+import { listManagedModels, removeManagedModel, type ManagedModelFile } from "./model-files.js";
+import {
+  assertDiskForDownload,
+  colibriModelDir,
+  downloadColibriCatalogModel,
+  freeDiskGb,
+  isColibriModelInstalled,
+  loadColibriCatalog,
+  type ColibriActivateResult,
+  type ColibriCatalogResponse,
+  type ColibriDownloadResult,
+} from "./colibri-catalog.js";
 import { defaultHardwareProbe, probeHardware, type HardwareProbeDeps } from "./hardware-probe.js";
+import {
+  cleanupColibriPartial,
+  cleanupLlamaPartial,
+  cleanupOrphanPartials,
+} from "./download-cleanup.js";
 import { downloadModel, downloadOpenModel, readVerified } from "./model-download.js";
+import { buildRuntimeHealth, type RuntimeHealthReport } from "./runtime-health.js";
 import {
   MODEL_SUGGESTIONS,
   buildImportedSpec,
@@ -47,6 +67,8 @@ export interface LocalRuntimeStatus {
   phase: "ready" | "stopped" | "missing_binary" | "unhealthy" | "starting" | "unavailable";
   port: number | null;
   baseUrl: string | null;
+  /** Optional technical cause (binary path, exit code, stderr) from the Electron sidecar. */
+  detail?: string | null;
 }
 
 export interface RuntimeMetrics {
@@ -56,7 +78,7 @@ export interface RuntimeMetrics {
 }
 
 export interface LocalRuntimeController {
-  start(modelPath: string, contextTokens: number, gpuLayers?: number): Promise<LocalRuntimeStatus>;
+  start(modelPath: string, contextTokens: number, gpuLayers?: number, vramBytes?: number | null): Promise<LocalRuntimeStatus>;
   stop(): Promise<LocalRuntimeStatus>;
   status(): Promise<LocalRuntimeStatus>;
   metrics?(): Promise<RuntimeMetrics>;
@@ -67,7 +89,7 @@ export interface LocalRuntimeController {
 export interface InferenceHost {
   dir: string;
   log(message: string): void;
-  publicConfig(): Promise<{ hasApiKey: boolean; baseURL: string; model: string }>;
+  publicConfig(): Promise<{ hasApiKey: boolean; baseURL: string; model: string; localEngine?: "llama" | "colibri" }>;
   activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<unknown>;
   byokProvider(): ByokProviderId | null;
 }
@@ -99,13 +121,26 @@ export interface InferenceSnapshot {
     bytes: number;
     received: number;
     supportsTools: boolean;
-    phase: "missing" | "downloading" | "verifying" | "ready" | "failed" | "paused";
+    phase: "missing" | "downloading" | "verifying" | "ready" | "failed" | "paused" | "cancelled";
     error: string | null;
     speed: DownloadRate;
   } | null;
-  runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null };
+  runtime: { phase: LocalRuntimeStatus["phase"]; baseUrl: string | null; detail?: string | null };
   engine: { missing: boolean; message: string | null };
+  /** Selected local backend (mirrors GET/POST /config.localEngine). Does not replace `engine`. */
+  localEngine: LocalEngineId;
+  /** Colibri readiness + hardware plan (always present for FE). */
+  colibri: ColibriStatusView;
+  /** Binary present, loopback port free, no broken download fragments. */
+  runtimeHealth: RuntimeHealthReport;
   byok: { provider: ByokProviderId | null; hasKey: boolean; baseURL: string; model: string };
+  /** Transient chat-pipeline activity for the hybrid working indicator (web search, etc.). */
+  activity?: {
+    phase: "idle" | "web_search" | "generating" | null;
+    detail?: string | null;
+    /** Number of web hits found during an active web_search (contract: activity.webResults). */
+    webResults?: number | null;
+  } | null;
 }
 
 export interface LocalMonitor {
@@ -124,7 +159,9 @@ export interface LocalMonitor {
   };
 }
 
-type TransferPhase = "idle" | "downloading" | "verifying" | "failed" | "paused";
+type TransferPhase = "idle" | "downloading" | "verifying" | "failed" | "paused" | "cancelled";
+
+const CANCEL_WAIT_MS = 12_000;
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const override = env.NOVA_MODELS_DIR;
@@ -144,7 +181,11 @@ async function detectOllama(fetchImpl: typeof fetch): Promise<boolean> {
 type StoredRuntime = { mode: InferenceMode; setup: SetupChoice; gpu: GpuPreference; modelId: string | null };
 
 function storedModelId(value: unknown): string | null {
-  return typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value) ? value : null;
+  if (typeof value !== "string") return null;
+  if (/^[A-Za-z0-9._-]{1,80}$/.test(value)) return value;
+  // Colibri MoE catalog selection (engine-scoped id).
+  if (/^colibri:[A-Za-z0-9._-]{1,72}$/.test(value)) return value;
+  return null;
 }
 
 function isSetupChoice(value: unknown): value is SetupChoice {
@@ -224,7 +265,26 @@ export class InferenceCoordinator {
   private starting: Promise<void> | null = null;
   private abort: AbortController | undefined;
   private cancelled = false;
+  /** Bumped on every cancel so late child callbacks cannot revive a finished transfer. */
+  private transferEpoch = 0;
   private runtime: InferenceSnapshot["runtime"] = { phase: "stopped", baseUrl: null };
+  private chatActivity: NonNullable<InferenceSnapshot["activity"]> = { phase: "idle", detail: null, webResults: null };
+
+  /** Updates the FE-visible chat activity phase (polled via GET /inference). */
+  setChatActivity(
+    phase: "idle" | "web_search" | "generating" | null,
+    detail?: string | null,
+    webResults?: number | null,
+  ): void {
+    const count = typeof webResults === "number" && Number.isFinite(webResults) && webResults >= 0
+      ? Math.floor(webResults)
+      : null;
+    this.chatActivity = {
+      phase: phase ?? "idle",
+      detail: detail?.trim().slice(0, 160) || null,
+      webResults: phase === "idle" || phase == null ? null : count,
+    };
+  }
   private samples: { at: number; bytes: number }[] = [];
   private silenced = false;
   private forcePrompt = false;
@@ -233,6 +293,8 @@ export class InferenceCoordinator {
   private library: LocalModelSpec[] = [];
   private pending: LocalModelSpec | null = null;
   private importing = false;
+  /** Active Colibri MoE catalog selection (download progress surfaces via snapshot.model). */
+  private colibriSelection: { id: string; label: string; bytes: number } | null = null;
 
   constructor(
     private readonly host: InferenceHost,
@@ -248,6 +310,36 @@ export class InferenceCoordinator {
     this.fetchImpl = fetchImpl ?? fetch;
     this.detect = detect ?? (() => detectOllama(this.fetchImpl));
     this.library = readModelLibrary(path.join(this.modelsDir, "library.json"));
+    // Drop leftover .partial/.part and incomplete Colibri dirs from prior crashes/cancels.
+    try {
+      const orphans = cleanupOrphanPartials(this.modelsDir);
+      if (orphans.removed.length > 0) {
+        this.host.log(`Verwaiste Partial-Downloads entfernt (${orphans.removed.length}).`);
+      }
+    } catch {
+      /* startup cleanup is best-effort */
+    }
+  }
+
+  /** Delete incomplete bytes for the active selection. Never removes verified installs. */
+  private cleanupActivePartials(reason: "cancel" | "error" | "restart"): void {
+    try {
+      if (this.colibriSelection) {
+        const result = cleanupColibriPartial(this.modelsDir, this.colibriSelection.id);
+        if (result.removed.length > 0) {
+          this.host.log(`Colibri-Partial bereinigt (${reason}): ${this.colibriSelection.id}`);
+        }
+        return;
+      }
+      const model = this.selection?.model ?? this.pending;
+      if (!model?.fileName) return;
+      const result = cleanupLlamaPartial(this.modelsDir, model.fileName);
+      if (result.removed.length > 0) {
+        this.host.log(`GGUF-Partial bereinigt (${reason}): ${model.fileName}`);
+      }
+    } catch {
+      /* cleanup failures must not block cancel */
+    }
   }
 
   private knownModels(): readonly LocalModelSpec[] {
@@ -281,6 +373,9 @@ export class InferenceCoordinator {
     try {
       const spec = await sealLocalFile(this.modelsDir, filePath, new Set(this.knownModels().map((model) => model.id)));
       this.remember(spec);
+      this.pending = spec;
+      this.selection = { model: spec, reason: "selected" };
+      this.modes.write({ modelId: spec.id });
       this.transferPhase = "idle";
     } catch (error) {
       this.transferPhase = "failed";
@@ -404,7 +499,10 @@ export class InferenceCoordinator {
     this.silenced = true;
     this.host.log(next === "local" ? "Betriebsmodus: lokale Inferenz. Kein Cloud-Anbieter wird verwendet." : "Betriebsmodus: eigener Schlüssel. Die lokale Engine wird nicht als Ersatz verwendet.");
     if (next === "byok") void this.controller?.stop().then((status) => { this.runtime = { phase: status.phase, baseUrl: null }; }).catch(() => undefined);
-    if (next === "local") await this.startDownload();
+    if (next === "local") {
+      await this.startDownload();
+      await this.warmLocalRuntime();
+    }
     return next;
   }
 
@@ -413,13 +511,262 @@ export class InferenceCoordinator {
     if (!isGpuPreference(preference)) throw new InferenceRuntimeError("runtime_unavailable");
     if (this.gate.active) throw new InferenceRuntimeError("session_locked");
     this.modes.write({ gpu: preference });
-    if (!this.controller || (this.runtime.phase !== "ready" && this.runtime.phase !== "starting")) return;
+    if (!this.controller) return;
+    if (this.runtime.phase === "ready" || this.runtime.phase === "starting") {
+      try {
+        const status = await this.controller.stop();
+        this.runtime = { phase: status.phase, baseUrl: null };
+      } catch {
+        this.runtime = { phase: "stopped", baseUrl: null };
+      }
+    }
+    await this.warmLocalRuntime();
+  }
+
+  /**
+   * Stops the active local sidecar when switching llama ↔ colibri.
+   * Persistence of `localEngine` lives in desktop-config.json (POST /config).
+   */
+  async applyLocalEngine(_engine: LocalEngineId): Promise<void> {
+    if (this.gate.active) throw new InferenceRuntimeError("session_locked");
+    if (!this.controller) {
+      this.runtime = { phase: "stopped", baseUrl: null };
+      return;
+    }
     try {
       const status = await this.controller.stop();
-      this.runtime = { phase: status.phase, baseUrl: null };
+      this.runtime = { phase: status.phase, baseUrl: null, detail: status.detail ?? null };
     } catch {
       this.runtime = { phase: "stopped", baseUrl: null };
     }
+    this.host.log(_engine === "colibri"
+      ? "Lokale Engine: Colibri (Pro / Low-VRAM). llama-server gestoppt."
+      : "Lokale Engine: llama-server (Standard). Colibri gestoppt.");
+  }
+
+  managedModels(): { root: string; files: ManagedModelFile[] } {
+    return listManagedModels(this.modelsDir);
+  }
+
+  deleteManagedModel(id: string): { ok: boolean; removedBytes: number; message: string } {
+    if (this.gate.active || this.importing || this.task) throw new InferenceRuntimeError("session_locked");
+    return removeManagedModel(this.modelsDir, id);
+  }
+
+  /** MoE catalog listing (live Python or static-fallback). */
+  listColibriCatalog(): ColibriCatalogResponse {
+    return loadColibriCatalog({ modelsDir: this.modelsDir });
+  }
+
+  /**
+   * Download a Colibri catalog model via setup_download.py.
+   * Refuses when free disk is insufficient. Progress updates snapshot.model.
+   */
+  async downloadColibriModel(id: string, options?: { waitForCompletion?: boolean }): Promise<ColibriDownloadResult> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
+      return { ok: false, id, message: "Ungültige Modell-ID." };
+    }
+    const runtime = probeColibriStatus();
+    if (!runtime.available) {
+      return { ok: false, id, message: runtime.message ?? "Colibri ist optional und braucht Python 3.10 sowie colibri.exe." };
+    }
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    if (this.task) {
+      return { ok: false, id, message: "Ein anderer Download läuft bereits.", modelDir: colibriModelDir(this.modelsDir, id) };
+    }
+    const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
+    const entry = catalog.models.find((model) => model.id === id);
+    if (!entry) return { ok: false, id, message: `Unbekanntes Colibri-Modell: ${id}` };
+
+    if (isColibriModelInstalled(this.modelsDir, id)) {
+      const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+      this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+      this.received = bytes;
+      this.transferPhase = "idle";
+      this.error = null;
+      return {
+        ok: true,
+        id,
+        message: "Colibri-Modell ist bereits installiert.",
+        modelDir: colibriModelDir(this.modelsDir, id),
+        bytesTotal: bytes,
+        bytesDone: bytes,
+      };
+    }
+
+    const diskGate = assertDiskForDownload(entry.downloadGb, freeDiskGb(this.modelsDir) ?? entry.diskFreeGb ?? null);
+    if (!diskGate.ok) {
+      this.transferPhase = "failed";
+      this.error = diskGate.message;
+      this.host.log(diskGate.message);
+      return { ok: false, id, message: diskGate.message, diskRefused: true };
+    }
+
+    const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+    this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+    this.received = 0;
+    this.samples = [];
+    this.error = null;
+    this.cancelled = false;
+    this.cleanupActivePartials("restart");
+    this.transferPhase = "downloading";
+    const epoch = this.transferEpoch;
+    this.host.log(`Colibri-Download startet: ${entry.name} (~${entry.downloadGb.toFixed(1)} GB).`);
+
+    const controller = new AbortController();
+    this.abort = controller;
+    let downloadOk = false;
+    this.task = (async () => {
+      try {
+        const result = await downloadColibriCatalogModel({
+          id,
+          modelsDir: this.modelsDir,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (epoch !== this.transferEpoch) return;
+            this.received = progress.received;
+            this.transferPhase = progress.phase;
+            this.samples.push({ at: Date.now(), bytes: progress.received });
+            const cutoff = Date.now() - 10_000;
+            if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
+          },
+        });
+        if (epoch !== this.transferEpoch) return;
+        if (!result.ok) {
+          const wasCancelled = this.cancelled || Boolean(result.cancelled);
+          this.cleanupActivePartials(wasCancelled ? "cancel" : "error");
+          this.received = 0;
+          this.samples = [];
+          this.transferPhase = wasCancelled ? "cancelled" : "failed";
+          this.error = wasCancelled ? null : (result.message ?? "Colibri-Download fehlgeschlagen.");
+          if (this.error) this.host.log(this.error);
+          else this.host.log(`Colibri-Download abgebrochen: ${entry.name}`);
+          return;
+        }
+        this.received = result.bytesDone ?? bytes;
+        this.transferPhase = "idle";
+        this.error = null;
+        downloadOk = true;
+        this.host.log(`Colibri-Modell bereit: ${entry.name}`);
+      } catch (error) {
+        if (epoch !== this.transferEpoch) return;
+        if (this.cancelled) {
+          this.cleanupActivePartials("cancel");
+          this.received = 0;
+          this.samples = [];
+          this.transferPhase = "cancelled";
+          this.error = null;
+          this.host.log(`Colibri-Download abgebrochen: ${entry.name}`);
+          return;
+        }
+        this.cleanupActivePartials("error");
+        this.received = 0;
+        this.transferPhase = "failed";
+        this.error = error instanceof Error ? error.message : "Colibri-Download fehlgeschlagen.";
+        this.host.log(this.error);
+      } finally {
+        if (epoch === this.transferEpoch) this.abort = undefined;
+      }
+    })().finally(() => {
+      if (epoch === this.transferEpoch) this.task = null;
+    });
+
+    if (!options?.waitForCompletion) {
+      return {
+        ok: true,
+        id,
+        message: "Colibri-Download gestartet.",
+        modelDir: colibriModelDir(this.modelsDir, id),
+        bytesTotal: bytes,
+        bytesDone: 0,
+      };
+    }
+
+    await this.task;
+    return {
+      ok: downloadOk,
+      id,
+      message: downloadOk ? "Colibri-Modell heruntergeladen." : this.error ?? "Download fehlgeschlagen.",
+      modelDir: colibriModelDir(this.modelsDir, id),
+      bytesTotal: bytes,
+      bytesDone: this.received,
+      diskRefused: Boolean(this.error && /Speicherplatz/i.test(this.error)),
+    };
+  }
+
+  /**
+   * Activate a Colibri catalog model. Caller must persist localEngine=colibri first
+   * (or this method returns a clear engine-switch hint). Does not touch llama default.
+   */
+  async activateColibriModel(id: string, options?: { localEngine?: LocalEngineId; download?: boolean }): Promise<ColibriActivateResult> {
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) {
+      return { ok: false, id, engineSwitched: false, localEngine: "colibri", message: "Ungültige Modell-ID." };
+    }
+    if (this.gate.active || this.importing) throw new InferenceRuntimeError("session_locked");
+    const runtime = probeColibriStatus();
+    if (!runtime.available) {
+      return {
+        ok: false,
+        id,
+        engineSwitched: false,
+        localEngine: "colibri",
+        message: runtime.message ?? "Colibri ist optional und braucht Python 3.10 sowie colibri.exe.",
+      };
+    }
+
+    const catalog = loadColibriCatalog({ modelsDir: this.modelsDir });
+    const entry = catalog.models.find((model) => model.id === id);
+    if (!entry) {
+      return { ok: false, id, engineSwitched: false, localEngine: "colibri", message: `Unbekanntes Colibri-Modell: ${id}` };
+    }
+
+    const previous = options?.localEngine ?? "llama";
+    const engineSwitched = previous !== "colibri";
+    const bytes = Math.max(1, Math.round(entry.downloadGb * 1_000_000_000));
+    this.colibriSelection = { id: entry.id, label: entry.name, bytes };
+    this.modes.write({ modelId: `colibri:${entry.id}` });
+
+    const installed = isColibriModelInstalled(this.modelsDir, id);
+    const modelDir = colibriModelDir(this.modelsDir, id);
+    if (!installed && options?.download !== false) {
+      const dl = await this.downloadColibriModel(id);
+      if (!dl.ok) {
+        return {
+          ok: false,
+          id,
+          engineSwitched,
+          localEngine: "colibri",
+          needsDownload: true,
+          modelDir,
+          message: dl.message ?? "Download fehlgeschlagen.",
+        };
+      }
+    } else if (!installed) {
+      return {
+        ok: false,
+        id,
+        engineSwitched,
+        localEngine: "colibri",
+        needsDownload: true,
+        modelDir,
+        message: `Modell „${entry.name}“ ist noch nicht heruntergeladen.`,
+      };
+    }
+
+    this.host.log(engineSwitched
+      ? `Colibri-Modell aktiviert (${entry.name}). Engine wurde auf colibri umgestellt.`
+      : `Colibri-Modell aktiviert (${entry.name}).`);
+    return {
+      ok: true,
+      id,
+      engineSwitched,
+      localEngine: "colibri",
+      needsDownload: !installed,
+      modelDir,
+      message: engineSwitched
+        ? `Engine auf Colibri umgestellt. Modell „${entry.name}“ ist aktiv.`
+        : `Modell „${entry.name}“ ist aktiv (Colibri).`,
+    };
   }
 
   /** Remembers which local model to install. A running task keeps the model it started with. */
@@ -438,9 +785,7 @@ export class InferenceCoordinator {
     this.received = 0;
     this.samples = [];
     if (this.task) {
-      const running = this.task;
-      this.cancelDownload();
-      await running.catch(() => undefined);
+      await this.cancelDownload();
     }
     this.error = null;
     this.transferPhase = "idle";
@@ -457,6 +802,8 @@ export class InferenceCoordinator {
       if (!readVerified(paths.finalPath, paths.markerPath, resolved.model)) {
         if (resolved.model.absolutePath) throw new InferenceRuntimeError("model_not_ready");
         await this.startDownload();
+      } else {
+        await this.warmLocalRuntime();
       }
     }
   }
@@ -473,16 +820,49 @@ export class InferenceCoordinator {
     return this.starting;
   }
 
-  cancelDownload(): void {
-    if (!this.task) return;
+  /**
+   * Abort the active transfer, wait for a terminal `cancelled` status, and delete partial bytes.
+   * Safe to call when nothing is running (no-op aside from orphan sweep of the active selection).
+   */
+  async cancelDownload(): Promise<void> {
+    if (!this.task && this.transferPhase !== "downloading" && this.transferPhase !== "verifying") {
+      return;
+    }
     this.cancelled = true;
+    this.transferEpoch += 1;
+    const epoch = this.transferEpoch;
     this.abort?.abort();
+    const running = this.task;
+    if (running) {
+      let timedOut = false;
+      await Promise.race([
+        running.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, CANCEL_WAIT_MS);
+        }),
+      ]);
+      if (timedOut) {
+        this.host.log("Download-Abbruch per Timeout erzwungen; Partials bereinigt.");
+      }
+    }
+    if (epoch !== this.transferEpoch) return;
+    this.cleanupActivePartials("cancel");
+    this.received = 0;
+    this.samples = [];
+    this.transferPhase = "cancelled";
+    this.error = null;
+    this.abort = undefined;
+    this.task = null;
   }
 
   async prepareModel(): Promise<void> {
     if (this.mode() !== "local") return;
     await this.startDownload();
     await (this.task ?? Promise.resolve());
+    await this.warmLocalRuntime();
   }
 
   async activateByok(input: { provider: ByokProviderId; apiKey?: string; baseURL: string; model: string }): Promise<void> {
@@ -496,8 +876,8 @@ export class InferenceCoordinator {
       try {
         const inspected = await this.controller.inspect();
         if (inspected.phase === "missing_binary") {
-          this.runtime = { phase: "missing_binary", baseUrl: null };
-          throw new InferenceRuntimeError("missing_binary");
+          this.runtime = { phase: "missing_binary", baseUrl: null, detail: inspected.detail ?? null };
+          throw withInferenceDetail("missing_binary", inspected.detail);
         }
       } catch (error) {
         if (error instanceof InferenceRuntimeError) throw error;
@@ -512,15 +892,48 @@ export class InferenceCoordinator {
     if (!this.controller) throw new InferenceRuntimeError("runtime_unavailable");
     let status: LocalRuntimeStatus;
     try {
-      status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes));
+      status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes), this.hardware?.vramBytes ?? undefined);
     } catch (error) {
       if (error instanceof InferenceRuntimeError) throw error;
       throw new InferenceRuntimeError("runtime_unavailable");
     }
-    if (status.phase === "missing_binary") throw new InferenceRuntimeError("missing_binary");
-    if (status.phase !== "ready" || !status.baseUrl || !isLoopbackBaseUrl(status.baseUrl)) throw new InferenceRuntimeError("runtime_unhealthy");
+    if (status.phase === "missing_binary") throw withInferenceDetail("missing_binary", status.detail);
+    if (status.phase !== "ready" || !status.baseUrl || !isLoopbackBaseUrl(status.baseUrl)) {
+      throw withInferenceDetail("runtime_unhealthy", status.detail);
+    }
     this.runtime = { phase: "ready", baseUrl: status.baseUrl };
     return { baseUrl: status.baseUrl, modelId: selection.model.id };
+  }
+
+  /**
+   * Starts llama-server when a verified GGUF is already on disk.
+   * Used after mode/GPU/model changes so chat is not the first process to discover a broken engine.
+   * Soft-fails for missing models; hard engine failures are logged for the UI snapshot.
+   */
+  private async warmLocalRuntime(): Promise<void> {
+    if (this.mode() !== "local" || !this.controller) return;
+    const selection = this.selection ?? (await this.ensureSelection());
+    if (!selection.model) return;
+    const paths = installedPaths(this.modelsDir, selection.model);
+    if (!readVerified(paths.finalPath, paths.markerPath, selection.model)) return;
+    try {
+      const status = await this.controller.start(paths.finalPath, selection.model.contextTokens, this.plannedGpuLayers(selection.model.bytes), this.hardware?.vramBytes ?? undefined);
+      if (status.phase === "ready" && status.baseUrl && isLoopbackBaseUrl(status.baseUrl)) {
+        this.runtime = { phase: "ready", baseUrl: status.baseUrl };
+        return;
+      }
+      this.runtime = { phase: status.phase, baseUrl: null };
+      if (status.phase === "missing_binary" || status.phase === "unhealthy") {
+        const error = withInferenceDetail(status.phase === "missing_binary" ? "missing_binary" : "runtime_unhealthy", status.detail);
+        this.error = error.message;
+        this.host.log(error.message);
+      }
+    } catch (error) {
+      if (error instanceof InferenceRuntimeError) {
+        this.error = error.message;
+        this.host.log(error.message);
+      }
+    }
   }
 
   noteLocalUsage(input: { promptTokens: number; completionTokens: number; durationMs: number }): void {
@@ -558,11 +971,28 @@ export class InferenceCoordinator {
     await this.ensureSelection();
     this.noteOllama();
     const runtime = await this.runtimeView();
+    const runtimeHealth = await buildRuntimeHealth({
+      binaryOk: runtime.phase !== "missing_binary",
+      binaryDetail: runtime.phase === "missing_binary" ? runtime.detail ?? null : null,
+      modelsDir: this.modelsDir,
+    });
     let byok: InferenceSnapshot["byok"] = { provider: null, hasKey: false, baseURL: "", model: "" };
+    let localEngine: LocalEngineId = "llama";
     try {
       const config = await this.host.publicConfig();
       byok = { provider: this.host.byokProvider(), hasKey: config.hasApiKey, baseURL: config.baseURL, model: config.model };
+      localEngine = config.localEngine === "colibri" ? "colibri" : "llama";
     } catch { /* config stays empty; the key is never part of this view */ }
+    const colibriModelPath = this.colibriSelection
+      ? colibriModelDir(this.modelsDir, this.colibriSelection.id)
+      : null;
+    const colibri = probeColibriStatus({
+      env: process.env,
+      platform: process.platform,
+      modelDir: localEngine === "colibri" && colibriModelPath && fs.existsSync(colibriModelPath)
+        ? colibriModelPath
+        : null,
+    });
     return {
       mode: this.mode(),
       switchable: !this.gate.active,
@@ -577,8 +1007,16 @@ export class InferenceCoordinator {
       runtime,
       engine: {
         missing: runtime.phase === "missing_binary",
-        message: runtime.phase === "missing_binary" ? new InferenceRuntimeError("missing_binary").message : null,
+        message: runtime.phase === "missing_binary"
+          ? withInferenceDetail("missing_binary", runtime.detail).message
+          : runtime.phase === "unhealthy"
+            ? withInferenceDetail("runtime_unhealthy", runtime.detail).message
+            : null,
       },
+localEngine,
+      colibri,
+      runtimeHealth,
+      activity: this.chatActivity,
       byok,
     };
   }
@@ -623,6 +1061,22 @@ export class InferenceCoordinator {
     }
     if (this.hardware) {
       const chosen = this.modes.readModel();
+      if (chosen?.startsWith("colibri:")) {
+        const colibriId = chosen.slice("colibri:".length);
+        if (!this.colibriSelection || this.colibriSelection.id !== colibriId) {
+          const catalog = loadColibriCatalog({ modelsDir: this.modelsDir, forceStatic: true });
+          const entry = catalog.models.find((model) => model.id === colibriId);
+          if (entry) {
+            this.colibriSelection = {
+              id: entry.id,
+              label: entry.name,
+              bytes: Math.max(1, Math.round(entry.downloadGb * 1_000_000_000)),
+            };
+          }
+        }
+        this.selection = { model: null, reason: "selected" };
+        return this.selection;
+      }
       if (!this.selection || (chosen !== null && this.selection.model?.id !== chosen)) {
         this.selection = resolveLocalSelection(this.hardware, this.knownModels(), chosen);
       }
@@ -631,22 +1085,67 @@ export class InferenceCoordinator {
   }
 
   private modelView(): InferenceSnapshot["model"] {
+    if (this.colibriSelection) {
+      const sel = this.colibriSelection;
+      let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
+      let received = this.received;
+      if (
+        this.transferPhase === "downloading" ||
+        this.transferPhase === "verifying" ||
+        this.transferPhase === "failed" ||
+        this.transferPhase === "paused" ||
+        this.transferPhase === "cancelled"
+      ) {
+        phase = this.transferPhase;
+      } else if (isColibriModelInstalled(this.modelsDir, sel.id)) {
+        phase = "ready";
+        received = sel.bytes;
+      }
+      const error = phase === "failed" ? this.error : null;
+      return {
+        id: sel.id,
+        label: sel.label,
+        bytes: sel.bytes,
+        received: phase === "cancelled" ? 0 : received,
+        supportsTools: true,
+        phase,
+        error,
+        speed: downloadSpeed(this.samples),
+      };
+    }
     const model = this.selection?.model;
     if (!model) return null;
     const paths = installedPaths(this.modelsDir, model);
     let phase: NonNullable<InferenceSnapshot["model"]>["phase"] = "missing";
     let received = this.received;
-    if (this.transferPhase === "downloading" || this.transferPhase === "verifying" || this.transferPhase === "failed" || this.transferPhase === "paused") {
+    if (
+      this.transferPhase === "downloading" ||
+      this.transferPhase === "verifying" ||
+      this.transferPhase === "failed" ||
+      this.transferPhase === "paused" ||
+      this.transferPhase === "cancelled"
+    ) {
       phase = this.transferPhase;
     } else if (readVerified(paths.finalPath, paths.markerPath, model)) {
       phase = "ready";
       received = model.bytes;
     } else if (fs.existsSync(paths.partialPath)) {
+      // Incomplete leftovers should not look "paused/resumable" after cleanup policy —
+      // still report paused only if a partial somehow remains.
       phase = "paused";
       received = fs.statSync(paths.partialPath).size;
     }
     const error = phase === "failed" ? this.error ?? failureMessage(this.selection?.reason ?? "insufficient_ram") : null;
-    return { id: model.id, label: model.label, bytes: model.bytes, received, supportsTools: model.supportsTools, phase, error: phase === "failed" ? error : null, speed: downloadSpeed(this.samples) };
+    return {
+      id: model.id,
+      label: model.label,
+      bytes: model.bytes,
+      received: phase === "cancelled" ? 0 : received,
+      supportsTools: model.supportsTools,
+      phase,
+      error: phase === "failed" ? error : null,
+      speed: downloadSpeed(this.samples),
+    };
   }
 
   private async runtimeView(): Promise<InferenceSnapshot["runtime"]> {
@@ -655,17 +1154,17 @@ export class InferenceCoordinator {
       if (this.mode() === "local" && this.controller.inspect && this.runtime.phase !== "ready") {
         const inspected = await this.controller.inspect();
         if (inspected.phase === "missing_binary") {
-          this.runtime = { phase: "missing_binary", baseUrl: null };
+          this.runtime = { phase: "missing_binary", baseUrl: null, detail: inspected.detail ?? null };
           return this.runtime;
         }
-        if (!this.task && this.transferPhase === "failed" && this.error === new InferenceRuntimeError("missing_binary").message) {
+        if (!this.task && this.transferPhase === "failed" && this.error?.startsWith(new InferenceRuntimeError("missing_binary").message)) {
           this.error = null;
           this.transferPhase = "idle";
         }
       }
       const status = await this.controller.status();
       const baseUrl = status.baseUrl && isLoopbackBaseUrl(status.baseUrl) ? status.baseUrl : null;
-      this.runtime = { phase: status.phase, baseUrl };
+      this.runtime = { phase: status.phase, baseUrl, detail: status.detail ?? null };
       return this.runtime;
     } catch {
       return { phase: "unavailable", baseUrl: null };
@@ -678,9 +1177,9 @@ export class InferenceCoordinator {
     try {
       const status = await this.controller.inspect();
       if (status.phase !== "missing_binary") return false;
-      this.runtime = { phase: "missing_binary", baseUrl: null };
+      this.runtime = { phase: "missing_binary", baseUrl: null, detail: status.detail ?? null };
       this.transferPhase = "failed";
-      this.error = new InferenceRuntimeError("missing_binary").message;
+      this.error = withInferenceDetail("missing_binary", status.detail).message;
       this.host.log(this.error);
       return true;
     } catch {
@@ -698,16 +1197,23 @@ export class InferenceCoordinator {
     this.cancelled = false;
     this.error = null;
     this.samples = [];
+    this.received = 0;
+    // Fresh start: drop any leftover partial for this model before fetching.
+    this.cleanupActivePartials("restart");
     this.transferPhase = "downloading";
+    const epoch = this.transferEpoch;
     this.host.log("Der Download startet auf diesem Gerät. Es wurde kein Cloud-Anbieter kontaktiert.");
-    this.task = this.continueDownload().finally(() => { this.task = null; });
+    this.task = this.continueDownload(epoch).finally(() => {
+      if (epoch === this.transferEpoch) this.task = null;
+    });
   }
 
-  private async continueDownload(): Promise<void> {
+  private async continueDownload(epoch: number): Promise<void> {
     const controller = new AbortController();
     this.abort = controller;
     try {
       const selection = await this.ensureSelection();
+      if (epoch !== this.transferEpoch) return;
       this.selection = selection;
       if (!selection.model) {
         this.transferPhase = "failed";
@@ -719,6 +1225,7 @@ export class InferenceCoordinator {
         fetch: this.fetchImpl,
         signal: controller.signal,
         onProgress: (progress) => {
+          if (epoch !== this.transferEpoch) return;
           this.received = progress.received;
           this.transferPhase = progress.phase;
           this.samples.push({ at: Date.now(), bytes: progress.received });
@@ -726,21 +1233,30 @@ export class InferenceCoordinator {
           if (this.samples.length > 40) this.samples = this.samples.filter((sample) => sample.at >= cutoff);
         },
       });
+      if (epoch !== this.transferEpoch) return;
       this.received = selection.model.bytes;
       this.error = null;
       this.transferPhase = "idle";
       this.host.log("Lokales Modell geprüft und bereit. Es wurde kein Cloud-Anbieter kontaktiert.");
+      await this.warmLocalRuntime();
     } catch (error) {
+      if (epoch !== this.transferEpoch) return;
       if (this.cancelled) {
-        this.transferPhase = "paused";
+        this.cleanupActivePartials("cancel");
+        this.received = 0;
+        this.samples = [];
+        this.transferPhase = "cancelled";
         this.error = null;
+        this.host.log("Download abgebrochen; unvollständige Daten entfernt.");
         return;
       }
+      this.cleanupActivePartials("error");
+      this.received = 0;
       this.transferPhase = "failed";
       this.error = error instanceof InferenceRuntimeError ? error.message : new InferenceRuntimeError("download_failed").message;
       this.host.log(this.error);
     } finally {
-      this.abort = undefined;
+      if (epoch === this.transferEpoch) this.abort = undefined;
     }
   }
 

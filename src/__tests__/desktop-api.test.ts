@@ -23,7 +23,7 @@ const dirs: string[] = []; let server: Server | undefined;
 const token = "d".repeat(64);
 const oldEnv = { ...process.env };
 afterEach(async () => { if (server) await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined; process.env = { ...oldEnv }; for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
-async function launch(seed?: (db: ReturnType<typeof createDatabase>) => void, extras: { vault?: SecretVault; providerFactory?: typeof import("../local-provider.js").createLocalOpenRouterProvider; pulseSearch?: (topics: import("../desktop-pulse.js").PulseTopic[]) => Promise<import("../desktop-pulse.js").PulseSource[]> } = {}) {
+async function launch(seed?: (db: ReturnType<typeof createDatabase>) => void, extras: { vault?: SecretVault; providerFactory?: typeof import("../local-provider.js").createLocalOpenRouterProvider; pulseSearch?: (topics: import("../desktop-pulse.js").PulseTopic[]) => Promise<import("../desktop-pulse.js").PulseSource[]>; webSearch?: (query: string) => Promise<import("../infrastructure/web/web-search.js").WebSearchResult> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "automaton-desktop-api-")); dirs.push(dir);
   delete process.env.OPENAI_API_KEY; delete process.env.OPENAI_BASE_URL; delete process.env.OPENAI_MODEL;
   if (seed) { const db = createDatabase(path.join(dir, "state.db")); try { seed(db); } finally { db.close(); } }
@@ -158,7 +158,59 @@ describe("desktop command center APIs", () => {
     });
     const plain = await (await request("/chats", "POST", {})).json();
     expect((await request("/chat", "POST", { chatId: plain.id, text: "Bitte repariere den Login Fehler sofort heute extra" })).status).toBe(200);
-    await vi.waitFor(async () => expect((await names()).find((item) => item.id === plain.id)?.name).toBe("Bitte repariere den Login Fehler"));
+    await vi.waitFor(async () => expect((await names()).find((item) => item.id === plain.id)?.name).toBe("Bitte repariere den Login"));
+  });
+  it("runs optional webSearch with injected results and skips the network when omitted", async () => {
+    const complete = vi.fn().mockResolvedValue({ completion: { choices: [{ message: { content: "Mit Quellen" } }] }, estimatedMonthlySpendUsd: 0 });
+    const webSearch = vi.fn().mockResolvedValue({
+      sources: [{ title: "Nova Docs", url: "https://example.com/nova" }],
+      context: "[1] Titel: Nova Docs\nURL: https://example.com/nova\nTextauszug: Nova Desktop IDE.",
+      hitCount: 1,
+      provider: "duckduckgo-html",
+    });
+    const { request } = await launch(undefined, {
+      providerFactory: () => ({ model: "gpt-4o", complete, getMonthlyEstimate: () => 0 } as LocalProvider),
+      webSearch,
+    });
+    const chat = await (await request("/chats", "POST", {})).json();
+
+    const answerCalls = () => complete.mock.calls.filter((call) => !JSON.stringify(call[0]).includes("Benenne diesen Chat"));
+    const off = await request("/chat", "POST", { chatId: chat.id, text: "Was ist Nova ohne Web?" });
+    expect(off.status).toBe(200);
+    const offBody = await off.json();
+    expect(offBody.sources).toBeUndefined();
+    expect(offBody.webSearch).toBeUndefined();
+    expect(webSearch).not.toHaveBeenCalled();
+    expect(JSON.stringify(answerCalls()[0][0])).toContain("Ohne aktive Websuche");
+    expect(JSON.stringify(answerCalls()[0][0])).not.toContain("Aktuelle Web-Recherche");
+
+    const on = await request("/chat", "POST", { chatId: chat.id, text: "Was ist Nova mit Web?", webSearch: true });
+    expect(on.status).toBe(200);
+    const onBody = await on.json();
+    expect(onBody).toMatchObject({
+      answer: "Mit Quellen",
+      sources: [{ title: "Nova Docs", url: "https://example.com/nova" }],
+      webSearch: { attempted: true, used: true, provider: "duckduckgo-html" },
+    });
+    expect(webSearch).toHaveBeenCalledOnce();
+    expect(JSON.stringify(answerCalls()[1][0])).toContain("Aktuelle Web-Recherche");
+    expect(JSON.stringify(answerCalls()[1][0])).toContain("AUSSCHLIESSLICH auf Basis");
+    expect(JSON.stringify(answerCalls()[1][0])).toContain("https://example.com/nova");
+
+    const idle = await (await request("/inference")).json();
+    expect(idle.activity?.phase).toBe("idle");
+
+    const completeBeforeFail = complete.mock.calls.length;
+    webSearch.mockResolvedValueOnce({ sources: [], context: "", error: "Keine Suchergebnisse gefunden.", hitCount: 0 });
+    const fail = await request("/chat", "POST", { text: "aktuelles Produkt X", webSearch: true });
+    expect(fail.status).toBe(200);
+    const failBody = await fail.json();
+    expect(failBody.sources).toEqual([]);
+    expect(failBody.webSearch).toMatchObject({ attempted: true, used: false, error: expect.stringMatching(/Keine Suchergebnisse/) });
+    expect(failBody.answer).toMatch(/^Websuche konnte keine Ergebnisse abrufen:/);
+    expect(complete.mock.calls.length).toBe(completeBeforeFail);
+
+    expect((await request("/chat", "POST", { text: "hi", webSearch: "yes" })).status).toBe(400);
   });
   it("generates a source-linked Pulse on demand through the configured provider only", async () => {
     const sources = [{id:1,title:"AI model announced",publishedAt:new Date().toISOString(),discussionUrl:"https://news.ycombinator.com/item?id=42",articleUrl:"https://example.org/article"}];

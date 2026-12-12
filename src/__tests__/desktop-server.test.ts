@@ -22,7 +22,9 @@ describe("desktop loopback dashboard", () => {
     const page = await fetch(`${origin}/${token}`);
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
-    expect(await page.text()).toContain("Local Agent Command Center");
+    const html = await page.text();
+    // Hybrid (default on feat/v2-hybrid-ui) or classic title, depending on NOVA_UI / available dist.
+    expect(html.includes("NOVA Desktop IDE") || html.includes("Local Agent Command Center")).toBe(true);
   });
   it("serves only token-scoped bundled frontend assets with strict MIME types", async () => {
     const { origin } = await launch();

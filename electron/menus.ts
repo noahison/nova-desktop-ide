@@ -7,7 +7,7 @@ export function menuLocale(value: unknown): MenuLocale {
 export function menuCopy(locale: MenuLocale) {
   if (locale === "en") {
     return {
-      open: "Open Automaton",
+      open: "Open NOVA Desktop IDE",
       background: "Background agent: On",
       quit: "Quit",
       data: "Open app data folder",
@@ -15,7 +15,7 @@ export function menuCopy(locale: MenuLocale) {
     };
   }
   return {
-    open: "Automaton öffnen",
+    open: "NOVA Desktop IDE öffnen",
     background: "Hintergrund-Agent: Aktiv",
     quit: "Beenden",
     data: "App-Datenordner öffnen",

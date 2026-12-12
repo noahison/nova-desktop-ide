@@ -3,7 +3,7 @@ import { captureProcess, resolveWorkspaceBin, type CommandCapture } from "./term
 import { openWorkspace } from "./workspace.js";
 
 const SECRET = /^(?:\.env(?:\..*)?|wallet\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|p12))$/i;
-const SAFE_PATH = /^(?:[A-Za-z0-9._@+-]+)(?:\/[A-Za-z0-9._@+-]+)*$/;
+const SAFE_SEGMENT = /^(?!^(?:\.|\.\.|\.git|node_modules)$)[^\0\r\n/\\;&|`$<>^%!]+$/;
 const MESSAGE_LIMIT = 100;
 
 export class CodingGitError extends Error {
@@ -44,10 +44,36 @@ export interface GitHooks {
   run?: (root: string, args: string[]) => Promise<CommandCapture>;
 }
 
+/** Undo git's core.quotepath C quoting so Windows names with spaces or non-ASCII stay visible. */
+export function unquoteGitPath(filePath: string): string {
+  if (!(filePath.startsWith("\"") && filePath.endsWith("\"") && filePath.length >= 2)) return filePath;
+  const inner = filePath.slice(1, -1);
+  const bytes: number[] = [];
+  for (let index = 0; index < inner.length; index += 1) {
+    if (inner[index] === "\\" && index + 1 < inner.length) {
+      const next = inner[index + 1]!;
+      if (next === "\\" || next === "\"") {
+        bytes.push(next.charCodeAt(0));
+        index += 1;
+        continue;
+      }
+      const octal = inner.slice(index + 1, index + 4);
+      if (/^[0-7]{3}$/.test(octal)) {
+        bytes.push(Number.parseInt(octal, 8));
+        index += 3;
+        continue;
+      }
+    }
+    const code = inner.charCodeAt(index);
+    bytes.push(code > 255 ? 0x3f : code);
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
 export function isCommitPath(relative: string): boolean {
   const normalized = relative.replace(/\\/g, "/");
-  if (!SAFE_PATH.test(normalized) || normalized.length > 240) return false;
-  return !normalized.split("/").some((segment) => segment === ".git" || segment === "node_modules" || SECRET.test(segment));
+  if (!normalized || normalized.length > 240 || normalized.startsWith("/") || normalized.includes("\0")) return false;
+  return normalized.split("/").every((segment) => SAFE_SEGMENT.test(segment) && !SECRET.test(segment));
 }
 
 export function assertCommitMessage(message: string): string {
@@ -86,7 +112,7 @@ export function parseGitStatus(stdout: string): { branch: string; files: GitFile
     let filePath = line.slice(3).trim();
     const renamed = filePath.split(" -> ");
     if (renamed.length === 2 && renamed[1]) filePath = renamed[1];
-    if (filePath.startsWith("\"") && filePath.endsWith("\"")) continue;
+    filePath = unquoteGitPath(filePath);
     if (!isCommitPath(filePath)) {
       if (filePath && !filePath.includes("..") && !filePath.includes("\0")) skipped.push(filePath.slice(0, 240));
       continue;
@@ -163,13 +189,25 @@ export async function commitGitWorkspace(root: string, message: string, paths: r
   return { hash, message: text, files, skipped: [...snapshot.skipped, ...rejected].slice(0, 20) };
 }
 
+/** Text diff for one workspace-relative path. Untracked files return an empty diff. */
+export async function diffGitFile(root: string, relative: string, hooks: GitHooks = {}): Promise<{ path: string; diff: string }> {
+  if (!isCommitPath(relative)) throw new CodingGitError("Ungültiger Pfad.");
+  const realRoot = await openWorkspace(root, hooks.dataDir);
+  const run = hooks.run ?? defaultGit;
+  const staged = await run(realRoot, ["diff", "--cached", "--", relative]);
+  const unstaged = await run(realRoot, ["diff", "--", relative]);
+  if (staged.timedOut || unstaged.timedOut) throw new CodingGitError("Diff hat das Zeitlimit überschritten.");
+  const diff = [staged.stdout, unstaged.stdout].filter((part) => part.trim()).join("\n");
+  return { path: relative, diff };
+}
+
 async function defaultGit(root: string, args: string[]): Promise<CommandCapture> {
   const file = resolveWorkspaceBin("git");
   if (!file) throw new CodingGitError("Git wurde nicht gefunden.");
   return captureProcess(file, guardGitArgs(args), root, 120_000, {
     GIT_TERMINAL_PROMPT: "0",
     GCM_INTERACTIVE: "Never",
-    GIT_EXTERNAL_DIFF: "",
+    GIT_EXTERNAL_DIFF: undefined,
     GIT_CONFIG_PARAMETERS: "",
     GIT_CONFIG_COUNT: "0",
   });

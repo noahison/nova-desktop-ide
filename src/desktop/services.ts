@@ -20,6 +20,7 @@ import { createLocalOpenRouterProvider, LocalProviderError, type LocalProvider }
 import { installGithubSkill } from "../skills/github-quarantine.js";
 import type { CommandResult, CommandRisk } from "../coding/terminal.js";
 import { WorkspaceIndexer } from "../memory/workspace-indexer.js";
+import type { WebSearchResult } from "../infrastructure/web/web-search.js";
 
 export type DesktopServerOptions = {
   dataDir?: string;
@@ -27,6 +28,8 @@ export type DesktopServerOptions = {
   providerFactory?: typeof createLocalOpenRouterProvider;
   skillInstaller?: typeof installGithubSkill;
   pulseSearch?: (topics: PulseTopic[]) => Promise<PulseSource[]>;
+  /** Test/injection hook for chat web search (defaults to DuckDuckGo search). */
+  webSearch?: (query: string) => Promise<WebSearchResult>;
   desktopMonitor?: DesktopMonitor;
   pulseService?: PulseNewsService;
   localTranscriber?: LocalTranscriber;
@@ -120,6 +123,8 @@ export class ProviderSession {
   private async openLocal(): Promise<LocalProvider> {
     this.secret = undefined;
     const endpoint = await this.runtime.localEndpoint();
+    const publicConfig = await this.data.publicConfig().catch(() => null);
+    const localEngine = publicConfig?.localEngine === "colibri" ? "colibri" : "llama";
     const provider = this.factory({
       apiKey: "local",
       model: endpoint.modelId,
@@ -127,6 +132,7 @@ export class ProviderSession {
       inputPriceUsdPerMillion: 0,
       outputPriceUsdPerMillion: 0,
       zeroCost: true,
+      localEngine,
       budgetPath: path.join(this.data.dir, "openai-local-budget.json"),
       envPath: path.join(this.data.dir, ".inference-no-env"),
     });

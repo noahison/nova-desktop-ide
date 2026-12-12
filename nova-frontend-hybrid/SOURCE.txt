@@ -1,0 +1,5 @@
+repo: https://github.com/noahison/nova-frontend-v2
+branch: v2-hybrid (vendored source tree in nova-frontend-hybrid/source)
+commit: local rebuild after size-aware magnet floor (3–4px) + catalog fit copy
+prior: 028656afbc472ebfa3a93a47cff7b7843da22572
+note: Hybrid UI dist rebuilt in-repo; magnet hover floored at 3px for medium cards

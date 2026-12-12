@@ -1,6 +1,6 @@
 import { hasOnlyKeys } from "../../core/validation.js";
 import { CodingAgentError, runCodingAgent } from "../../coding/agent-loop.js";
-import { CodingGitError, commitGitWorkspace, draftCommitMessage, readGitWorkspace } from "../../coding/git-workspace.js";
+import { CodingGitError, commitGitWorkspace, diffGitFile, draftCommitMessage, readGitWorkspace } from "../../coding/git-workspace.js";
 import { CodingCommandError, inspectWorkspaceCommand, runWorkspaceCommand, type CommandRisk } from "../../coding/terminal.js";
 import { collectProjectContext } from "../../coding/project-context.js";
 import type { WorkspaceIndexStatus } from "../../memory/workspace-indexer.js";
@@ -242,6 +242,15 @@ export function codeRoutes(s: DesktopServices): Route[] {
       handle: async () => {
         try { return await readGitWorkspace(await codingRoot(), { dataDir: s.data.dir }); }
         catch (error) { throw badRequest(commandMessage(error, "Git-Status konnte nicht gelesen werden.")); }
+      },
+    },
+    {
+      method: "GET",
+      path: "/code/git/diff",
+      handle: async ({ query }) => {
+        const relative = query("path") ?? "";
+        try { return await diffGitFile(await codingRoot(), relative, { dataDir: s.data.dir }); }
+        catch (error) { throw badRequest(commandMessage(error, "Diff konnte nicht gelesen werden.")); }
       },
     },
     {

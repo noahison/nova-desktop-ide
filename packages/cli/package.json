@@ -1,7 +1,7 @@
 {
   "name": "@noahison/local-agent-command-center-cli",
   "version": "0.2.0",
-  "description": "Local Agent Command Center - Creator CLI",
+  "description": "NOVA Desktop IDE - Creator CLI",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

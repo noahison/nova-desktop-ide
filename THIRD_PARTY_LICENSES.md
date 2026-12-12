@@ -1,33 +1,40 @@
-# Third-party notices and dependency review
+# Third-party notices — NOVA Desktop IDE
 
-## Upstream attribution
+Generated 2026-12-12 by `node scripts/collect-third-party-notices.mjs`.
 
-Local Agent Command Center is an independent NOVA application. It incorporates and modifies MIT-licensed runtime code. The original copyright notice is preserved verbatim in `LICENSE`, and copyright notices in inherited source files must also remain intact. That notice is retained because the MIT license requires it; it is not product branding.
+The app itself is MIT. This file plus `THIRD_PARTY_LICENSES.txt` is the production notice set for the backend, the shipped Electron runtime, `nova-frontend-hybrid`, and the classic `nova-frontend`. Package counts: backend 93, electron 1, nova-frontend-hybrid 11, nova-frontend 340.
 
-## Automated dependency inventory
+## Copyleft
 
-On 2026-11-25, `pnpm licenses list --json` was run for the workspace using the current pnpm lockfile. It reported MIT, BSD-2-Clause, BSD-3-Clause, ISC, Apache-2.0, Python-2.0, BlueOak-1.0.0, 0BSD, Unlicense, dual-license expressions, LGPL-3.0-only, and three entries with unknown package metadata. No GPL-only or AGPL entry was reported by this command. This is a metadata inventory, not a substitute for examining the exact packages shipped or a legal opinion.
+The scanned production npm trees do not report an LGPL, GPL, or AGPL-only package. The earlier `rpc-websockets` LGPL-3.0-only entry is not in the current lockfiles.
 
-The pre-existing `THIRD_PARTY_LICENSES.txt` contains a production dependency and notice inventory and retains package-specific notices; it also calls out version-review and missing-notice cases. Electron, Chromium and build tools have their own licenses and notices; include the applicable ones with any binary distribution.
 
-## NOVA frontend additions
+Dual-licensed packages that also mention a copyleft id are used under the permissive alternative:
 
-The React frontend added on 2026-11-26 has a separate npm lockfile. A `license-checker --production` scan of its installed tree reported mostly MIT/ISC/BSD/Apache licenses, two SIL OFL 1.1 font packages (Inter and JetBrains Mono), and CC-BY-4.0 for `caniuse-lite`; its UNLICENSED entry refers to this private frontend package itself. The scan includes dependencies that may not be present in the final bundle and does not establish which notices the final artifact must carry. The existing text inventory predates these additions and is **not a complete notice set for the new React bundle**. Before redistribution, inventory the exact bundled frontend dependencies and include their applicable license texts and attributions, including the font notices.
+- `jszip@3.10.2` — (MIT OR GPL-3.0-or-later) (backend)
 
-## Document extraction additions
 
-The document-attachment patch adds `mammoth@1.9.1` (BSD-2-Clause), `pdfjs-dist@4.10.38` (Apache-2.0) and `yauzl@3.2.0` (MIT). Their direct-package notices are included in `THIRD_PARTY_LICENSES.txt`; additional transitive and optional packages must be reviewed against the exact distributable before release. The existing inventories remain historical and are not a complete notice set for the current packaged app.
 
-## LGPL and unknown metadata
+Every scanned production package reported an SPDX id.
 
-- `rpc-websockets@9.3.5` is reported by the pnpm lockfile inventory as LGPL-3.0-only. A separately installed top-level copy was observed at 9.3.9; reconcile the exact installed and packaged tree against the lockfile before release. LGPL obligations can include providing license and copyright notices, access to the corresponding library source and modifications, and a practical way for recipients to replace or relink the library where applicable. Commercial use is not automatically prohibited, but the actual distribution and linking need legal review. See https://www.gnu.org/licenses/lgpl-3.0.html.
-- `eyes@0.1.8`: package metadata reported unknown; its installed `LICENSE` contains MIT terms. Confirm that the exact shipped version and notice match.
-- `valid-url@1.0.9`: package metadata reported unknown; its installed `LICENSE` contains MIT terms. Confirm the exact shipped version and notice.
-- `text-encoding-utf-8@1.0.2`: package metadata reported unknown; its installed `LICENSE.md` contains Unlicense text and credits the Encoding Standard. Confirm the exact shipped version, attribution and notices.
 
-## Before redistribution
+## Electron and Chromium
 
-1. Reinstall from the frozen lockfile, inventory the exact production tree **and** packaged Electron/Chromium/build components, and reconcile the installed `rpc-websockets` version.
-2. Review every `Unknown` and `VERSION REVIEW REQUIRED` entry in `THIRD_PARTY_LICENSES.txt`, retain the actual corresponding copyright and license texts, and supply any required notices and source offers.
-3. Review LGPL compliance for the final packaging and distribution method with qualified counsel. Recheck licenses whenever dependencies change.
-4. Independently check the proposed name and icon for trademark conflicts in relevant jurisdictions. This notice does not establish trademark clearance.
+`electron` is MIT. The packaged Electron binary additionally ships Chromium's third-party notices as `LICENSES.chromium.html` inside the Electron distribution. electron-builder includes that file with the app. Those Chromium notices are not copied line by line into this repository.
+
+## Bundled native components
+
+- llama.cpp (Windows/macOS/Linux runtime): MIT
+- whisper.cpp: MIT
+- LLVM OpenMP runtime (shipped beside llama.cpp on Windows): Apache-2.0
+- Colibri: Apache-2.0
+
+License files live under `resources/` and are packed with the installer.
+
+## Model weights
+
+Downloaded GGUF, Colibri, and other model files are not part of this MIT application. Each file keeps the license chosen by its publisher. Installing a model does not relicense it under MIT.
+
+## What stays on the machine
+
+Chats, the SQLite database, local knowledge, inference, and the OS vault stay on this computer. The app opens a network connection for model downloads, for an optional update check when that feature exists, for web search only after the user turns it on, and for optional cloud API keys.

@@ -1,0 +1,403 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-nova-bg: #09090b;
+  --color-nova-panel: #121215;
+  --color-nova-elevated: #18181b;
+  --color-nova-border: rgb(255 255 255 / 0.08);
+  --color-nova-fg: #fafafa;
+  --color-nova-muted: #a1a1aa;
+  --color-nova-accent: #38bdf8;
+  --color-nova-accent-2: #6366f1;
+  --color-nova-success: #34d399;
+  --color-nova-warn: #fbbf24;
+  --color-nova-danger: #f87171;
+
+  --ease-nova: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #09090b;
+  --panel: #121215;
+  --elevated: #18181b;
+  --border: rgb(255 255 255 / 0.12);
+  --fg: #fafafa;
+  /* Secondary / labels ≥ 4.5:1 on #09090b */
+  --muted: #c4c4ce;
+  --muted-strong: #e4e4e7;
+  --meta: #b0b0ba;
+  --accent: #38bdf8;
+  --accent-soft: rgb(56 189 248 / 0.14);
+  --accent-solid: #0369a1;
+  --accent-on: #ffffff;
+  --accent-solid-hover: #0284c7;
+  --accent-solid-disabled: rgb(3 105 161 / 0.28);
+  --surface-glow: radial-gradient(1200px 600px at 10% -10%, rgb(99 102 241 / 0.14), transparent 55%),
+    radial-gradient(900px 500px at 90% 0%, rgb(56 189 248 / 0.1), transparent 50%),
+    linear-gradient(180deg, #0c0c10 0%, #09090b 40%, #07070a 100%);
+}
+
+:root.light {
+  color-scheme: light;
+  --bg: #f4f4f5;
+  --panel: #ffffff;
+  --elevated: #fafafa;
+  --border: rgb(24 24 27 / 0.12);
+  --fg: #09090b;
+  /* Secondary / labels ≥ 4.5:1 on #f4f4f5 */
+  --muted: #3f3f46;
+  --muted-strong: #27272a;
+  --meta: #52525b;
+  --accent: #0369a1;
+  --accent-soft: rgb(3 105 161 / 0.1);
+  --accent-solid: #0369a1;
+  --accent-on: #ffffff;
+  --accent-solid-hover: #0284c7;
+  --accent-solid-disabled: rgb(3 105 161 / 0.22);
+  --surface-glow: radial-gradient(1000px 500px at 8% -8%, rgb(99 102 241 / 0.08), transparent 55%),
+    radial-gradient(800px 420px at 92% 0%, rgb(14 165 233 / 0.06), transparent 50%),
+    linear-gradient(180deg, #fafafa 0%, #f4f4f5 45%, #ececef 100%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+/* Pointer affordance on interactive controls */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+a[href],
+summary,
+label[for],
+select:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+input[type='file']:not(:disabled),
+.cursor-clickable {
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled='true'],
+:disabled {
+  cursor: not-allowed;
+}
+
+/* Size-aware subtle magnet (vars set by useSubtleMagnetHover / GumCard). */
+.subtle-magnet,
+.gum-card {
+  transform: translate3d(var(--magnet-x, 0px), var(--magnet-y, 0px), 0);
+  transform-origin: center center;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subtle-magnet,
+  .gum-card {
+    transform: none !important;
+    transition: none !important;
+    will-change: auto;
+  }
+}
+
+::selection {
+  background: rgb(56 189 248 / 0.28);
+}
+
+.app-region-drag {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.app-region-no-drag {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Legacy class kept as no-op shell; JS subtle-magnet owns motion now. */
+.magnetic-hover {
+  transition: background-color 160ms var(--ease-nova), border-color 160ms var(--ease-nova);
+}
+
+.fade-in {
+  animation: fade-in 180ms var(--ease-nova);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-pulse-soft {
+  animation: pulse-soft 1.6s var(--ease-nova) infinite;
+}
+
+.nova-work-pulse {
+  animation: pulse-soft 1.2s var(--ease-nova) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .animate-pulse-soft,
+  .nova-work-pulse,
+  .wave-bar,
+  .magnetic-hover,
+  .subtle-magnet,
+  .gum-card {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .magnetic-hover:hover,
+  .subtle-magnet,
+  .gum-card {
+    transform: none !important;
+  }
+}
+
+@keyframes wave {
+  0%,
+  100% {
+    transform: scaleY(0.4);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.wave-bar {
+  animation: wave 1s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Chat workspace: flexible list column + fluid main pane */
+.chat-workspace {
+  display: grid;
+  grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+.chat-list-panel {
+  container-type: inline-size;
+  container-name: chat-list;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/*
+  Root cause of the header defect: a fixed-width list column shared a
+  single flex row between the long DE title and the Neuer Chat button,
+  so the title truncated and the button looked squeezed. Default to a
+  stacked header that always fits the column; only go side-by-side when
+  the list container is wide enough for both full strings.
+*/
+.chat-list-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.chat-list-header__title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--fg);
+}
+
+.chat-list-header__action {
+  width: 100%;
+  max-width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+@container chat-list (min-width: 18.5rem) {
+  .chat-list-header {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .chat-list-header__title {
+    flex: 1 1 auto;
+  }
+
+  .chat-list-header__action {
+    width: auto;
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 960px) {
+  .chat-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-workspace[data-list-open='true'] {
+    grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr);
+  }
+
+  .chat-workspace[data-list-open='false'] .chat-list-panel {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .chat-workspace[data-list-open='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-workspace[data-list-open='true'] .chat-list-panel {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    width: min(16rem, 85vw);
+    border-right: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: 8px 0 24px rgb(0 0 0 / 0.35);
+  }
+
+  .chat-main {
+    min-width: 0;
+  }
+}
+
+/* Typography hierarchy helpers */
+.text-heading {
+  font-size: 1.625rem;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+
+.text-body {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--muted-strong);
+}
+
+.text-meta {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--meta);
+}
+
+/* Dashboard card grids — container queries, 4 → 2 → 1 */
+.dashboard-shell {
+  container-type: inline-size;
+  container-name: dashboard;
+}
+
+.dashboard-card-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.625rem;
+}
+
+@container dashboard (min-width: 24rem) {
+  .dashboard-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container dashboard (min-width: 40rem) {
+  .dashboard-card-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.dashboard-card-grid > * {
+  min-width: 0;
+}
+
+.dashboard-card-label {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dashboard-card-value {
+  margin-top: 0.35rem;
+  font-size: 1.25rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.nova-sidebar {
+  width: 13.75rem;
+  transition: width 180ms var(--ease-nova);
+}
+
+.nova-sidebar[data-collapsed='true'] {
+  width: 4.25rem;
+}
+
+@media (max-width: 960px) {
+  .nova-sidebar:not([data-user-expanded='true']) {
+    width: 4.25rem;
+  }
+}

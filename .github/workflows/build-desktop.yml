@@ -35,12 +35,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: npm ci --prefix nova-frontend --no-audit --no-fund
+      - name: Optional Windows code signing
+        if: matrix.platform == 'win'
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/configure-win-signing.mjs
       - run: pnpm run build:desktop:${{ matrix.platform }}
         env:
           DEBUG: electron-builder
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ matrix.platform == 'win' && 'false' || 'true' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: local-agent-command-center-${{ matrix.artifact }}
+          name: nova-desktop-ide-${{ matrix.artifact }}
           path: |
             release/*.exe
             release/*.dmg

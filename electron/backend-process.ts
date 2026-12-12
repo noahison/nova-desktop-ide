@@ -14,6 +14,9 @@ export type BackendOptions = {
   whisperDir: string;
   smokeTest: boolean;
   storage: SafeStorageLike;
+  /** Electron process.resourcesPath when packaged (extraResources live here). */
+  resourcesPath?: string;
+  isPackaged?: boolean;
 };
 
 export type BackendEvents = {
@@ -42,6 +45,15 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
       AUTOMATON_DESKTOP_TOKEN: options.token,
       AUTOMATON_DESKTOP_SMOKE_TEST: options.smokeTest ? "1" : "0",
       AUTOMATON_WHISPER_DIR: options.whisperDir,
+      // Desktop smoke expects classic testids; hybrid-verify keeps the default hybrid UI.
+      NOVA_UI: options.smokeTest ? "classic" : (process.env.NOVA_UI || "hybrid"),
+      NOVA_BUILD_ID: process.env.NOVA_BUILD_ID || "",
+      // Backend is a plain Node fork — no process.resourcesPath. Colibri/llama probes need this.
+      NOVA_IS_PACKAGED: options.isPackaged ? "1" : "0",
+      NOVA_RESOURCES_PATH: options.resourcesPath || "",
+      NOVA_APP_ROOT: options.appRoot,
+      NOVA_APP_VERSION: process.env.NOVA_APP_VERSION || "0.2.1",
+      NOVA_UPDATE_CHECK: options.smokeTest ? "0" : (process.env.NOVA_UPDATE_CHECK || "1"),
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
@@ -73,7 +85,7 @@ export function startBackend(options: BackendOptions, events: BackendEvents): { 
           return;
         }
         case "runtime-request":
-          void dispatchRuntimeRequest(message.operation, message.modelPath, message.contextTokens, message.gpuLayers).then((outcome) => {
+          void dispatchRuntimeRequest(message.operation, message.modelPath, message.contextTokens, message.gpuLayers, message.vramBytes, message.engine ?? "llama").then((outcome) => {
             sendToBackend(child, { type: "runtime-response", id: message.id, ok: outcome.ok, result: outcome.result });
           });
           return;

@@ -1,7 +1,7 @@
 {
   "name": "@noahison/local-agent-command-center",
   "version": "0.2.1",
-  "description": "Local Agent Command Center: an independent desktop interface for a local AI agent runtime",
+  "description": "NOVA Desktop IDE: a local-first desktop interface for a local AI agent runtime",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -37,11 +37,19 @@
   "packageManager": "pnpm@10.28.1",
   "scripts": {
     "build": "tsc && npm --prefix packages/cli run build",
-    "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron-builder --publish never",
-    "build:desktop:win": "pnpm run build:desktop -- --win nsis",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/copy-preload.mjs",
+    "build:desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
+    "build:desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never",
+    "build:desktop:win": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win nsis",
+    "build:desktop:win:hybrid": "node scripts/fetch-llama-win.mjs && node scripts/verify-llama-win-package.mjs --source resources/llama/win32-x64 && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win nsis",
+    "build:desktop:win:hybrid:zip": "node scripts/fetch-llama-win.mjs && node scripts/verify-llama-win-package.mjs --source resources/llama/win32-x64 && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win zip",
+    "fetch:llama:win": "node scripts/fetch-llama-win.mjs",
+    "verify:llama:win": "node scripts/verify-llama-win-package.mjs",
+    "licenses:collect": "node scripts/collect-third-party-notices.mjs",
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",
-    "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && tsc -p tsconfig.electron.json && electron desktop-dist/main.js",
+    "desktop": "npm --prefix nova-frontend run build && tsc -p tsconfig.json && pnpm run build:electron && electron desktop-dist/main.js",
+    "desktop:hybrid": "tsc -p tsconfig.json && pnpm run build:electron && node scripts/run-desktop-hybrid.mjs",
     "start": "node dist/local-cli.js",
     "autonomous:local": "node dist/autonomous-local-cli.js",
     "economy:cli": "node dist/local-economy-cli.js",
@@ -55,7 +63,7 @@
     "test:security": "vitest run --grep 'security|injection|policy'",
     "test:financial": "vitest run --grep 'financial|spend|treasury'",
     "test:ci": "vitest run --reporter=verbose",
-    "clean": "rm -rf dist && pnpm -r clean"
+    "clean": "node scripts/clean-dist.mjs && pnpm -r clean"
   },
   "dependencies": {
     "@types/better-sqlite3": "^7.6.0",
@@ -85,10 +93,12 @@
   },
   "build": {
     "appId": "com.local.commandcenter",
-    "productName": "Local Agent Command Center",
+    "productName": "NOVA Desktop IDE",
     "directories": {
       "output": "release-final"
     },
+    "artifactName": "NOVA-Desktop-IDE-hybrid-${version}-${os}-${arch}.${ext}",
+    "executableName": "NovaDesktopIDE-hybrid",
     "extraMetadata": {
       "main": "desktop-dist/main.js"
     },
@@ -96,9 +106,11 @@
       "dist/**/*",
       "desktop-dist/**/*",
       "nova-frontend/dist/**/*",
+      "nova-frontend-hybrid/dist/**/*",
       "LICENSE",
       "THIRD_PARTY_LICENSES.txt",
       "THIRD_PARTY_LICENSES.md",
+      "THIRD_PARTY_LICENSES.json",
       "package.json",
       "!**/__tests__/**",
       "!**/test/**",
@@ -131,6 +143,10 @@
         "to": "licenses/THIRD_PARTY_LICENSES.md"
       },
       {
+        "from": "THIRD_PARTY_LICENSES.json",
+        "to": "licenses/THIRD_PARTY_LICENSES.json"
+      },
+      {
         "from": "resources/models/whisper",
         "to": "models/whisper",
         "filter": [
@@ -140,7 +156,8 @@
           "main",
           "*.dll",
           "ggml-*.bin",
-          "LICENSE-whisper.cpp.txt"
+          "LICENSE-whisper.cpp.txt",
+          "SOURCE.txt"
         ]
       },
       {
@@ -149,6 +166,13 @@
         "filter": [
           "win32-x64/llama-server.exe",
           "win32-x64/*.dll",
+          "!win32-x64/ggml-cuda.dll",
+          "!win32-x64/cudart64_12.dll",
+          "!win32-x64/cublas64_12.dll",
+          "!win32-x64/cublasLt64_12.dll",
+          "!win32-x64/*.partial",
+          "!win32-x64/*.crdownload",
+          "!win32-x64/*.download",
           "win32-x64/LICENSE*",
           "darwin-x64/llama-server",
           "darwin-x64/*.dylib",
@@ -165,6 +189,28 @@
           "linux-x64/*.so.*",
           "linux-x64/LICENSE*"
         ]
+      },
+      {
+        "from": "resources/colibri",
+        "to": "colibri",
+        "filter": [
+          "LICENSE",
+          "NOTICE",
+          "SOURCE.txt",
+          "coli",
+          "*.py",
+          "catalog-static.json",
+          "shaders/**/*",
+          "shaders/**/*.spv",
+          "win32-x64/**/*",
+          "win32-x64/colibri.exe",
+          "win32-x64/glm.exe",
+          "win32-x64/README.txt",
+          "win32-x64/shaders/**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/BUILD-STATUS.txt"
+        ]
       }
     ],
     "asar": true,
@@ -177,6 +223,11 @@
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "shortcutName": "NOVA Desktop IDE",
+      "uninstallDisplayName": "NOVA Desktop IDE",
+      "include": "build/uninstaller.nsh"
     },
     "mac": {
       "icon": "build/icon.icns",

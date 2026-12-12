@@ -1,0 +1,40 @@
+{
+  "product": "NOVA Desktop IDE",
+  "appLicense": "MIT",
+  "generated": "2026-12-12",
+  "counts": {
+    "backend": 93,
+    "electron": 1,
+    "nova-frontend": 340,
+    "nova-frontend-hybrid": 11
+  },
+  "copyleft": [],
+  "dual": [
+    {
+      "name": "jszip",
+      "version": "3.10.2",
+      "license": "(MIT OR GPL-3.0-or-later)",
+      "source": "backend"
+    }
+  ],
+  "weak": [],
+  "unknown": [],
+  "bundled": [
+    {
+      "name": "llama.cpp (Windows/macOS/Linux runtime)",
+      "license": "MIT"
+    },
+    {
+      "name": "whisper.cpp",
+      "license": "MIT"
+    },
+    {
+      "name": "LLVM OpenMP runtime (shipped beside llama.cpp on Windows)",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Colibri",
+      "license": "Apache-2.0"
+    }
+  ]
+}

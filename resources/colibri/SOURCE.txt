@@ -1,0 +1,36 @@
+repo: https://github.com/JustVugg/colibri
+commit: 3f367b9bd0b426db1856948c0df94219e1b1a0b7
+tag: v2.4.0
+license: Apache-2.0
+replaced: uv-genai/colibri@5e7d6ec (do not use)
+
+included (runtime under resources/colibri):
+  LICENSE
+  NOTICE
+  SOURCE.txt
+  setup_hw.py
+  model_fit.py
+  resource_plan.py
+  setup_catalog.py       # MoE download catalog (JustVugg @ 3f367b9)
+  setup_download.py      # HF download / verify for catalog entries
+  catalog-static.json    # baked fallback when Python/scripts missing
+  openai_server.py
+  doctor.py
+  family_registry.py
+  audio_dmel.py
+  compaction.py
+  v4_dsml.py
+  v41_dsml.py
+  image_engine.py
+  power.py
+  version.py
+  coli                   # Python CLI wrapper (not a native binary)
+  shaders/*.spv          # Vulkan SPIR-V (COLI_VK_SHADERS; CI also copies beside colibri.exe)
+  win32-x64/README.txt
+  win32-x64/colibri.exe  # produced by windows-2022 CI (may be absent in source tree)
+
+excluded (intentionally):
+  c/*.c *.cu *.cpp backends   # built in CI from JustVugg clone @ commit above
+  c/tests/* fixtures binaries
+  models / safetensors / gguf
+  docs / desktop UI / large READMEs

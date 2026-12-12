@@ -1,0 +1,155 @@
+name: Build hybrid Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/v2-hybrid-ui]
+
+jobs:
+  windows-nsis:
+    # windows-latest currently ships VS 18, which node-gyp 11 cannot detect for better-sqlite3.
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Remote LFS objects for llama binaries currently 404; smudge would fail the job.
+          # Pointer stubs are NOT shippable — we fetch real Windows binaries below.
+          # LICENSE* are plain text on this branch (see .gitattributes).
+          lfs: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          npm_config_msvs_version: "2022"
+      - name: Fetch real Windows llama-server (replace LFS pointers)
+        shell: bash
+        run: node scripts/fetch-llama-win.mjs
+        env:
+          LLAMA_WIN_ASSET: vulkan
+      - name: Install MSYS2 MinGW (Colibri only; isolated from llama)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
+            make
+          path-type: minimal
+        continue-on-error: true
+      - name: Build + verify Colibri Windows binary (strict before package)
+        shell: bash
+        run: |
+          set -e
+          export PATH="/ucrt64/bin:/usr/bin:$PATH"
+          node scripts/build-colibri-win.mjs
+          # Soft-exit build script still writes BUILD-STATUS; require a real PE + scripts before packaging.
+          node scripts/verify-colibri-win.mjs resources/colibri --strict --list
+      - name: Optional Windows code signing
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/configure-win-signing.mjs
+      - name: Set short build id
+        shell: bash
+        run: echo "NOVA_BUILD_ID=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Build Windows NSIS (hybrid UI)
+        run: pnpm run build:desktop:win:hybrid
+        env:
+          NOVA_UI: hybrid
+          npm_config_msvs_version: "2022"
+          DEBUG: electron-builder
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Verify packaged win-vulkan binary (PE, no LFS pointer, no CUDA stubs)
+        shell: bash
+        run: node scripts/verify-llama-win-package.mjs release-final/win-unpacked
+      - name: Verify packaged Whisper (cli + model + PE import closure)
+        shell: bash
+        run: |
+          set -e
+          echo "=== win-unpacked/resources/models/whisper ==="
+          node scripts/verify-whisper-win.mjs release-final/win-unpacked --strict --list
+      - name: Smoke-test packaged whisper-cli.exe (WAV + tiny model)
+        shell: bash
+        run: |
+          set -e
+          echo "=== whisper-cli smoke (win-unpacked) ==="
+          node scripts/smoke-whisper-win.mjs release-final/win-unpacked
+      - name: Verify packaged Colibri scripts+PE (strict)
+        shell: bash
+        run: |
+          set -e
+          echo "=== win-unpacked/resources/colibri (required scripts + colibri.exe) ==="
+          node scripts/verify-colibri-win.mjs release-final/win-unpacked --strict --list
+      - name: Spot-check packaged app archive contains Colibri (nested nsis.7z)
+        shell: bash
+        run: |
+          set -e
+          # electron-builder packs win-unpacked into *.nsis.7z, then wraps that in the outer .exe.
+          # Listing the outer installer does not show individual resources — inspect the nested 7z.
+          ARCHIVE=$(ls release-final/*x64.nsis.7z 2>/dev/null | head -1 || true)
+          if [ -z "$ARCHIVE" ]; then
+            ARCHIVE=$(ls release-final/*.nsis.7z 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$ARCHIVE" ]; then
+            echo "No *.nsis.7z found — falling back to win-unpacked verify only (already strict above)."
+            ls -la release-final | head -40
+            exit 0
+          fi
+          echo "Inspecting app archive: $ARCHIVE"
+          7z l -ba "$ARCHIVE" | tee /tmp/nsis-listing.txt >/dev/null
+          missing=0
+          for needle in \
+            "resources/colibri/openai_server.py" \
+            "resources/colibri/resource_plan.py" \
+            "resources/colibri/setup_hw.py" \
+            "resources/colibri/model_fit.py" \
+            "resources/colibri/doctor.py" \
+            "resources/colibri/setup_catalog.py" \
+            "resources/colibri/setup_download.py" \
+            "resources/colibri/family_registry.py" \
+            "resources/colibri/catalog-static.json" \
+            "resources/colibri/win32-x64/colibri.exe"
+          do
+            base=$(basename "$needle")
+            # 7z -ba lines are space-separated; paths may use \ or /.
+            if grep -Fi "colibri" /tmp/nsis-listing.txt | grep -Fi "$base" >/dev/null; then
+              echo "OK: $needle"
+            else
+              echo "MISSING in app archive: $needle"
+              missing=1
+            fi
+          done
+          if [ "$missing" != "0" ]; then
+            echo "Archive listing sample (colibri):"
+            grep -Fi "colibri" /tmp/nsis-listing.txt | head -80 || true
+            echo "Full listing head:"
+            head -40 /tmp/nsis-listing.txt || true
+            exit 1
+          fi
+          echo "Nested nsis.7z Colibri spot-check passed."
+      - name: List release artifacts
+        if: always()
+        run: Get-ChildItem -Recurse release-final | Select-Object FullName, Length
+        shell: pwsh
+      - name: Upload installer
+        # Soft-fail: packaging/verify can succeed while Actions artifact storage quota is exhausted.
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-hybrid-windows-installer
+          # NSIS only — avoid shipping win-unpacked helper .exe blobs as the artifact.
+          path: release-final/*hybrid*-win-*.exe
+          if-no-files-found: warn
+          retention-days: 3

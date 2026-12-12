@@ -2,6 +2,9 @@ import { hasOnlyKeys, hasSingleKey } from "../../core/validation.js";
 import { DesktopConfigError } from "../../desktop-data.js";
 import { badRequest, HttpError } from "../../infrastructure/http/http-error.js";
 import type { DesktopMonitor } from "../../heartbeat/desktop-monitor.js";
+import { redactLogLines, writeDiagnosticZip } from "../diagnostics.js";
+import { loadLicenseNotice } from "../licenses-notice.js";
+import { checkForUpdate } from "../update-check.js";
 import { reply, type Route } from "../router.js";
 import type { DesktopServices } from "../services.js";
 
@@ -54,12 +57,40 @@ export function systemRoutes(s: DesktopServices): Route[] {
       },
     },
     { method: "GET", path: "/status", handle: () => s.data.status() },
+    { method: "GET", path: "/licenses", handle: () => loadLicenseNotice() },
+    { method: "GET", path: "/update", handle: () => checkForUpdate({ current: process.env.NOVA_APP_VERSION || "0.2.1" }) },
+    {
+      method: "POST",
+      path: "/diagnostics/export",
+      handle: async () => {
+        const snapshot = await s.runtime.snapshot();
+        const saved = writeDiagnosticZip({
+          dir: s.data.dir,
+          version: process.env.NOVA_APP_VERSION || "0.2.1",
+          logs: redactLogLines(s.data.logs().map((entry) => `${entry.time} ${entry.message}`)),
+          hardware: snapshot.hardware,
+          runtimeHealth: snapshot.runtimeHealth,
+          colibri: snapshot.colibri,
+          engine: snapshot.engine,
+          localEngine: snapshot.localEngine,
+        });
+        return { ...saved, redacted: true };
+      },
+    },
+    { method: "GET", path: "/diagnostics/paths", handle: () => ({ logsDir: s.data.dir, modelsDir: s.runtime.managedModels().root }) },
     { method: "GET", path: "/config", handle: () => s.data.publicConfig() },
     {
       method: "POST",
       path: "/config",
       handle: async ({ body }) => {
-        try { return await s.data.saveConfig(body); }
+        try {
+          const previous = await s.data.publicConfig();
+          const saved = await s.data.saveConfig(body);
+          if (body.localEngine !== undefined && saved.localEngine !== previous.localEngine) {
+            await s.runtime.applyLocalEngine(saved.localEngine);
+          }
+          return saved;
+        }
         catch (error) {
           throw badRequest(error instanceof DesktopConfigError ? error.message : "Speichern fehlgeschlagen. Prüfe sichere Schlüsselspeicherung und Einstellungen.");
         }

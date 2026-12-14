@@ -15,7 +15,7 @@ import { pasteIntoForeground } from "./dictation-paste.js";
 import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,8 +173,19 @@ function showDictationOverlay(message: string, interactive = false): void {
   void dictationOverlay.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   if (!dictationOverlay.isVisible()) dictationOverlay.showInactive();
 }
+const DICTATION_LOG_MAX_BYTES = 256 * 1024;
+function dictationLog(line: string): void {
+  try {
+    const dir = path.join(app.getPath("userData"), "logs");
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "dictation.log");
+    if (existsSync(file) && statSync(file).size > DICTATION_LOG_MAX_BYTES) writeFileSync(file, "");
+    appendFileSync(file, `${new Date().toISOString()} ${line}\n`);
+  } catch { /* diagnostics must never break dictation */ }
+}
 function attachDictationHotkey(): void {
   dictation = new DictationHotkey({
+    log: dictationLog,
     copy: () => dictationCopy(uiLocale),
     watchKeys: (onHeld) => {
       const stopPoll = startWindowsKeyWatch(onHeld);

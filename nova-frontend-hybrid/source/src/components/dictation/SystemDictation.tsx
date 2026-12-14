@@ -12,6 +12,8 @@ import {
 } from '@/lib/speech-dictation'
 import i18n from '@/lib/i18n'
 
+const STATUS_WAIT_MS = 4_000
+
 /**
  * Always-mounted global push-to-talk listener for the hybrid shell.
  * Without this, Electron main enters TRANSCRIBING and never receives done/error,
@@ -27,20 +29,26 @@ export function SystemDictation() {
 
   useEffect(() => {
     let chain = Promise.resolve()
+    const unexpected = () => {
+      modeRef.current = 'idle'
+      reportDictation({
+        phase: 'error',
+        message: tError('local-failed'),
+      })
+    }
     const unsubscribe = onDictationToggle((action) => {
-      chain = chain
-        .then(() => {
-          if (action === 'start') return start()
-          if (action === 'cancel') return cancel()
-          return stop()
-        })
-        .catch(() => {
-          modeRef.current = 'idle'
-          reportDictation({
-            phase: 'error',
-            message: tError('local-failed'),
-          })
-        })
+      // A start that is still waiting for the microphone must never hold back stop/cancel:
+      // otherwise main waits for a report that can no longer arrive (transcribe watchdog).
+      if (action === 'start') {
+        void start().catch(unexpected)
+        return
+      }
+      const task = () => (action === 'cancel' ? cancel() : stop())
+      if (modeRef.current === 'starting') {
+        void task().catch(unexpected)
+        return
+      }
+      chain = chain.then(task).catch(unexpected)
     })
     return () => {
       unsubscribe()
@@ -99,7 +107,11 @@ export function SystemDictation() {
       modeRef.current = 'starting'
       reportDictation({ phase: 'listening' })
       try {
-        const status = await apiGet<{ local?: { ready?: boolean } }>('/dictation')
+        const status = await deadline(
+          apiGet<{ local?: { ready?: boolean } }>('/dictation'),
+          STATUS_WAIT_MS,
+          () => new Error('dictation status timed out'),
+        )
         if (token !== generation.current) return
         if (status?.local?.ready === true) {
           const capture = createMicrophoneCapture(() => {
@@ -175,7 +187,7 @@ export function SystemDictation() {
       if (modeRef.current === 'starting') {
         generation.current += 1
         modeRef.current = 'idle'
-        reportDictation({ phase: 'error', message: tError('no-speech') })
+        reportDictation({ phase: 'error', message: tError('audio-capture') })
         return
       }
       modeRef.current = 'finishing'

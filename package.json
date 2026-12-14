@@ -45,6 +45,7 @@
     "build:desktop:win:hybrid:zip": "node scripts/fetch-llama-win.mjs && node scripts/verify-llama-win-package.mjs --source resources/llama/win32-x64 && tsc -p tsconfig.json && pnpm run build:electron && electron-builder --publish never --win zip",
     "fetch:llama:win": "node scripts/fetch-llama-win.mjs",
     "verify:llama:win": "node scripts/verify-llama-win-package.mjs",
+    "smoke:dictation:win": "node scripts/smoke-installed-dictation.mjs",
     "licenses:collect": "node scripts/collect-third-party-notices.mjs",
     "build:desktop:mac": "pnpm run build:desktop -- --mac dmg",
     "build:desktop:linux": "pnpm run build:desktop -- --linux AppImage",

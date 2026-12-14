@@ -1,3 +1,5 @@
+import { deadline } from "@/lib/speech-dictation";
+
 export function downsampleTo16k(input: Float32Array, inputRate: number): Float32Array {
   if (inputRate === 16000) return input;
   const ratio = inputRate / 16000;
@@ -37,38 +39,71 @@ export type PcmCapture = {
 };
 
 const MAX_PCM_BYTES = 960_000;
+/** A device that never answers (busy or exclusive) must not freeze the whole dictation session. */
+export const MIC_OPEN_TIMEOUT_MS = 6_000;
+export const AUDIO_CLOSE_TIMEOUT_MS = 1_500;
 
-export function createMicrophoneCapture(onAudio?: () => void): PcmCapture {
+export class CaptureStallError extends Error {
+  readonly stage: "microphone" | "audio-context";
+  constructor(stage: "microphone" | "audio-context") {
+    super(`Audio capture stalled while waiting for ${stage}.`);
+    this.stage = stage;
+    this.name = "CaptureStallError";
+  }
+}
+
+export function createMicrophoneCapture(onAudio?: () => void, timeouts: { open?: number; close?: number } = {}): PcmCapture {
+  const openMs = timeouts.open ?? MIC_OPEN_TIMEOUT_MS;
+  const closeMs = timeouts.close ?? AUDIO_CLOSE_TIMEOUT_MS;
   let stream: MediaStream | null = null;
   let context: AudioContext | null = null;
   let processor: ScriptProcessorNode | null = null;
   const chunks: Float32Array[] = [];
+
+  function release(): Promise<void> {
+    const closing = context;
+    processor?.disconnect();
+    stream?.getTracks().forEach((track) => track.stop());
+    processor = null;
+    stream = null;
+    context = null;
+    if (!closing) return Promise.resolve();
+    return deadline(closing.close(), closeMs, () => new CaptureStallError("audio-context")).catch(() => undefined);
+  }
+
   return {
     async start() {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-      context = new AudioContext();
-      await context.resume().catch(() => undefined);
-      const source = context.createMediaStreamSource(stream);
-      processor = context.createScriptProcessor(4096, 1, 1);
-      const mute = context.createGain();
-      mute.gain.value = 0;
-      processor.onaudioprocess = (event) => {
-        const data = event.inputBuffer.getChannelData(0);
-        chunks.push(new Float32Array(data));
-        onAudio?.();
-      };
-      source.connect(processor);
-      processor.connect(mute);
-      mute.connect(context.destination);
+      const opening = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      try {
+        stream = await deadline(opening, openMs, () => new CaptureStallError("microphone"));
+      } catch (error) {
+        // A late answer from the device must still release the microphone.
+        void opening.then((late) => late.getTracks().forEach((track) => track.stop())).catch(() => undefined);
+        throw error;
+      }
+      try {
+        context = new AudioContext();
+        await deadline(context.resume(), closeMs, () => new CaptureStallError("audio-context")).catch(() => undefined);
+        const source = context.createMediaStreamSource(stream);
+        processor = context.createScriptProcessor(4096, 1, 1);
+        const mute = context.createGain();
+        mute.gain.value = 0;
+        processor.onaudioprocess = (event) => {
+          const data = event.inputBuffer.getChannelData(0);
+          chunks.push(new Float32Array(data));
+          onAudio?.();
+        };
+        source.connect(processor);
+        processor.connect(mute);
+        mute.connect(context.destination);
+      } catch (error) {
+        await release();
+        throw error;
+      }
     },
     async stop() {
       const rate = context?.sampleRate ?? 16000;
-      processor?.disconnect();
-      stream?.getTracks().forEach((track) => track.stop());
-      await context?.close().catch(() => undefined);
-      processor = null;
-      stream = null;
-      context = null;
+      await release();
       const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
       const merged = new Float32Array(length);
       let offset = 0;

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Minimal PE32/PE32+ import-directory parser for packaging checks.
  * Returns imported DLL names (as listed in the PE).

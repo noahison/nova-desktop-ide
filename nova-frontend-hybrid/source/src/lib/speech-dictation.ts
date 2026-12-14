@@ -35,8 +35,11 @@ type SpeechWindow = Window & {
 };
 
 export const DICTATION_IDLE_MS = 10_000;
-/** Slightly above the backend whisper-cli limit, so a stuck request still releases the overlay. */
-export const LOCAL_TRANSCRIBE_WAIT_MS = 18_000;
+/**
+ * Above the backend whisper-cli limit (15 s) but below Electron main's transcribe watchdog (18 s),
+ * so the renderer always reports a precise error before main gives up with a generic timeout.
+ */
+export const LOCAL_TRANSCRIBE_WAIT_MS = 16_500;
 
 /**
  * Resolves with `work`, or rejects with `onTimeout()` after `ms`.

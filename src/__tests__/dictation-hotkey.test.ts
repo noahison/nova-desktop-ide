@@ -97,6 +97,28 @@ describe("system dictation hotkey", () => {
     expect(events).toContain("foreground");
   });
 
+  it("logs the session trail without ever writing transcript text", async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const { hold, release, advance, hotkey } = host({ log: (line) => { lines.push(line); } });
+    hold();
+    advance(MIN_HOLD_MS + 20);
+    release();
+    await hotkey.report({ phase: "transcribing" });
+    vi.advanceTimersByTime(TRANSCRIBE_WATCHDOG_MS + 50);
+    expect(lines.some((line) => line.startsWith("begin"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("release: held"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("watchdog"))).toBe(true);
+
+    const secret = host({ log: (line) => { lines.push(line); } });
+    secret.hold();
+    secret.advance(MIN_HOLD_MS + 20);
+    secret.release();
+    await secret.hotkey.report({ phase: "done", text: "geheimer Diktattext" });
+    expect(lines.join("\n")).not.toContain("geheimer");
+    expect(lines.some((line) => line === "report: done (19 chars)")).toBe(true);
+  });
+
   it("copies the transcript, pastes, restores clipboard, and rejects blank markers", async () => {
     const { events, hotkey, hold, release, advance } = host();
     hold();

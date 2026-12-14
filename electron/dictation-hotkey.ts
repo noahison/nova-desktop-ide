@@ -113,6 +113,8 @@ export type DictationHost = {
   pasteKeys: () => Promise<void>;
   /** Optional: register Esc only while a session is active. */
   setCancelShortcut?: (active: boolean) => void;
+  /** Optional diagnostics sink (never receives transcript text). */
+  log?: (line: string) => void;
   now?: () => number;
 };
 
@@ -133,6 +135,7 @@ export class DictationHotkey {
   private listenTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
+  private lastTrail = "";
 
   constructor(private readonly host: DictationHost) {}
 
@@ -176,6 +179,10 @@ export class DictationHotkey {
     this.fail(reason || copy.error, ERROR_AUTO_CLOSE_MS);
   }
 
+  private log(line: string): void {
+    try { this.host.log?.(line); } catch { /* diagnostics are best-effort */ }
+  }
+
   private now(): number {
     return this.host.now?.() ?? Date.now();
   }
@@ -199,6 +206,8 @@ export class DictationHotkey {
     this.generation += 1;
     this.phase = "listening";
     this.listenStartedAt = this.now();
+    this.lastTrail = "";
+    this.log("begin: start sent to renderer");
     this.host.setBackgroundWork(true);
     try { this.host.setCancelShortcut?.(true); } catch { /* optional */ }
     this.host.setOverlay(copy.listening, true);
@@ -219,6 +228,7 @@ export class DictationHotkey {
       clearTimeout(this.listenTimer);
       this.listenTimer = null;
     }
+    this.log(`release: held ${heldFor} ms`);
     if (heldFor < MIN_HOLD_MS) {
       this.host.send("cancel");
       this.fail(this.host.copy().tooShort, SHORT_AUTO_CLOSE_MS);
@@ -236,6 +246,7 @@ export class DictationHotkey {
     this.watchdogTimer = setTimeout(() => {
       if (gen !== this.generation) return;
       if (this.phase !== "transcribing") return;
+      this.log(`watchdog: renderer sent no result within ${TRANSCRIBE_WATCHDOG_MS} ms`);
       this.host.send("cancel");
       this.fail(this.host.copy().transcribeTimeout, ERROR_AUTO_CLOSE_MS);
     }, TRANSCRIBE_WATCHDOG_MS);
@@ -243,6 +254,9 @@ export class DictationHotkey {
 
   async report(value: unknown): Promise<void> {
     const report = parseDictationReport(value);
+    const trail = report ? `report: ${report.phase}${report.phase === "error" ? ` (${report.message})` : report.phase === "done" ? ` (${report.text.length} chars)` : ""}` : "report: invalid payload";
+    if (trail !== this.lastTrail) this.log(trail);
+    this.lastTrail = trail;
     if (!report) {
       if (this.phase === "transcribing" || this.phase === "inserting") this.fail(this.host.copy().error);
       return;
@@ -309,6 +323,7 @@ export class DictationHotkey {
   }
 
   private settle(message: string, hideMs = ERROR_AUTO_CLOSE_MS): void {
+    this.log(`settle: ${message}`);
     this.clearTimers();
     this.generation += 1;
     this.phase = "idle";

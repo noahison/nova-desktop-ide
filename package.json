@@ -98,6 +98,7 @@
       "output": "release-final"
     },
     "artifactName": "NOVA-Desktop-IDE-hybrid-${version}-${os}-${arch}.${ext}",
+    "beforePack": "scripts/verify-package-inputs.cjs",
     "executableName": "NovaDesktopIDE-hybrid",
     "extraMetadata": {
       "main": "desktop-dist/main.js"

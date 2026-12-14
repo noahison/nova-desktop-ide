@@ -15,7 +15,7 @@ import { pasteIntoForeground } from "./dictation-paste.js";
 import type { SafeStorageLike } from "./vault-bridge.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,6 +294,8 @@ h1{margin:0 0 .75rem;font-size:1.25rem}p{margin:0;line-height:1.5;color:#3f3f46;
 async function launchBackend(): Promise<number> {
   const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const userData = app.getPath("userData");
+  const backendEntry = path.join(appRoot, "dist", "desktop-backend.js");
+  if (!existsSync(backendEntry)) throw new Error(`Backend-Datei fehlt: ${backendEntry}`);
   const buildId = resolveDesktopBuildId(appRoot);
   process.env.NOVA_BUILD_ID = buildId;
   process.env.NOVA_APP_VERSION = app.getVersion();
@@ -451,8 +453,13 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);
   app.whenReady().then(start).catch((error: unknown) => {
+    console.error("desktop startup failed", error);
     if (smokeTest || hybridVerify) { writeSmokeResult({ ok: false, error: error instanceof Error ? error.message : "Desktop startup failed" }); app.exit(1); }
-    else { dialog.showErrorBox(PRODUCT_NAME, "Die Desktop-App konnte nicht gestartet werden."); app.quit(); }
+    else {
+      const detail = error instanceof Error && error.message ? `\n\n${error.message}` : "";
+      dialog.showErrorBox(PRODUCT_NAME, `Die Desktop-App konnte nicht gestartet werden.${detail}`);
+      app.quit();
+    }
   });
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", () => {

@@ -5,6 +5,7 @@ import { FailedCommandLoopGuard } from "./command-loop.js";
 import { GIT_REPEAT_BLOCKED_MESSAGE, NO_GIT_REPO_MESSAGE } from "./git-repo.js";
 import { assertCommitMessage, commitGitWorkspace, type GitCommitResult } from "./git-workspace.js";
 import { codePathKind, formatProjectTree, listCodeDirectory, readCodeFile, scanProjectTree, scanWorkspace, writeCodeFile } from "./workspace.js";
+import { reviewDebounceReadme, reviewDebounceSketch } from "./firmware-review.js";
 import { argvForScript, classifyDevCommand, readProjectScripts, resolveWorkspaceBin, runWorkspaceCommand, type CommandResult } from "./terminal.js";
 
 export { CodingAgentError } from "./action-parser.js";
@@ -12,11 +13,12 @@ export { parseCodingAction } from "./action-parser.js";
 
 const SYSTEM = `Du bist der lokale Coding-Agent von NOVA. Du arbeitest nur im bereits geöffneten Arbeitsordner.
 Lege Dateien wirklich auf der Festplatte an. Schreibe den Code nicht nur in den Chat.
-Antworte mit genau einem JSON-Objekt. Kein Markdown, keine Erklärung davor oder danach.
+Antworte mit genau einem JSON-Objekt und sonst nichts. Kurze Kommentare, kein langer Vorspann. Ein Schritt, eine Aktion.
 Erlaubte Aktionen:
 {"action":"list","path":""}
 {"action":"read","path":"relativer/Pfad"}
-{"action":"edit","path":"relativer/Pfad","content":"vollständiger neuer Dateiinhalt"}
+{"action":"edit","path":"blink_button/blink_button.ino","content":"vollständiger neuer Dateiinhalt"}
+edit ohne content ist ungültig und schreibt keine Datei.
 {"action":"test","script":"test"}
 {"action":"test","script":"typecheck"}
 {"action":"test","script":"status"}
@@ -28,7 +30,9 @@ Erlaubte Aktionen:
 Du darfst Quell- und Textdateien anlegen, auch .ino, .cpp, .h, .py, .md, .json, .yaml und ähnliche. Pfade sind relativ zum Arbeitsordner, mit /.
 Ordner entstehen automatisch, sobald du eine Datei darin schreibst. Arduino-Skizzen gehören in einen Ordner gleichen Namens, z. B. blink_button/blink_button.ino.
 C-, C++- und .ino-Dateien beginnen mit Code oder einem Kommentar // bzw. /* */. Niemals mit einer Markdown-Zeile wie # datei.ino.
-Entprellen heißt: Flanke erkennen, mit millis etwa 40 ms warten und die LED bei jedem gültigen Tastendruck umschalten. Die LED darf nicht nur leuchten, solange der Taster gehalten wird.
+Entprellen heißt: Rohwert lesen, bei jeder Änderung millis merken, erst nach etwa 40 ms stabilem Pegel den Zustand übernehmen, und nur wenn dieser Zustand auf LOW wechselt die LED einmal umschalten. millis() allein reicht nicht. if (digitalRead == LOW) mit Toggle schaltet weiter, solange der Taster gehalten wird.
+Wenn beide Dateien da sind und die Prüfung keinen Fehler meldet, ist die nächste Aktion finish. Schreibe die Skizze nicht erneut, nur weil noch ein Schritt übrig ist.
+README kurz halten, höchstens etwa 15 Zeilen, ohne den Sketch und ohne wiederholte Abschnitte.
 Wenn die Aufgabe ein Projekt verlangt, schreibe jede benötigte Datei mit edit. Nur erklären reicht nicht, außer die Aufgabe verlangt ausdrücklich nur eine Erklärung.
 Lies eine vorhandene Datei, bevor du sie ersetzt. edit schreibt immer den vollständigen Dateiinhalt.
 Prüfe nur, wenn ein passendes Werkzeug existiert: package.json mit Testskript, oder arduino-cli für .ino. Ohne package.json kein pnpm test.
@@ -119,24 +123,28 @@ export async function runCodingAgent(input: {
   const permission = input.allowCommit ? "freigegeben" : "nicht freigegeben";
   const loopGuard = new FailedCommandLoopGuard();
   let sawNoGit = false;
+  let compiledSketch = "";
 
   for (let step = 0; step < maxSteps && !finished; step++) {
     const tree = await scanProjectTree(input.root, input.dataDir);
     const files = await scanWorkspace(input.root, "", input.dataDir);
     const listing = formatProjectTree(tree.nodes) || files.map((file) => file.path).join("\n") || "(keine)";
     const pending = await missingRequiredFiles(input.root, task, changes, input.dataDir);
+    const review = pending.length ? null : await reviewOpenWork(input.root, task, input.dataDir);
     const user = [
       `Aufgabe:\n${task}`,
       `Commits: ${permission}`,
       pending.length ? `PFLICHT: Diese Dateien fehlen noch auf der Festplatte: ${pending.join(", ")}. Die nächste Antwort muss edit für die erste fehlende Datei sein, mit vollständigem Inhalt. finish ist verboten.` : "",
+      review?.instruction ?? "",
+      review?.files ?? "",
       `Projektbaum:\n${listing}`,
       `Dateien:\n${files.map((file) => file.path).join("\n") || "(keine)"}`,
       `Bisheriger Verlauf:\n${history || "(noch keiner)"}`,
     ].filter(Boolean).join("\n\n");
     let action: CodingAction;
-    try { action = parseCodingAction(await input.complete(SYSTEM, user)); }
+    try { action = parseCodingAction(await completeOnce(input.complete, SYSTEM, user)); }
     catch (error) {
-      const message = error instanceof Error ? error.message : "Ungültige Aktion.";
+      const message = describeCompleteError(error);
       history = clip(`${history}\nFehler: ${message}\n`);
       steps.push({ action: "invalid", detail: message, ok: false });
       continue;
@@ -148,10 +156,10 @@ export async function runCodingAgent(input: {
         steps.push({ action: "finish", detail: `Dateien fehlen: ${missing.join(", ")}`, ok: false });
         continue;
       }
-      const debounceGap = await missingDebounce(input.root, task, input.dataDir);
-      if (debounceGap) {
-        history = clip(`${history}\nDie Skizze ${debounceGap} entprellt nicht mit millis(). Lies die Datei und schreibe sie neu: Flanke erkennen, etwa 40 ms warten, LED umschalten. delay() allein reicht nicht. finish ist erst danach erlaubt.\n`);
-        steps.push({ action: "finish", detail: `Entprellen fehlt: ${debounceGap}`, ok: false });
+      const openWork = await reviewOpenWork(input.root, task, input.dataDir);
+      if (openWork?.problem) {
+        history = clip(`${history}\n${openWork.problem}\nLies die Datei und schreibe den vollständigen korrigierten Inhalt. finish ist erst danach erlaubt.\n`);
+        steps.push({ action: "finish", detail: openWork.problem, ok: false });
         continue;
       }
       const firmware = await verifyFirmwareSketches(input.root, input.dataDir, runCommand, Boolean(input.runCommand), tests, steps);
@@ -191,15 +199,31 @@ export async function runCodingAgent(input: {
         }
       } else if (action.action === "edit") {
         const count = edits.get(action.path) ?? 0;
-        if (count >= 8) throw new CodingAgentError("Diese Datei wurde bereits mehrfach geändert.");
+        if (count >= 8) throw new CodingAgentError("Diese Datei wurde bereits mehrfach geändert. Wenn die Prüfung bestanden ist, antworte mit finish. Sonst bleibt die Aufgabe offen.");
         const content = prepareWritableSource(action.path, action.content);
         const written = await writeCodeFile(input.root, action.path, content, input.dataDir);
         edits.set(action.path, count + 1);
         const change = describeEdit(action.path, written.previous, content);
         changes.push(change);
+        const unchanged = written.previous === content;
         if (failedTest) corrections += 1;
-        history = clip(`${history}\nGeändert ${action.path}: +${change.added} -${change.removed} (${written.bytes} Bytes auf der Festplatte)\n`);
+        const afterWrite = await reviewOpenWork(input.root, task, input.dataDir);
+        const sameNote = unchanged ? " Der Inhalt ist unverändert. Wiederhole ihn nicht. Behebe den genannten Fehler oder beende mit finish, wenn die Prüfung bestanden ist." : "";
+        const reviewNote = afterWrite?.problem ? `\nPrüfung: ${afterWrite.problem}${sameNote}` : afterWrite?.ready ? `\nPrüfung: Skizze und README erfüllen die Aufgabe. Nächste Aktion: finish, außer eine Datei fehlt noch.${sameNote}` : sameNote;
+        history = clip(`${history}\nGeändert ${action.path}: +${change.added} -${change.removed} (${written.bytes} Bytes auf der Festplatte)${reviewNote}\n`);
         steps.push({ action: "edit", detail: action.path, ok: true });
+        const sketchNow = afterWrite?.ready ? await sketchFingerprint(input.root, input.dataDir) : "";
+        if (afterWrite?.ready && sketchNow && sketchNow !== compiledSketch) {
+          compiledSketch = sketchNow;
+          const firmware = await verifyFirmwareSketches(input.root, input.dataDir, runCommand, Boolean(input.runCommand), tests, steps);
+          if (firmware === "failed") {
+            failedTest = true;
+            history = clip(`${history}\nDie Arduino-Prüfung ist fehlgeschlagen: ${summarizeFailure(tests[tests.length - 1]?.output ?? "")}\n${tests[tests.length - 1]?.output ?? ""}\nKorrigiere die Skizze. finish ist erst nach einer bestandenen Prüfung erlaubt.\n`);
+          } else if (firmware === "ok") {
+            failedTest = false;
+            history = clip(`${history}\nArduino-Prüfung bestanden. Nächste Aktion: finish.\n`);
+          }
+        }
       } else if (action.action === "commit") {
         if (!input.allowCommit) throw new CodingAgentError("Commits sind für diesen Durchlauf nicht freigegeben.");
         if (failedTest || !changes.length || !tests.some((entry) => entry.exitCode === 0 && !entry.timedOut)) {
@@ -339,15 +363,68 @@ async function missingRequiredFiles(root: string, task: string, changes: readonl
   return missing;
 }
 
-async function missingDebounce(root: string, task: string, dataDir?: string): Promise<string | null> {
+async function reviewOpenWork(root: string, task: string, dataDir?: string): Promise<{ problem: string | null; instruction: string; files: string; ready: boolean } | null> {
   if (!/entprell|debounc/i.test(task)) return null;
   const files = await scanWorkspace(root, "", dataDir).catch(() => []);
+  const sketch = files.find((file) => file.path.toLowerCase().endsWith(".ino"));
+  if (!sketch) return null;
+  const sketchText = await readCodeFile(root, sketch.path, dataDir).catch(() => "");
+  const sketchProblem = reviewDebounceSketch(sketchText);
+  const readme = files.find((file) => file.path.toLowerCase().endsWith("readme.md"));
+  const readmeText = readme ? await readCodeFile(root, readme.path, dataDir).catch(() => "") : "";
+  const readmeProblem = readme ? reviewDebounceReadme(readmeText, sketchProblem) : null;
+  const problem = sketchProblem
+    ? `Die Skizze ${sketch.path} ist noch falsch: ${sketchProblem}`
+    : readmeProblem
+      ? `Die README ${readme?.path} ist noch falsch: ${readmeProblem}`
+      : null;
+  const shown = [
+    `Aktuelle Skizze ${sketch.path}:\n${sketchText.slice(0, 2500)}`,
+    readme ? `Aktuelle README ${readme.path}:\n${readmeText.slice(0, 1200)}` : "",
+  ].filter(Boolean).join("\n\n");
+  return {
+    problem,
+    ready: !problem,
+    files: shown,
+    instruction: problem
+      ? `NÄCHSTER SCHRITT: ${problem} Korrigiere genau diese Datei mit einem edit. finish ist verboten.`
+      : "NÄCHSTER SCHRITT: Die Entprell-Prüfung ist bestanden. Wenn keine Datei mehr fehlt, antworte mit finish und schreibe die Skizze nicht erneut.",
+  };
+}
+
+async function completeOnce(
+  complete: (system: string, user: string) => Promise<string>,
+  system: string,
+  user: string,
+): Promise<string> {
+  try {
+    return await complete(system, user);
+  } catch (error) {
+    if (!isTransientCompleteError(error)) throw error;
+    return await complete(system, user);
+  }
+}
+
+function isTransientCompleteError(error: unknown): boolean {
+  const message = describeCompleteError(error);
+  return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|timeout|socket hang up|network/i.test(message);
+}
+
+function describeCompleteError(error: unknown): string {
+  if (!(error instanceof Error)) return "Ungültige Aktion.";
+  const cause = error.cause instanceof Error ? error.cause.message : "";
+  const text = cause && !error.message.includes(cause) ? `${error.message}: ${cause}` : error.message;
+  return text.replace(/[\0\r\n]/g, " ").slice(0, 400) || "Ungültige Aktion.";
+}
+
+async function sketchFingerprint(root: string, dataDir?: string): Promise<string> {
+  const files = await scanWorkspace(root, "", dataDir).catch(() => []);
+  const parts: string[] = [];
   for (const file of files) {
     if (!file.path.toLowerCase().endsWith(".ino")) continue;
-    const text = await readCodeFile(root, file.path, dataDir).catch(() => "");
-    if (!/\bmillis\s*\(/.test(text)) return file.path;
+    parts.push(`${file.path}\n${await readCodeFile(root, file.path, dataDir).catch(() => "")}`);
   }
-  return null;
+  return parts.join("\n");
 }
 
 async function findNamedFile(root: string, name: string, dataDir?: string): Promise<boolean> {

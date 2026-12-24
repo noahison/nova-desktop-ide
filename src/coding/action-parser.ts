@@ -172,6 +172,9 @@ function actionFromBody(body: Record<string, unknown>): CodingAction {
   const contentValue = firstPresentString(body.content, body.text, body.code, body.body);
   if (action === "read" && pathValue) return { action: "read", path: pathValue };
   if (action === "list") return { action: "list", path: pathValue ?? "" };
+  if (action === "edit" && pathValue && contentValue === null) {
+    throw new CodingAgentError("edit braucht content mit dem vollständigen Dateiinhalt. path allein schreibt nichts.");
+  }
   if (action === "edit" && pathValue && contentValue !== null) return { action: "edit", path: pathValue, content: contentValue };
   if (action === "test" && typeof body.script === "string" && SCRIPTS.has(body.script as DevScript)) {
     return { action: "test", script: body.script as DevScript };

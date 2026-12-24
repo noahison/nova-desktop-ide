@@ -82,7 +82,7 @@ export async function completeText(
   provider: LocalProvider,
   system: string,
   user: string,
-  options?: { maxOutputTokens?: number; temperature?: number },
+  options?: { maxOutputTokens?: number; temperature?: number; repeatPenalty?: number },
 ): Promise<string> {
   const result = await provider.complete([{ role: "system", content: system }, { role: "user", content: user }], [], options);
   const message = result.completion.choices[0]?.message;
@@ -99,7 +99,7 @@ export async function completeText(
   return content;
 }
 
-export const CODING_COMPLETE_OPTIONS = { maxOutputTokens: 4096, temperature: 0.15 } as const;
+export const CODING_COMPLETE_OPTIONS = { maxOutputTokens: 4096, temperature: 0.15, repeatPenalty: 1 } as const;
 
 /**
  * One provider interaction. Remembers the API key that was used so error

@@ -27,4 +27,8 @@ describe("coding action parser", () => {
   it("rejects a reply without a usable action", () => {
     expect(() => parseCodingAction("nur Text ohne JSON")).toThrow(/kein JSON|Ungültig|Unbekannte/i);
   });
+
+  it("explains an edit that has no file content", () => {
+    expect(() => parseCodingAction('{"action":"edit","path":"blink_button/blink_button.ino"}')).toThrow(/content/);
+  });
 });

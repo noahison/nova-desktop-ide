@@ -52,7 +52,7 @@ export interface LocalProvider {
   complete(
     messages: ChatCompletionMessageParam[],
     tools: ChatCompletionTool[],
-    options?: { maxOutputTokens?: number; remainingRunTokens?: number; signal?: AbortSignal; temperature?: number },
+    options?: { maxOutputTokens?: number; remainingRunTokens?: number; signal?: AbortSignal; temperature?: number; repeatPenalty?: number },
   ): Promise<LocalProviderReply>;
   getMonthlyEstimate(): number;
 }
@@ -117,7 +117,8 @@ export function createLocalOpenRouterProvider(options: {
   const headers = checkedHeaders(options.defaultHeaders);
   // A recognised free OpenRouter model, or an explicit loopback runtime with zero rates, may pass an exhausted cost budget.
   const trustedFree = (isOpenRouterFree(baseURL, model) || (options.zeroCost === true && isLoopbackEndpoint(baseURL))) && rates.input === 0 && rates.output === 0;
-  const timeoutMs = isLoopbackEndpoint(baseURL) ? 300_000 : 60_000;
+  // CPU llama.cpp can need more than 5 minutes for a long coding reply; 300s aborted the client and llama then cancelled the task.
+  const timeoutMs = isLoopbackEndpoint(baseURL) ? 600_000 : 60_000;
   const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: timeoutMs, ...(headers ? { defaultHeaders: headers } : {}) });
   const ledgerPath = options.budgetPath ?? defaultBudgetPath();
 
@@ -138,7 +139,8 @@ export function createLocalOpenRouterProvider(options: {
       // A failed request may still have been billed, so its reservation is intentionally retained.
       // llama-server (loopback GGUF) accepts OpenAI-compat extras; repeat_penalty reduces loops.
       // Colibri openai_server does not support token penalties — never send silently.
-      const useRepeatPenalty = isLoopbackEndpoint(baseURL) && options.localEngine !== "colibri";
+      const repeatPenalty = requestOptions.repeatPenalty ?? 1.15;
+      const useRepeatPenalty = isLoopbackEndpoint(baseURL) && options.localEngine !== "colibri" && repeatPenalty !== 1;
       if (isLoopbackEndpoint(baseURL) && options.localEngine === "colibri" && !colibriPenaltyLogged) {
         colibriPenaltyLogged = true;
         console.info(
@@ -152,7 +154,7 @@ export function createLocalOpenRouterProvider(options: {
         tool_choice: "auto",
         max_completion_tokens: reservation.maxOutputTokens,
         ...(requestOptions.temperature !== undefined ? { temperature: requestOptions.temperature } : {}),
-        ...(useRepeatPenalty ? { repeat_penalty: 1.15 } : {}),
+        ...(useRepeatPenalty ? { repeat_penalty: repeatPenalty } : {}),
       } as Parameters<OpenAI["chat"]["completions"]["create"]>[0], requestOptions.signal ? { signal: requestOptions.signal } : undefined) as ChatCompletion;
 
       const usage = completion.usage;

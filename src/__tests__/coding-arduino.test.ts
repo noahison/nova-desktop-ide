@@ -75,7 +75,7 @@ describe("coding agent writes an Arduino project from recorded model replies", (
     const { root, dataDir } = project();
     const replies = [
       'Lege das Projekt an.\n```json\n{"action":"edit","path":"blink_button/blink_button.ino","content":' + JSON.stringify(SKETCH) + "}\n```",
-      '{"action":"write_file","path":"README.md","content":"# blink_button\\nLED an Pin 13, Taster an Pin 2.\\n",}',
+      '{"action":"write_file","path":"README.md","content":"# blink_button\\nJeder gültige Tastendruck schaltet die LED um. Entprellen mit millis.\\n",}',
       '{"action":"read","path":"blink_button/blink_button.ino"}',
       '{"action":"finish","summary":"Projekt liegt im Chat."}',
     ];
@@ -138,16 +138,17 @@ describe("coding agent writes an Arduino project from recorded model replies", (
           return JSON.stringify({ action: "edit", path: "blink_button/blink_button.ino", content: weak });
         }
         if (!fs.existsSync(path.join(root, "README.md"))) {
-          return JSON.stringify({ action: "edit", path: "README.md", content: "# blink_button\n" });
+          return JSON.stringify({ action: "edit", path: "README.md", content: "# blink_button\nJeder gültige Tastendruck schaltet die LED um. Entprellen mit millis.\n" });
         }
-        if (user.includes("entprellt nicht mit millis") && !fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8").includes("millis()")) {
+        if (!user.includes("finish ist erst danach erlaubt")) return JSON.stringify({ action: "finish", summary: "zu früh" });
+        if (!fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8").includes("millis()")) {
           return JSON.stringify({ action: "edit", path: "blink_button/blink_button.ino", content: SKETCH });
         }
         return JSON.stringify({ action: "finish", summary: "fertig" });
       },
       runCommand: async (_workspace, argv) => ({ command: argv.join(" "), exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false }),
     });
-    expect(result.steps.some((entry) => entry.detail.includes("Entprellen fehlt"))).toBe(true);
+    expect(result.steps.some((entry) => entry.detail.includes("noch falsch"))).toBe(true);
     expect(fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8")).toContain("millis()");
     expect(result.finished).toBe(true);
   });
@@ -201,6 +202,70 @@ describe("coding agent writes an Arduino project from recorded model replies", (
     expect(seen.some((item) => item.includes("Arduino-Prüfung ist fehlgeschlagen"))).toBe(true);
     expect(result.finished).toBe(true);
     expect(fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8")).toContain("// fixed");
+  });
+
+  it("rejects a millis sketch that still toggles while the button is held", async () => {
+    const { root, dataDir } = project();
+    const held = `const int buttonPin = 2;
+const int ledPin = 13;
+unsigned long lastButtonPress = 0;
+void setup(){ pinMode(buttonPin, INPUT_PULLUP); pinMode(ledPin, OUTPUT); }
+void loop(){
+  int buttonState = digitalRead(buttonPin);
+  if (buttonState == LOW) {
+    unsigned long currentTime = millis();
+    if (currentTime - lastButtonPress > 40) {
+      digitalWrite(ledPin, !digitalRead(ledPin));
+      lastButtonPress = currentTime;
+    }
+  }
+}
+`;
+    const readme = "# blink_button\nJeder gültige Tastendruck schaltet die LED um. Entprellen mit millis.\n";
+    const result = await runCodingAgent({
+      task: "Erstelle blink_button.ino und README.md, Taster entprellt",
+      root,
+      dataDir,
+      maxSteps: 6,
+      complete: async (_system, user) => {
+        if (!fs.existsSync(path.join(root, "blink_button", "blink_button.ino"))) {
+          return JSON.stringify({ action: "edit", path: "blink_button/blink_button.ino", content: held });
+        }
+        if (!fs.existsSync(path.join(root, "README.md"))) {
+          return JSON.stringify({ action: "edit", path: "README.md", content: readme });
+        }
+        if (!user.includes("finish ist erst danach erlaubt")) return JSON.stringify({ action: "finish", summary: "zu früh" });
+        if (!fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8").includes("stableState")) {
+          return JSON.stringify({ action: "edit", path: "blink_button/blink_button.ino", content: SKETCH });
+        }
+        return JSON.stringify({ action: "finish", summary: "fertig" });
+      },
+      runCommand: async (_workspace, argv) => ({ command: argv.join(" "), exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false }),
+    });
+    expect(result.steps.some((entry) => entry.detail.includes("keine Flanke"))).toBe(true);
+    expect(fs.readFileSync(path.join(root, "blink_button", "blink_button.ino"), "utf8")).toContain("stableState");
+    expect(result.finished).toBe(true);
+  });
+
+  it("retries one transient model fetch and then continues", async () => {
+    const { root, dataDir } = project();
+    let calls = 0;
+    const result = await runCodingAgent({
+      task: "Erstelle notes.md",
+      root,
+      dataDir,
+      maxSteps: 4,
+      complete: async () => {
+        calls += 1;
+        if (calls === 1) throw new TypeError("fetch failed");
+        if (!fs.existsSync(path.join(root, "notes.md"))) return JSON.stringify({ action: "edit", path: "notes.md", content: "ok\n" });
+        return JSON.stringify({ action: "finish", summary: "geschrieben" });
+      },
+    });
+    expect(calls).toBeGreaterThan(2);
+    expect(result.steps.some((entry) => entry.detail === "fetch failed")).toBe(false);
+    expect(fs.readFileSync(path.join(root, "notes.md"), "utf8")).toBe("ok\n");
+    expect(result.finished).toBe(true);
   });
 
   it("returns a write error to the model instead of stopping the loop", async () => {

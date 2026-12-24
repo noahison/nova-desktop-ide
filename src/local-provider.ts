@@ -24,6 +24,7 @@ import { checkProviderBaseUrl, DEFAULT_BASE_URL, DEFAULT_MODEL } from "./core/va
 
 export { LOCAL_SPEND_LIMIT_USD, LocalBudgetError };
 const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
+const MAX_OUTPUT_TOKENS = 8192;
 const MODEL_RATES: Record<string, ModelRates> = {
   "gpt-4o": { input: 2.5, output: 10 },
   "gpt-4.1": { input: 2, output: 8 },
@@ -51,7 +52,7 @@ export interface LocalProvider {
   complete(
     messages: ChatCompletionMessageParam[],
     tools: ChatCompletionTool[],
-    options?: { maxOutputTokens?: number; remainingRunTokens?: number; signal?: AbortSignal },
+    options?: { maxOutputTokens?: number; remainingRunTokens?: number; signal?: AbortSignal; temperature?: number },
   ): Promise<LocalProviderReply>;
   getMonthlyEstimate(): number;
 }
@@ -116,7 +117,8 @@ export function createLocalOpenRouterProvider(options: {
   const headers = checkedHeaders(options.defaultHeaders);
   // A recognised free OpenRouter model, or an explicit loopback runtime with zero rates, may pass an exhausted cost budget.
   const trustedFree = (isOpenRouterFree(baseURL, model) || (options.zeroCost === true && isLoopbackEndpoint(baseURL))) && rates.input === 0 && rates.output === 0;
-  const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: 60_000, ...(headers ? { defaultHeaders: headers } : {}) });
+  const timeoutMs = isLoopbackEndpoint(baseURL) ? 300_000 : 60_000;
+  const client = options.client ?? new OpenAI({ apiKey: apiKey!, baseURL, maxRetries: 0, timeout: timeoutMs, ...(headers ? { defaultHeaders: headers } : {}) });
   const ledgerPath = options.budgetPath ?? defaultBudgetPath();
 
   return {
@@ -124,7 +126,7 @@ export function createLocalOpenRouterProvider(options: {
     getMonthlyEstimate: () => readLedger(ledgerPath, monthKey()).spentUsd,
     async complete(messages, tools, requestOptions = {}) {
       const promptTokenEstimate = estimateLocalPromptTokens(messages, tools);
-      const requested = Math.max(1, Math.min(requestOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS));
+      const requested = Math.max(1, Math.min(requestOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS));
       const reservation = reserveBudget(ledgerPath, {
         rates,
         promptTokens: promptTokenEstimate,
@@ -149,6 +151,7 @@ export function createLocalOpenRouterProvider(options: {
         tools,
         tool_choice: "auto",
         max_completion_tokens: reservation.maxOutputTokens,
+        ...(requestOptions.temperature !== undefined ? { temperature: requestOptions.temperature } : {}),
         ...(useRepeatPenalty ? { repeat_penalty: 1.15 } : {}),
       } as Parameters<OpenAI["chat"]["completions"]["create"]>[0], requestOptions.signal ? { signal: requestOptions.signal } : undefined) as ChatCompletion;
 

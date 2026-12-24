@@ -1,12 +1,20 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { CodingAgentError, parseCodingAction, type CodingAction } from "./action-parser.js";
 import { FailedCommandLoopGuard } from "./command-loop.js";
 import { GIT_REPEAT_BLOCKED_MESSAGE, NO_GIT_REPO_MESSAGE } from "./git-repo.js";
 import { assertCommitMessage, commitGitWorkspace, type GitCommitResult } from "./git-workspace.js";
-import { readCodeFile, scanWorkspace, writeCodeFile } from "./workspace.js";
-import { argvForScript, classifyDevCommand, readProjectScripts, runWorkspaceCommand, type CommandResult, type DevScript } from "./terminal.js";
+import { codePathKind, formatProjectTree, listCodeDirectory, readCodeFile, scanProjectTree, scanWorkspace, writeCodeFile } from "./workspace.js";
+import { argvForScript, classifyDevCommand, readProjectScripts, resolveWorkspaceBin, runWorkspaceCommand, type CommandResult } from "./terminal.js";
+
+export { CodingAgentError } from "./action-parser.js";
+export { parseCodingAction } from "./action-parser.js";
 
 const SYSTEM = `Du bist der lokale Coding-Agent von NOVA. Du arbeitest nur im bereits geöffneten Arbeitsordner.
-Antworte mit genau einem JSON-Objekt und keinem weiteren Text.
+Lege Dateien wirklich auf der Festplatte an. Schreibe den Code nicht nur in den Chat.
+Antworte mit genau einem JSON-Objekt. Kein Markdown, keine Erklärung davor oder danach.
 Erlaubte Aktionen:
+{"action":"list","path":""}
 {"action":"read","path":"relativer/Pfad"}
 {"action":"edit","path":"relativer/Pfad","content":"vollständiger neuer Dateiinhalt"}
 {"action":"test","script":"test"}
@@ -14,23 +22,22 @@ Erlaubte Aktionen:
 {"action":"test","script":"status"}
 {"action":"test","script":"diff"}
 {"action":"test","command":"pnpm run test:unit"}
+{"action":"test","command":"arduino-cli compile --fqbn arduino:avr:uno SketchOrdner"}
 {"action":"commit","message":"konventionelle eine Zeile"}
-{"action":"finish","summary":"was geändert wurde und wie die Prüfung ausging"}
-Bei Projektanalysen immer zuerst die Verzeichnisstruktur und zentrale Einstiegsdateien lesen (README.md, package.json, Haupt-Quellordner wie src/), unabhängig davon, ob Git vorhanden ist.
-Wenn die Ausgabe meldet, dass kein Git-Repository vorliegt, rufe git status / git diff nicht erneut auf; arbeite mit read auf Dateien und Ordnern weiter.
-Lies eine Datei, bevor du sie ersetzt. Ersetze immer den vollständigen Dateiinhalt.
-Nach einer Änderung führe eine Prüfung aus. Wenn die Ausgabe einen Fehler oder Stacktrace zeigt, analysiere die Ursache, korrigiere den Code und prüfe erneut. Beende nicht, solange die letzte Prüfung fehlgeschlagen ist.
-Installationen und Builds laufen nicht in diesem Durchlauf. Ein Commit ist nur erlaubt, wenn der Verlauf Commits freigibt und die letzte Prüfung erfolgreich war.
-Wiederhole niemals denselben fehlgeschlagenen Befehl; wechsle den Ansatz oder beende mit finish.`;
-
-const SCRIPTS = new Set<DevScript>(["test", "typecheck", "status", "diff"]);
-
-export class CodingAgentError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CodingAgentError";
-  }
-}
+{"action":"finish","summary":"kurze Notiz"}
+Du darfst Quell- und Textdateien anlegen, auch .ino, .cpp, .h, .py, .md, .json, .yaml und ähnliche. Pfade sind relativ zum Arbeitsordner, mit /.
+Ordner entstehen automatisch, sobald du eine Datei darin schreibst. Arduino-Skizzen gehören in einen Ordner gleichen Namens, z. B. blink_button/blink_button.ino.
+C-, C++- und .ino-Dateien beginnen mit Code oder einem Kommentar // bzw. /* */. Niemals mit einer Markdown-Zeile wie # datei.ino.
+Entprellen heißt: Flanke erkennen, mit millis etwa 40 ms warten und die LED bei jedem gültigen Tastendruck umschalten. Die LED darf nicht nur leuchten, solange der Taster gehalten wird.
+Wenn die Aufgabe ein Projekt verlangt, schreibe jede benötigte Datei mit edit. Nur erklären reicht nicht, außer die Aufgabe verlangt ausdrücklich nur eine Erklärung.
+Lies eine vorhandene Datei, bevor du sie ersetzt. edit schreibt immer den vollständigen Dateiinhalt.
+Prüfe nur, wenn ein passendes Werkzeug existiert: package.json mit Testskript, oder arduino-cli für .ino. Ohne package.json kein pnpm test.
+Wenn eine Prüfung fehlschlägt, lies die Ausgabe, korrigiere die Datei und prüfe erneut. Beende nicht, solange die letzte Prüfung fehlgeschlagen ist.
+Wenn kein Git-Repository vorliegt, rufe git status / git diff nicht erneut auf.
+Installationen und Builds außer arduino-cli compile laufen nicht in diesem Durchlauf. Ein Commit ist nur erlaubt, wenn der Verlauf Commits freigibt und die letzte Prüfung erfolgreich war.
+Wiederhole niemals denselben fehlgeschlagenen Befehl.
+finish ist verboten, solange die geforderten Dateien nicht mit edit auf der Festplatte liegen. Behaupte niemals, ein Projekt sei erstellt, wenn du keine Datei geschrieben hast.
+Nach finish ersetzt das System deine Zusammenfassung durch die tatsächlich geschriebenen Dateien.`;
 
 export interface CodingStepRecord {
   action: string;
@@ -55,14 +62,6 @@ export interface CodingRun {
   commit: { hash: string; message: string; files: string[] } | null;
 }
 
-type CodingAction =
-  | { action: "read"; path: string }
-  | { action: "edit"; path: string; content: string }
-  | { action: "test"; script: DevScript }
-  | { action: "test"; command: string }
-  | { action: "commit"; message: string }
-  | { action: "finish"; summary: string };
-
 export function summarizeFailure(output: string): string {
   const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const error = lines.find((line) => /^(?:Error|TypeError|SyntaxError|ReferenceError|AssertionError|FAIL)\b/.test(line))
@@ -70,9 +69,25 @@ export function summarizeFailure(output: string): string {
     ?? lines.find((line) => /error|fail|exception|assert/i.test(line))
     ?? lines[0]
     ?? "Prüfung fehlgeschlagen.";
-  const frame = lines.find((line) => /[A-Za-z0-9_./\\-]+\.(?:ts|tsx|js|jsx):\d+/.test(line));
+  const frame = lines.find((line) => /[A-Za-z0-9_./\\-]+\.(?:ts|tsx|js|jsx|ino|cpp|h|py):\d+/.test(line));
   const text = frame && frame !== error ? `${error} (${frame})` : error;
   return text.replace(/[\0\r\n]/g, " ").slice(0, 400);
+}
+
+export function factualRunSummary(
+  changes: readonly CodingChange[],
+  tests: CodingRun["tests"],
+  note: string,
+): string {
+  const files = [...new Set(changes.map((change) => change.path))];
+  const fileLine = files.length
+    ? `Tatsächlich geschrieben oder geändert: ${files.join(", ")}.`
+    : "Keine Dateien geschrieben oder geändert.";
+  const testLine = tests.length
+    ? `Prüfungen: ${tests.map((entry) => `${entry.command} (${entry.exitCode ?? "—"})`).join("; ")}.`
+    : "";
+  const modelNote = note.trim() ? `Hinweis: ${note.trim().slice(0, 400)}` : "";
+  return [fileLine, testLine, modelNote].filter(Boolean).join(" ");
 }
 
 export async function runCodingAgent(input: {
@@ -87,7 +102,6 @@ export async function runCodingAgent(input: {
 }): Promise<CodingRun> {
   const task = input.task.trim();
   if (!task || task.length > 4000 || task.includes("\0")) throw new CodingAgentError("Ungültige Aufgabe.");
-  const files = await scanWorkspace(input.root, "", input.dataDir);
   const steps: CodingStepRecord[] = [];
   const changes: CodingChange[] = [];
   const tests: CodingRun["tests"] = [];
@@ -99,7 +113,7 @@ export async function runCodingAgent(input: {
   let failures = 0;
   let corrections = 0;
   let commit: CodingRun["commit"] = null;
-  const maxSteps = input.maxSteps ?? 12;
+  const maxSteps = input.maxSteps ?? 16;
   const runCommand = input.runCommand ?? runWorkspaceCommand;
   const commitChanges = input.commitChanges ?? commitGitWorkspace;
   const permission = input.allowCommit ? "freigegeben" : "nicht freigegeben";
@@ -107,9 +121,20 @@ export async function runCodingAgent(input: {
   let sawNoGit = false;
 
   for (let step = 0; step < maxSteps && !finished; step++) {
-    const user = `Aufgabe:\n${task}\n\nCommits: ${permission}\n\nDateien:\n${files.map((file) => file.path).join("\n") || "(keine)"}\n\nBisheriger Verlauf:\n${history || "(noch keiner)"}`;
+    const tree = await scanProjectTree(input.root, input.dataDir);
+    const files = await scanWorkspace(input.root, "", input.dataDir);
+    const listing = formatProjectTree(tree.nodes) || files.map((file) => file.path).join("\n") || "(keine)";
+    const pending = await missingRequiredFiles(input.root, task, changes, input.dataDir);
+    const user = [
+      `Aufgabe:\n${task}`,
+      `Commits: ${permission}`,
+      pending.length ? `PFLICHT: Diese Dateien fehlen noch auf der Festplatte: ${pending.join(", ")}. Die nächste Antwort muss edit für die erste fehlende Datei sein, mit vollständigem Inhalt. finish ist verboten.` : "",
+      `Projektbaum:\n${listing}`,
+      `Dateien:\n${files.map((file) => file.path).join("\n") || "(keine)"}`,
+      `Bisheriger Verlauf:\n${history || "(noch keiner)"}`,
+    ].filter(Boolean).join("\n\n");
     let action: CodingAction;
-    try { action = parseAction(await input.complete(SYSTEM, user)); }
+    try { action = parseCodingAction(await input.complete(SYSTEM, user)); }
     catch (error) {
       const message = error instanceof Error ? error.message : "Ungültige Aktion.";
       history = clip(`${history}\nFehler: ${message}\n`);
@@ -117,31 +142,63 @@ export async function runCodingAgent(input: {
       continue;
     }
     if (action.action === "finish") {
+      const missing = await missingRequiredFiles(input.root, task, changes, input.dataDir);
+      if (missing.length) {
+        history = clip(`${history}\nEs fehlen noch Dateien auf der Festplatte: ${missing.join(", ")}. Schreibe sie jetzt mit edit. finish ist erst danach erlaubt.\n`);
+        steps.push({ action: "finish", detail: `Dateien fehlen: ${missing.join(", ")}`, ok: false });
+        continue;
+      }
+      const debounceGap = await missingDebounce(input.root, task, input.dataDir);
+      if (debounceGap) {
+        history = clip(`${history}\nDie Skizze ${debounceGap} entprellt nicht mit millis(). Lies die Datei und schreibe sie neu: Flanke erkennen, etwa 40 ms warten, LED umschalten. delay() allein reicht nicht. finish ist erst danach erlaubt.\n`);
+        steps.push({ action: "finish", detail: `Entprellen fehlt: ${debounceGap}`, ok: false });
+        continue;
+      }
+      const firmware = await verifyFirmwareSketches(input.root, input.dataDir, runCommand, Boolean(input.runCommand), tests, steps);
+      if (firmware === "failed") {
+        failedTest = true;
+        history = clip(`${history}\nDie Arduino-Prüfung ist fehlgeschlagen: ${summarizeFailure(tests[tests.length - 1]?.output ?? "")}\n${tests[tests.length - 1]?.output ?? ""}\nKorrigiere die Skizze und beende erst danach.\n`);
+        continue;
+      }
+      if (firmware === "ok") failedTest = false;
       if (failedTest) {
         history = clip(`${history}\nDie letzte Prüfung ist fehlgeschlagen. Analysiere die Ausgabe, korrigiere die Ursache und prüfe erneut.\n`);
         steps.push({ action: "correct", detail: summarizeFailure(tests[tests.length - 1]?.output ?? ""), ok: false });
         continue;
       }
-      summary = action.summary;
+      summary = factualRunSummary(changes, tests, action.summary);
       finished = true;
-      steps.push({ action: "finish", detail: action.summary, ok: true });
+      steps.push({ action: "finish", detail: summary, ok: true });
       break;
     }
     try {
-      if (action.action === "read") {
-        const text = await readCodeFile(input.root, action.path, input.dataDir);
-        const shown = text.length > 12_000 ? `${text.slice(0, 12_000)}\n…[gekürzt]` : text;
-        history = clip(`${history}\nGelesen ${action.path}:\n${shown}\n`);
-        steps.push({ action: "read", detail: action.path, ok: true });
+      if (action.action === "list") {
+        const names = await listCodeDirectory(input.root, action.path, input.dataDir);
+        const label = action.path.trim() || ".";
+        history = clip(`${history}\nOrdner ${label}:\n${names.join("\n") || "(leer)"}\n`);
+        steps.push({ action: "list", detail: label, ok: true });
+      } else if (action.action === "read") {
+        const kind = await codePathKind(input.root, action.path, input.dataDir);
+        if (kind === "dir") {
+          const names = await listCodeDirectory(input.root, action.path, input.dataDir);
+          history = clip(`${history}\nOrdner ${action.path || "."}:\n${names.join("\n") || "(leer)"}\n`);
+          steps.push({ action: "list", detail: action.path || ".", ok: true });
+        } else {
+          const text = await readCodeFile(input.root, action.path, input.dataDir);
+          const shown = text.length > 12_000 ? `${text.slice(0, 12_000)}\n…[gekürzt]` : text;
+          history = clip(`${history}\nGelesen ${action.path}:\n${shown}\n`);
+          steps.push({ action: "read", detail: action.path, ok: true });
+        }
       } else if (action.action === "edit") {
         const count = edits.get(action.path) ?? 0;
-        if (count >= 3) throw new CodingAgentError("Diese Datei wurde bereits mehrfach geändert.");
-        const written = await writeCodeFile(input.root, action.path, action.content, input.dataDir);
+        if (count >= 8) throw new CodingAgentError("Diese Datei wurde bereits mehrfach geändert.");
+        const content = prepareWritableSource(action.path, action.content);
+        const written = await writeCodeFile(input.root, action.path, content, input.dataDir);
         edits.set(action.path, count + 1);
-        const change = describeEdit(action.path, written.previous, action.content);
+        const change = describeEdit(action.path, written.previous, content);
         changes.push(change);
         if (failedTest) corrections += 1;
-        history = clip(`${history}\nGeändert ${action.path}: +${change.added} -${change.removed}\n`);
+        history = clip(`${history}\nGeändert ${action.path}: +${change.added} -${change.removed} (${written.bytes} Bytes auf der Festplatte)\n`);
         steps.push({ action: "edit", detail: action.path, ok: true });
       } else if (action.action === "commit") {
         if (!input.allowCommit) throw new CodingAgentError("Commits sind für diesen Durchlauf nicht freigegeben.");
@@ -156,7 +213,7 @@ export async function runCodingAgent(input: {
         steps.push({ action: "commit", detail: `${committed.hash} ${committed.message}`, ok: true });
       } else {
         if (tests.length >= 6) {
-          summary = "Es wurden bereits genug Prüfungen ausgeführt.";
+          summary = factualRunSummary(changes, tests, "Es wurden bereits genug Prüfungen ausgeführt.");
           finished = true;
           break;
         }
@@ -183,7 +240,7 @@ export async function runCodingAgent(input: {
           sawNoGit = true;
           loopGuard.noteFailure(classified.command, NO_GIT_REPO_MESSAGE);
           tests.push(publicTest(result));
-          history = clip(`${history}\n${NO_GIT_REPO_MESSAGE}\nHinweis: git status nicht erneut aufrufen; lies README.md, package.json und src/.\n`);
+          history = clip(`${history}\n${NO_GIT_REPO_MESSAGE}\nHinweis: git status nicht erneut aufrufen; lies README.md und den Projektbaum.\n`);
           steps.push({ action: "test", detail: NO_GIT_REPO_MESSAGE, ok: true });
           failedTest = false;
           continue;
@@ -198,13 +255,21 @@ export async function runCodingAgent(input: {
           ok: !failed,
         });
         if (failed) {
-          loopGuard.noteFailure(classified.command, summarizeFailure(result.output));
-          failures += 1;
-          failedTest = true;
-          if (failures >= 3) {
-            summary = `Die Prüfung schlägt weiterhin fehl: ${summarizeFailure(result.output)}`;
-            finished = true;
-            break;
+          const nodeWithoutProject = (classified.argv[0] === "pnpm" || classified.argv[0] === "npm")
+            && !(await hasPackageJson(input.root))
+            && /package\.json|ENOENT|no such file|nicht gefunden/i.test(result.output);
+          if (nodeWithoutProject) {
+            history = clip(`${history}\nKein package.json. Node-Prüfung gilt hier nicht. Lies die Dateien und beende mit finish.\n`);
+            failedTest = false;
+          } else {
+            loopGuard.noteFailure(classified.command, summarizeFailure(result.output));
+            failures += 1;
+            failedTest = true;
+            if (failures >= 3) {
+              summary = factualRunSummary(changes, tests, `Die Prüfung schlägt weiterhin fehl: ${summarizeFailure(result.output)}`);
+              finished = true;
+              break;
+            }
           }
         } else {
           failedTest = false;
@@ -218,8 +283,8 @@ export async function runCodingAgent(input: {
   }
   if (!finished) {
     summary = failedTest
-      ? `Das Schrittlimit ist erreicht. Die letzte Prüfung ist fehlgeschlagen: ${summarizeFailure(tests[tests.length - 1]?.output ?? "")}`
-      : "Der Agent hat das Schrittlimit erreicht, ohne abzuschließen.";
+      ? factualRunSummary(changes, tests, `Das Schrittlimit ist erreicht. Die letzte Prüfung ist fehlgeschlagen: ${summarizeFailure(tests[tests.length - 1]?.output ?? "")}`)
+      : factualRunSummary(changes, tests, "Der Agent hat das Schrittlimit erreicht, ohne abzuschließen.");
   }
   return { summary, finished, steps, changes, tests, corrections, commit };
 }
@@ -248,25 +313,127 @@ function publicTest(result: CommandResult): CodingRun["tests"][number] {
   return { command: result.command, exitCode: result.exitCode, output: result.output, timedOut: result.timedOut };
 }
 
-function parseAction(raw: string): CodingAction {
-  if (typeof raw !== "string" || !raw.trim() || raw.length > 1_200_000) throw new CodingAgentError("Die Modellantwort ist ungültig.");
-  let text = raw.trim();
-  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenced?.[1]) text = fenced[1].trim();
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); }
-  catch { throw new CodingAgentError("Die Modellantwort ist kein JSON."); }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new CodingAgentError("Die Modellantwort ist kein Objekt.");
-  const body = parsed as Record<string, unknown>;
-  if (body.action === "read" && typeof body.path === "string") return { action: "read", path: body.path };
-  if (body.action === "edit" && typeof body.path === "string" && typeof body.content === "string") return { action: "edit", path: body.path, content: body.content };
-  if (body.action === "test" && typeof body.script === "string" && SCRIPTS.has(body.script as DevScript)) return { action: "test", script: body.script as DevScript };
-  if (body.action === "test" && typeof body.command === "string" && body.command.trim() && body.command.length <= 240) return { action: "test", command: body.command.trim() };
-  if (body.action === "commit" && typeof body.message === "string" && body.message.trim()) return { action: "commit", message: body.message.trim() };
-  if (body.action === "finish" && typeof body.summary === "string" && body.summary.trim()) return { action: "finish", summary: body.summary.trim().slice(0, 2000) };
-  throw new CodingAgentError("Unbekannte Aktion.");
+function requestedFileNames(task: string): string[] {
+  const names = new Set<string>();
+  for (const match of task.matchAll(/\b[\w.-]+\.(?:ino|cpp|h|hpp|c|py|md|json|ya?ml|ts|tsx|js|txt)\b/gi)) {
+    names.add(match[0]!);
+  }
+  return [...names];
+}
+
+function taskAsksToCreate(task: string): boolean {
+  return /\b(erstell\w*|anleg\w*|create|schreib\w*|write|implement\w*)\b/i.test(task);
+}
+
+async function missingRequiredFiles(root: string, task: string, changes: readonly CodingChange[], dataDir?: string): Promise<string[]> {
+  const written = new Set(changes.map((change) => change.path.split("/").pop() ?? change.path));
+  const missing: string[] = [];
+  for (const name of requestedFileNames(task)) {
+    if (written.has(name)) continue;
+    const hits = await findNamedFile(root, name, dataDir);
+    if (!hits) missing.push(name);
+  }
+  if (!missing.length && taskAsksToCreate(task) && changes.length === 0 && requestedFileNames(task).length === 0) {
+    missing.push("(mindestens eine neue Datei)");
+  }
+  return missing;
+}
+
+async function missingDebounce(root: string, task: string, dataDir?: string): Promise<string | null> {
+  if (!/entprell|debounc/i.test(task)) return null;
+  const files = await scanWorkspace(root, "", dataDir).catch(() => []);
+  for (const file of files) {
+    if (!file.path.toLowerCase().endsWith(".ino")) continue;
+    const text = await readCodeFile(root, file.path, dataDir).catch(() => "");
+    if (!/\bmillis\s*\(/.test(text)) return file.path;
+  }
+  return null;
+}
+
+async function findNamedFile(root: string, name: string, dataDir?: string): Promise<boolean> {
+  const files = await scanWorkspace(root, "", dataDir).catch(() => []);
+  return files.some((file) => file.path === name || file.path.endsWith(`/${name}`));
+}
+
+function isFirmwareSource(filePath: string): boolean {
+  return /\.(?:ino|cpp|cxx|cc|c|h|hpp|hh|hxx)$/i.test(filePath);
+}
+
+function isMarkdownHeading(line: string): boolean {
+  return /^#\s+/.test(line) && !/^#\s*(?:include|define|ifdef|ifndef|endif|pragma|if|else|elif|undef|error)\b/.test(line);
+}
+
+function prepareWritableSource(filePath: string, content: string): string {
+  if (!isFirmwareSource(filePath)) return content;
+  const lines = content.split(/\r?\n/);
+  let index = 0;
+  while (index < lines.length && !lines[index]!.trim()) index += 1;
+  if (index < lines.length && isMarkdownHeading(lines[index]!.trim())) lines.splice(index, 1);
+  const cleaned = lines.join("\n").replace(/^\n+/, "");
+  assertWritableSource(filePath, cleaned);
+  return cleaned;
+}
+
+function assertWritableSource(filePath: string, content: string): void {
+  if (!isFirmwareSource(filePath)) return;
+  const first = content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  if (!first) throw new CodingAgentError("Die Quelldatei ist leer. Schreibe gültigen Code.");
+  if (isMarkdownHeading(first)) {
+    throw new CodingAgentError("Die Datei beginnt mit einer Markdown-Überschrift. Schreibe gültigen Quellcode, Kommentare nur mit // oder /* */.");
+  }
+}
+
+async function verifyFirmwareSketches(
+  root: string,
+  dataDir: string | undefined,
+  runCommand: typeof runWorkspaceCommand,
+  injectedRunner: boolean,
+  tests: CodingRun["tests"],
+  steps: CodingStepRecord[],
+): Promise<"skipped" | "ok" | "failed"> {
+  const files = await scanWorkspace(root, "", dataDir).catch(() => []);
+  const sketches = files.filter((file) => file.path.toLowerCase().endsWith(".ino"));
+  if (!sketches.length) return "skipped";
+  if (!injectedRunner && !resolveWorkspaceBin("arduino-cli")) return "skipped";
+  const folders = [...new Set(sketches.map((file) => {
+    const slash = file.path.lastIndexOf("/");
+    return slash === -1 ? "." : file.path.slice(0, slash);
+  }))];
+  for (const folder of folders) {
+    if (!/^(?:\.|[A-Za-z0-9._-]{1,64}(?:\/[A-Za-z0-9._-]{1,64}){0,4})$/.test(folder)) {
+      steps.push({ action: "test", detail: `Skizzenordner nicht prüfbar: ${folder}`, ok: false });
+      return "failed";
+    }
+    const argv = ["arduino-cli", "compile", "--fqbn", "arduino:avr:uno", folder];
+    try {
+      const result = await runCommand(root, argv, { dataDir });
+      tests.push(publicTest(result));
+      const failed = result.exitCode !== 0 || result.timedOut;
+      steps.push({
+        action: "test",
+        detail: failed ? `${result.command} (${result.exitCode}) ${summarizeFailure(result.output)}` : `${result.command} (${result.exitCode})`,
+        ok: !failed,
+      });
+      if (failed) return "failed";
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Arduino-Prüfung fehlgeschlagen.";
+      steps.push({ action: "test", detail: message, ok: false });
+      tests.push({ command: argv.join(" "), exitCode: 1, output: message, timedOut: false });
+      return "failed";
+    }
+  }
+  return "ok";
+}
+
+async function hasPackageJson(root: string): Promise<boolean> {
+  try {
+    const listed = await fs.lstat(path.join(root, "package.json"));
+    return listed.isFile() && !listed.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 function clip(value: string): string {
-  return value.length > 24_000 ? value.slice(value.length - 24_000) : value;
+  return value.length > 8_000 ? value.slice(value.length - 8_000) : value;
 }

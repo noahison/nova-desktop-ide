@@ -9,7 +9,7 @@ import { badRequest } from "../../infrastructure/http/http-error.js";
 import { describeProviderError, problemBody } from "../../infrastructure/llm/provider-errors.js";
 import { suggestSkills } from "../../skills/suggestions.js";
 import { reply, type Route } from "../router.js";
-import { completeText, type DesktopServices } from "../services.js";
+import { CODING_COMPLETE_OPTIONS, completeText, type DesktopServices } from "../services.js";
 
 const PROVIDER_BUSY = "Eine Anfrage läuft bereits.";
 const MESSAGE_SYSTEM = "Schreibe genau eine Git-Commit-Nachricht im Conventional-Commit-Stil. Keine Anführungszeichen, kein Markdown, keine Erklärung. Höchstens 72 Zeichen.";
@@ -265,7 +265,7 @@ export function codeRoutes(s: DesktopServices): Route[] {
             const draft = draftCommitMessage(snapshot.files);
             if (!draft) throw new CodingGitError("Keine Änderungen zum Committen.");
             try {
-              const complete = s.options.codeCompleter ?? (async (system: string, user: string) => completeText(await s.session().open(), system, user));
+              const complete = s.options.codeCompleter ?? (async (system: string, user: string) => completeText(await s.session().open(), system, user, CODING_COMPLETE_OPTIONS));
               const listed = snapshot.files.map((file) => `${file.status} ${file.path}`).join("\n");
               const raw = await complete(MESSAGE_SYSTEM, `Branch: ${snapshot.branch}\nDateien:\n${listed}`);
               const line = raw.trim().split(/\r?\n/).map((item) => item.trim()).find(Boolean) ?? "";
@@ -315,7 +315,7 @@ export function codeRoutes(s: DesktopServices): Route[] {
               dataDir: s.data.dir,
               allowCommit,
               runCommand: s.options.runCommand,
-              complete: s.options.codeCompleter ?? (async (system, user) => completeText(await session.open(), system, user)),
+              complete: s.options.codeCompleter ?? (async (system, user) => completeText(await session.open(), system, user, CODING_COMPLETE_OPTIONS)),
             });
             s.data.log(result.finished ? "Code-Agent: Aufgabe abgeschlossen." : "Code-Agent: Schrittlimit erreicht.");
             return result;

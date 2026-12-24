@@ -143,7 +143,8 @@ describe("coding agent loop", () => {
       runCommand: async (_workspace, argv) => ({ command: argv.join(" "), exitCode: 0, stdout: "ok", stderr: "", output: "ok", timedOut: false }),
     });
     expect(result.finished).toBe(true);
-    expect(result.summary).toBe("Lade-Spinner ergänzt.");
+    expect(result.summary).toContain("Widget.tsx");
+    expect(result.summary).toContain("Lade-Spinner ergänzt.");
     expect(result.changes[0]).toMatchObject({ path: "Widget.tsx" });
     expect(result.changes[0]?.preview).toContain("loading");
     expect(result.tests[0]).toMatchObject({ command: "pnpm run typecheck", exitCode: 0 });
@@ -196,7 +197,8 @@ describe("coding agent loop", () => {
       },
     });
     expect(result.finished).toBe(true);
-    expect(result.summary).toBe("korrigiert");
+    expect(result.summary).toContain("Widget.tsx");
+    expect(result.summary).toContain("korrigiert");
     expect(result.corrections).toBe(1);
     expect(result.tests.map((entry) => entry.exitCode)).toEqual([1, 0]);
     expect(result.steps.some((step) => step.action === "correct" && step.detail.includes("Error: boom"))).toBe(true);
@@ -219,7 +221,8 @@ describe("coding agent loop", () => {
         : JSON.stringify({ action: "test", command: "pnpm add left-pad" }),
       runCommand,
     });
-    expect(blocked.summary).toBe("nicht installiert");
+    expect(blocked.summary).toContain("nicht installiert");
+    expect(blocked.summary).toContain("Keine Dateien geschrieben");
     expect(runCommand).not.toHaveBeenCalled();
 
     let phase = 0;
@@ -238,6 +241,7 @@ describe("coding agent loop", () => {
       runCommand,
       commitChanges,
     });
+    expect(committed.summary).toContain("Widget.tsx");
     expect(committed.commit).toMatchObject({ hash: "abc1234", files: ["Widget.tsx"] });
     expect(commitChanges).toHaveBeenCalledTimes(1);
     expect(runCommand).toHaveBeenCalledWith(root, ["pnpm", "run", "test:unit"], { dataDir });
@@ -258,7 +262,8 @@ describe("coding agent loop", () => {
       runCommand,
       commitChanges,
     });
-    expect(refused.summary).toBe("ohne commit");
+    expect(refused.summary).toContain("ohne commit");
+    expect(refused.summary).toContain("Widget.tsx");
     expect(refused.commit).toBeNull();
     expect(commitChanges).not.toHaveBeenCalled();
   });
@@ -303,7 +308,9 @@ describe("code agent API", () => {
     const response = await request("/code/run", "POST", { task: "Füge einen Lade-Spinner ein", confirmed: true });
     expect(response.status).toBe(200);
     const body = await response.json() as { summary: string; finished: boolean; changes: { path: string }[]; tests: { command: string }[] };
-    expect(body).toMatchObject({ summary: "Spinner eingefügt.", finished: true });
+    expect(body.finished).toBe(true);
+    expect(body.summary).toContain("Spinner eingefügt.");
+    expect(body.summary).toContain("Widget.tsx");
     expect(body.changes[0]?.path).toBe("Widget.tsx");
     expect(body.tests[0]?.command).toBe("pnpm test");
     expect(fs.readFileSync(path.join(root, "Widget.tsx"), "utf8")).toContain("loading");

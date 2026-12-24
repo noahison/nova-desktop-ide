@@ -65,6 +65,7 @@ export default function CodeAgent() {
   const [draft, setDraft] = useState("");
   const [root, setRoot] = useState("");
   const [nodes, setNodes] = useState<TreeNode[]>([]);
+  const [fileFilter, setFileFilter] = useState("");
   const [context, setContext] = useState<ContextView>({ paths: [], tokens: 0, budget: 6000, omitted: [] });
   const [activePath, setActivePath] = useState("");
   const [editor, setEditor] = useState("");
@@ -384,6 +385,9 @@ export default function CodeAgent() {
             {!root && <p className="mt-2 text-[13px] text-ink-body">{t("code.noRoot")}</p>}
           </form>
           <div className="px-3 py-2 text-[13px] font-medium text-ink">{t("code.files")}</div>
+          <label className="block px-3 pb-2 text-[12px] text-ink-3">{t("code.filter")}
+            <input className="mt-1 w-full border border-line bg-page px-2 py-1 font-mono text-[12px] text-ink outline-none" data-testid="code-file-filter" value={fileFilter} onChange={(event) => setFileFilter(event.target.value)} />
+          </label>
           {index && index.state !== "idle" && (
             <p role="status" data-testid="workspace-index-status" className="px-3 pb-2 text-[12px] text-ink-3">
               {index.state === "indexing" ? t("code.indexing") : index.state === "error" ? t("code.indexFailed") : t("code.indexed", { count: index.files })}
@@ -391,7 +395,7 @@ export default function CodeAgent() {
           )}
           <p className="px-3 pb-2 text-[13px] leading-5 text-ink-body" data-testid="code-context-meter">{t("code.contextTokens", { tokens: context.tokens, budget: context.budget })}{context.omitted.length ? ` · ${t("code.contextOmitted", { count: context.omitted.length })}` : ""}</p>
           {root && <GitPanel git={git} message={commitMessage} busy={busy} onMessage={setCommitMessage} onSuggest={() => void suggestCommit()} onCommit={(event) => void commitChanges(event)} onRefresh={() => void refreshGit()} />}
-          <ProjectExplorer nodes={nodes} activePath={activePath} context={context.paths} changes={Object.fromEntries(git.files.map((file) => [file.path, file.status]))} onOpen={(filePath) => void openFile(filePath)} onToggle={(filePath, checked) => void toggleContext(filePath, checked)} />
+          <ProjectExplorer nodes={nodes} activePath={activePath} context={context.paths} changes={Object.fromEntries(git.files.map((file) => [file.path, file.status]))} query={fileFilter} onOpen={(filePath) => void openFile(filePath)} onToggle={(filePath, checked) => void toggleContext(filePath, checked)} />
           {!nodes.length && <p className="px-3 pb-3 text-[13px] text-ink-body">{t("code.noFiles")}</p>}
           <form onSubmit={(event) => void createFile(event)} className="border-t border-line px-3 py-3">
             <label className="block text-[13px] text-ink-body">{t("code.newFile")}

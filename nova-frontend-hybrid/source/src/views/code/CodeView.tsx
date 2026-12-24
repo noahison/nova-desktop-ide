@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { FileTree } from '@/components/code/FileTree'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { InfoPopover } from '@/components/ui/InfoPopover'
@@ -11,17 +12,6 @@ import { useAppStore } from '@/stores/app-store'
 import type { CodingRun, FileNode, GitSnapshot } from '@/types/nova'
 
 type CodeTab = 'files' | 'task' | 'git' | 'terminal'
-
-function flattenFiles(nodes: FileNode[], query: string): FileNode[] {
-  const out: FileNode[] = []
-  for (const node of nodes) {
-    if (node.type === 'directory' && node.children) out.push(...flattenFiles(node.children, query))
-    else if (!query || node.name.toLowerCase().includes(query.toLowerCase()) || node.path.toLowerCase().includes(query.toLowerCase())) {
-      out.push(node)
-    }
-  }
-  return out
-}
 
 export function CodeView() {
   const { t } = useTranslation()
@@ -45,8 +35,6 @@ export function CodeView() {
   const [terminalOut, setTerminalOut] = useState('')
   const [pendingRisk, setPendingRisk] = useState<'build' | 'install' | null>(null)
   const [error, setError] = useState<string | null>(null)
-
-  const files = useMemo(() => flattenFiles(tree, filter), [filter, tree])
 
   async function refreshTreeForRoot(root: string | null) {
     if (!root) {
@@ -297,20 +285,7 @@ export function CodeView() {
                   <Button onClick={() => void createFile()}>{t('code.newFile')}</Button>
                 </div>
               </div>
-              <div className="flex-1 overflow-auto p-2 font-mono text-xs">
-                {files.map((file) => (
-                  <button
-                    key={file.path}
-                    type="button"
-                    onClick={() => void openFile(file.path)}
-                    className={`block w-full truncate rounded px-2 py-1 text-left transition duration-150 ${
-                      selectedPath === file.path ? 'bg-[var(--elevated)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--elevated)]/50'
-                    }`}
-                  >
-                    {file.path}
-                  </button>
-                ))}
-              </div>
+              <FileTree nodes={tree} query={filter} selectedPath={selectedPath} onOpen={(path) => void openFile(path)} />
             </aside>
             <div className="flex min-h-0 min-w-0 flex-col">
               {openTabs.length > 0 ? (
@@ -360,6 +335,19 @@ export function CodeView() {
                 </Button>
               </div>
             </div>
+            <div className="flex min-h-0 flex-col gap-3">
+            <div className="min-h-[12rem] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--panel)]">
+              <div className="border-b border-[var(--border)] px-3 py-2 text-sm font-medium">{t('code.tabs.files')}</div>
+              <div className="border-b border-[var(--border)] p-2">
+                <input
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder={t('code.filter')}
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--elevated)] px-2 py-1.5 text-sm outline-none"
+                />
+              </div>
+              <FileTree nodes={tree} query={filter} selectedPath={selectedPath} onOpen={(path) => void openFile(path)} />
+            </div>
             <div className="rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3">
               <div className="mb-2 text-sm font-medium">{t('code.trace')}</div>
               <div className="space-y-2 overflow-auto font-mono text-xs text-[var(--muted)]">
@@ -371,6 +359,7 @@ export function CodeView() {
                 )) ?? '—'}
                 {runResult?.summary ? <div className="pt-2 text-[var(--fg)]">{runResult.summary}</div> : null}
               </div>
+            </div>
             </div>
           </div>
         ) : null}
@@ -399,7 +388,7 @@ export function CodeView() {
                         onClick={() => void showDiff(file.path)}
                         className="flex w-full items-center justify-between border-b border-[var(--border)] px-3 py-2 font-mono text-xs last:border-b-0 transition duration-150 hover:bg-[var(--elevated)]/40"
                       >
-                        <span>{file.path}</span>
+                        <span className="min-w-0 truncate" title={file.path}>{file.path}</span>
                         <span className="text-[var(--muted)]">{file.status}</span>
                       </button>
                     ))

@@ -448,6 +448,7 @@
       "knowledge": "Knowledge / RAG",
       "policies": "Policies",
       "filter": "Filter files",
+      "collapseAll": "Collapse all",
       "searchLabel": "Global search",
       "searchPlaceholder": "Files, documents, memory …",
       "searchPrompt": "Type a term. Search looks through paths and knowledge, not the file tree.",

@@ -17,8 +17,10 @@ describe("project explorer", () => {
     const onOpen = vi.fn();
     const onToggle = vi.fn();
     render(<ProjectExplorer nodes={nodes} activePath="" context={[]} changes={{ "src/Widget.tsx": "M" }} onOpen={onOpen} onToggle={onToggle} />);
-    expect(screen.getByText("src")).toBeTruthy();
-    fireEvent.click(screen.getByText("Widget.tsx"));
+    expect(screen.getByRole("button", { name: /src/ })).toBeTruthy();
+    expect(screen.queryByText(/Widget\.tsx/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /src/ }));
+    fireEvent.click(screen.getByText(/Widget\.tsx/));
     expect(onOpen).toHaveBeenCalledWith("src/Widget.tsx");
     fireEvent.click(screen.getByTestId("code-context-src/Widget.tsx"));
     expect(onToggle).toHaveBeenCalledWith("src/Widget.tsx", true);

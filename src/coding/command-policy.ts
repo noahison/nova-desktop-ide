@@ -19,6 +19,8 @@ const BUILD_SCRIPT = /^(?:[A-Za-z0-9_-]+:)*(?:build|compile|bundle)(?:[:_-][A-Za
 const PACKAGE = /^(?:@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]{1,64}(?:@[A-Za-z0-9._+-]{1,32})?$/;
 const INSTALL_FLAGS = new Set(["--frozen-lockfile", "--ignore-scripts", "--offline", "--prefer-offline"]);
 const MAX_COMMAND = 240;
+const FQBN = /^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$/;
+const SKETCH_DIR = /^(?:\.|[A-Za-z0-9._-]{1,64}(?:\/[A-Za-z0-9._-]{1,64}){0,4})$/;
 
 export class CodingCommandError extends Error {
   constructor(message: string) {
@@ -74,7 +76,18 @@ function classifyArgv(argv: string[], scripts: ReadonlySet<string>): ClassifiedC
   if ((bin === "pnpm" || bin === "npm") && first === "test" && argv.length === 2) return done("test");
   if ((bin === "pnpm" || bin === "npm") && first === "run" && argv.length === 3 && second) return classifyScript(argv, second, scripts);
   if (isInstall(argv)) return done("install");
+  if (isArduinoCompile(argv)) return done("test");
   return null;
+}
+
+/** Compile-only check for a sketch folder. No upload, no shell, no extra cores. */
+function isArduinoCompile(argv: string[]): boolean {
+  if (argv[0] !== "arduino-cli" || argv[1] !== "compile") return false;
+  if (argv.length === 2) return true;
+  if (argv.length === 3 && argv[2] !== undefined && SKETCH_DIR.test(argv[2])) return true;
+  if (argv.length === 4 && argv[2] === "--fqbn" && argv[3] !== undefined && FQBN.test(argv[3])) return true;
+  if (argv.length === 5 && argv[2] === "--fqbn" && argv[3] !== undefined && FQBN.test(argv[3]) && argv[4] !== undefined && SKETCH_DIR.test(argv[4])) return true;
+  return false;
 }
 
 function classifyScript(argv: string[], name: string, scripts: ReadonlySet<string>): ClassifiedCommand | null {

@@ -404,6 +404,8 @@
     "savedRoot": "Workspace folder saved.",
     "noRoot": "No workspace folder selected yet.",
     "files": "Source files",
+    "filter": "Filter files…",
+    "collapseAll": "Collapse all",
     "indexing": "Indexing...",
     "indexed": "Workspace indexed ({{count}} files)",
     "indexFailed": "Indexing failed.",

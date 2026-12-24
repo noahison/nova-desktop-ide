@@ -78,10 +78,28 @@ function bindRelease(provider: LocalProvider, release: () => void): LocalProvide
 }
 
 /** First text answer of a completion, or an empty string. */
-export async function completeText(provider: LocalProvider, system: string, user: string): Promise<string> {
-  const result = await provider.complete([{ role: "system", content: system }, { role: "user", content: user }], []);
-  return result.completion.choices[0]?.message.content ?? "";
+export async function completeText(
+  provider: LocalProvider,
+  system: string,
+  user: string,
+  options?: { maxOutputTokens?: number; temperature?: number },
+): Promise<string> {
+  const result = await provider.complete([{ role: "system", content: system }, { role: "user", content: user }], [], options);
+  const message = result.completion.choices[0]?.message;
+  const content = typeof message?.content === "string" ? message.content : "";
+  if (content.trim()) return content;
+  const toolCalls = message && "tool_calls" in message ? message.tool_calls : undefined;
+  if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+    const first = toolCalls[0];
+    if (first && typeof first === "object" && "function" in first && first.function && typeof first.function === "object") {
+      const fn = first.function as { name?: unknown; arguments?: unknown };
+      return JSON.stringify({ name: fn.name, arguments: fn.arguments ?? {} });
+    }
+  }
+  return content;
 }
+
+export const CODING_COMPLETE_OPTIONS = { maxOutputTokens: 4096, temperature: 0.15 } as const;
 
 /**
  * One provider interaction. Remembers the API key that was used so error

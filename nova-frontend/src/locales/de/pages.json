@@ -404,6 +404,8 @@
     "savedRoot": "Arbeitsordner gespeichert.",
     "noRoot": "Noch kein Arbeitsordner gewählt.",
     "files": "Quelldateien",
+    "filter": "Dateien filtern…",
+    "collapseAll": "Alle zuklappen",
     "indexing": "Indexierung läuft...",
     "indexed": "Workspace indexiert ({{count}} Dateien)",
     "indexFailed": "Indexierung fehlgeschlagen.",

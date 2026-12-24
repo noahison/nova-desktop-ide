@@ -182,6 +182,7 @@
     "openFolder": "Ordner öffnen",
     "sandbox": "Der Agent arbeitet nur im gewählten Ordner und respektiert node_modules, .git und .gitignore.",
     "filter": "Dateien filtern…",
+    "collapseAll": "Alle zuklappen",
     "newFile": "Neue Datei",
     "task": "Aufgabe beschreiben…",
     "allowCommit": "Commit nach bestandener Prüfung erlauben",

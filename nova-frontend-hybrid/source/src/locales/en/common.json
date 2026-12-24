@@ -182,6 +182,7 @@
     "openFolder": "Open folder",
     "sandbox": "The agent only works inside the selected folder and respects node_modules, .git, and .gitignore.",
     "filter": "Filter files…",
+    "collapseAll": "Collapse all",
     "newFile": "New file",
     "task": "Describe the task…",
     "allowCommit": "Allow commit after passing checks",

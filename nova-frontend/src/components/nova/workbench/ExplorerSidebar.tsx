@@ -12,8 +12,16 @@ import { CHORDS, formatShortcut, parseApprovals, parseLogs, parseTitles, readRoo
 const TABS: SidebarTab[] = ["explorer", "search", "git", "knowledge", "policies"];
 const wrap = "whitespace-normal break-words";
 
-function flatten(nodes: TreeNode[]): TreeNode[] {
-  return nodes.flatMap((node) => node.kind === "dir" ? [node, ...flatten(node.children)] : [node]);
+function filterExplorer(nodes: readonly TreeNode[], query: string): { nodes: TreeNode[]; expand: Set<string> } {
+  const expand = new Set<string>();
+  const visit = (node: TreeNode): TreeNode | null => {
+    const selfMatch = node.name.toLowerCase().includes(query) || node.path.toLowerCase().includes(query);
+    const children = node.children.map(visit).filter((child): child is TreeNode => Boolean(child));
+    if (!selfMatch && children.length === 0) return null;
+    if (node.kind === "dir") expand.add(node.path);
+    return { ...node, children: selfMatch && children.length === 0 ? node.children : children };
+  };
+  return { nodes: nodes.map(visit).filter((node): node is TreeNode => Boolean(node)), expand };
 }
 
 export default function ExplorerSidebar() {
@@ -25,6 +33,7 @@ export default function ExplorerSidebar() {
   const [git, setGit] = useState<GitView>(emptyGitView());
   const [indexText, setIndexText] = useState("");
   const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [docs, setDocs] = useState<TitleLine[]>([]);
   const [memory, setMemory] = useState<TitleLine[]>([]);
   const [rag, setRag] = useState(false);
@@ -93,9 +102,8 @@ export default function ExplorerSidebar() {
   }
 
   const query = filter.trim().toLowerCase();
-  const visible = query
-    ? flatten(nodes).filter((node) => node.kind === "file" && (node.path.toLowerCase().includes(query) || node.name.toLowerCase().includes(query)))
-    : nodes;
+  const filtered = query ? filterExplorer(nodes, query) : { nodes, expand: new Set<string>() };
+  const visible = filtered.nodes;
 
   function openCode() {
     bench.setPerspective("workbench");
@@ -131,6 +139,9 @@ export default function ExplorerSidebar() {
             <label className="block shrink-0 border-b border-line px-2 py-1.5 text-[12px] text-ink-2">{t("workbench.sidebar.filter")}
               <input className="search-field mt-1 w-full border border-line bg-page px-2 py-1 font-mono text-[12px] text-ink outline-none" data-testid="explorer-filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
             </label>
+            <div className="flex shrink-0 justify-end px-2 py-1">
+              <button type="button" className="font-mono text-[11px] text-ink-3 hover:text-ink" onClick={() => setExpanded({})}>{t("workbench.sidebar.collapseAll")}</button>
+            </div>
             <div className="min-h-0 flex-1 overflow-auto pb-2" data-testid="explorer-tree">
               {root ? (
                 <p className={cn(wrap, "break-all px-2 py-1 font-mono text-[11px] leading-4 text-ink-3")} data-testid="explorer-root" title={root}>{root}</p>
@@ -139,7 +150,15 @@ export default function ExplorerSidebar() {
               )}
               {indexText ? <p className={cn(wrap, "px-2 pb-1 font-mono text-[11px] leading-4 text-ink-3")} data-testid="explorer-index">{indexText}</p> : null}
               {visible.length ? visible.map((node) => (
-                <FileButton key={node.path} node={node} depth={0} onOpen={(path) => { bench.openFileTab(path); navigate("/code"); }} />
+                <FileButton
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  expanded={expanded}
+                  forceOpen={filtered.expand}
+                  onToggle={(pathValue) => setExpanded((current) => ({ ...current, [pathValue]: !current[pathValue] }))}
+                  onOpen={(path) => { bench.openFileTab(path); navigate("/code"); }}
+                />
               )) : query ? <p className={cn(wrap, "px-2 text-[12px] leading-4 text-ink-3")}>{t("workbench.sidebar.empty")}</p> : root ? (
                 <PanelEmpty title={t("workbench.empty.filesTitle")} body={t("workbench.empty.filesBody")} action={setRootAction} />
               ) : null}
@@ -223,18 +242,31 @@ export default function ExplorerSidebar() {
   );
 }
 
-function FileButton({ node, depth, onOpen }: { node: TreeNode; depth: number; onOpen: (path: string) => void }) {
-  const pad = { paddingLeft: 8 + depth * 12 };
+function FileButton({ node, depth, expanded, forceOpen, onToggle, onOpen }: {
+  node: TreeNode;
+  depth: number;
+  expanded: Record<string, boolean>;
+  forceOpen: ReadonlySet<string>;
+  onToggle: (path: string) => void;
+  onOpen: (path: string) => void;
+}) {
+  const pad = { paddingLeft: 8 + depth * 14 };
+  const open = node.kind === "dir" && Boolean(expanded[node.path] || forceOpen.has(node.path));
   if (node.kind === "dir") {
     return (
       <div>
-        <p className="whitespace-normal break-words py-0.5 font-mono text-[12px] leading-4 text-ink-3" style={pad}>{node.name}</p>
-        {node.children.map((child) => <FileButton key={child.path} node={child} depth={depth + 1} onOpen={onOpen} />)}
+        <button type="button" className="relative block w-full truncate py-0.5 text-left font-mono text-[12px] leading-4 text-ink-3 hover:bg-raised" style={pad} title={node.path} onClick={() => onToggle(node.path)}>
+          {depth > 0 ? <span aria-hidden className="absolute bottom-0 top-0 w-px bg-line" style={{ left: 8 + (depth - 1) * 14 + 6 }} /> : null}
+          {open ? "▾" : "▸"} 📁 {node.name}
+        </button>
+        {open ? node.children.map((child) => (
+          <FileButton key={child.path} node={child} depth={depth + 1} expanded={expanded} forceOpen={forceOpen} onToggle={onToggle} onOpen={onOpen} />
+        )) : null}
       </div>
     );
   }
   return (
-    <button type="button" className="block w-full cursor-pointer whitespace-normal break-words py-0.5 text-left font-mono text-[12px] leading-4 text-ink hover:bg-raised" style={pad} title={node.path} onClick={() => onOpen(node.path)}>{node.name}</button>
+    <button type="button" className="relative block w-full cursor-pointer truncate py-0.5 text-left font-mono text-[12px] leading-4 text-ink hover:bg-raised" style={pad} title={node.path} onClick={() => onOpen(node.path)}>📄 {node.name}</button>
   );
 }
 

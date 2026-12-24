@@ -101,7 +101,7 @@ export async function readProjectScripts(root: string): Promise<Set<string>> {
 }
 
 export function resolveWorkspaceBin(name: string): string | null {
-  if (!/^(?:pnpm|npm|git)$/.test(name)) return null;
+  if (!/^(?:pnpm|npm|git|arduino-cli)$/.test(name)) return null;
   const pathEnv = process.env.PATH || process.env.Path || "";
   const extensions = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
   for (const dir of pathEnv.split(path.delimiter)) {

@@ -448,6 +448,7 @@
       "knowledge": "Knowledge / RAG",
       "policies": "Policies",
       "filter": "Dateien filtern",
+      "collapseAll": "Alle zuklappen",
       "searchLabel": "Globale Suche",
       "searchPlaceholder": "Dateien, Dokumente, Gedächtnis …",
       "searchPrompt": "Begriff eingeben. Die Suche durchsucht Pfade und Knowledge, nicht den Dateibaum.",

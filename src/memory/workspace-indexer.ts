@@ -9,7 +9,10 @@ import { WorkspaceIndexRepository, type WorkspaceChunkDraft } from "../infrastru
 import { chunkSource } from "./workspace-chunker.js";
 import type Database from "better-sqlite3";
 
-const INDEX_EXT = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".md", ".json", ".txt"]);
+const INDEX_EXT = new Set([
+  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".md", ".json", ".txt",
+  ".ino", ".cpp", ".cxx", ".cc", ".c", ".h", ".hpp", ".py", ".yml", ".yaml", ".css", ".html",
+]);
 const MAX_INDEX_FILES = 2_000;
 const MAX_DEPTH = 12;
 

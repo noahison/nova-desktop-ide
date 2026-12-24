@@ -4,11 +4,30 @@ import { gitignoreMatches, parseGitignore, type IgnoreScope } from "./gitignore.
 import { executeLocalFilesystemTool, MAX_WORKSPACE_FILE_BYTES } from "../local-filesystem.js";
 
 export const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "desktop-dist", "release", "coverage", ".automaton", "build", ".ssh", ".gnupg"]);
-const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".md", ".css", ".html", ".yml", ".yaml"]);
+/** Text project files the explorer and coding agent may list, read, and write. */
+export const CODE_EXT = new Set([
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".md", ".css", ".html", ".yml", ".yaml",
+  ".ino", ".cpp", ".cxx", ".cc", ".c", ".h", ".hpp", ".hh", ".hxx",
+  ".py", ".pyi", ".pyw", ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".cs", ".rb", ".php",
+  ".toml", ".ini", ".cfg", ".txt", ".xml", ".svg", ".sh", ".bash", ".zsh",
+  ".vue", ".svelte", ".scss", ".less", ".sql", ".cmake", ".gradle", ".properties",
+]);
+const BARE_SOURCE_NAMES = new Set(["makefile", "dockerfile", "license", "readme", "gemfile", "rakefile", "procfile", "cmakelists.txt"]);
 export const LOCKFILES = new Set(["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json"]);
 export const SECRET_NAME = /^(?:\.env(?:\..*)?|wallet\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|p12))$/i;
 const MAX_FILES = 300;
 const MAX_DEPTH = 6;
+
+export function isAllowedSourceName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (BARE_SOURCE_NAMES.has(lower) || lower === "cmakelists.txt") return true;
+  const extension = lower.includes(".") ? lower.slice(lower.lastIndexOf(".")) : "";
+  return CODE_EXT.has(extension);
+}
+
+function compareNames(left: string, right: string): number {
+  return left.localeCompare(right, undefined, { sensitivity: "accent" });
+}
 
 export class CodingWorkspaceError extends Error {
   constructor(message: string, readonly code: "invalid" | "denied" | "missing" | "failed" = "failed") {
@@ -57,8 +76,50 @@ export async function scanWorkspace(root: string, query = "", protectedDir?: str
   const found: ScanEntry[] = [];
   const scopes: IgnoreScope[] = [];
   await walk(realRoot, realRoot, 0, needle, found, scopes);
-  found.sort((a, b) => a.path.localeCompare(b.path));
+  found.sort((a, b) => compareNames(a.path, b.path));
   return found;
+}
+
+export async function listCodeDirectory(root: string, relative = "", protectedDir?: string): Promise<string[]> {
+  const realRoot = await openWorkspace(root, protectedDir);
+  const safe = relative.trim() ? assertDirectoryPath(relative) : "";
+  const target = safe ? path.join(realRoot, ...safe.split("/")) : realRoot;
+  if (!(await staysInside(realRoot, target))) throw new CodingWorkspaceError("Pfad darf den Arbeitsordner nicht verlassen.", "denied");
+  let listed;
+  try { listed = await fs.lstat(target); }
+  catch { throw new CodingWorkspaceError("Ordner nicht gefunden.", "missing"); }
+  if (listed.isSymbolicLink() || !listed.isDirectory()) throw new CodingWorkspaceError("Pfad ist kein Ordner.", "invalid");
+  const names: string[] = [];
+  const listing = await fs.opendir(target);
+  try {
+    for await (const entry of listing) {
+      if (entry.isSymbolicLink()) continue;
+      if (SKIP_DIRS.has(entry.name) || SECRET_NAME.test(entry.name) || LOCKFILES.has(entry.name)) continue;
+      if (entry.isDirectory()) names.push(`${entry.name}/`);
+      else if (entry.isFile() && isAllowedSourceName(entry.name)) names.push(entry.name);
+    }
+  } finally {
+    await listing.close().catch(() => undefined);
+  }
+  names.sort(compareNames);
+  return names;
+}
+
+export async function codePathKind(root: string, relative: string, protectedDir?: string): Promise<"file" | "dir" | "missing"> {
+  const realRoot = await openWorkspace(root, protectedDir);
+  const normalized = relative.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  if (!normalized) return "dir";
+  const full = path.join(realRoot, ...normalized.split("/"));
+  if (!(await staysInside(realRoot, full))) return "missing";
+  try {
+    const listed = await fs.lstat(full);
+    if (listed.isSymbolicLink()) return "missing";
+    if (listed.isDirectory()) return "dir";
+    if (listed.isFile()) return "file";
+    return "missing";
+  } catch {
+    return "missing";
+  }
 }
 
 export async function readCodeFile(root: string, relative: string, protectedDir?: string): Promise<string> {
@@ -155,9 +216,22 @@ function assertCodePath(relative: string, writing: boolean): string {
   if (segments.some((segment) => SKIP_DIRS.has(segment) || SECRET_NAME.test(segment) || LOCKFILES.has(segment))) {
     throw new CodingWorkspaceError("Dieser Pfad ist geschützt.", "denied");
   }
-  const extension = path.posix.extname(normalized).toLowerCase();
-  if (!CODE_EXT.has(extension)) throw new CodingWorkspaceError("Nur Quelldateien sind zugelassen.", "denied");
-  if (writing && LOCKFILES.has(segments[segments.length - 1] ?? "")) throw new CodingWorkspaceError("Sperrdateien werden nicht geschrieben.", "denied");
+  const leaf = segments[segments.length - 1] ?? "";
+  if (!isAllowedSourceName(leaf)) throw new CodingWorkspaceError("Nur Quelldateien sind zugelassen.", "denied");
+  if (writing && LOCKFILES.has(leaf)) throw new CodingWorkspaceError("Sperrdateien werden nicht geschrieben.", "denied");
+  return normalized;
+}
+
+function assertDirectoryPath(relative: string): string {
+  const normalized = relative.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  if (!normalized || normalized.length > 1024 || normalized.includes("\0")) throw new CodingWorkspaceError("Ungültiger Pfad.", "invalid");
+  const segments = normalized.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+    throw new CodingWorkspaceError("Pfad darf den Arbeitsordner nicht verlassen.", "denied");
+  }
+  if (segments.some((segment) => SKIP_DIRS.has(segment) || SECRET_NAME.test(segment))) {
+    throw new CodingWorkspaceError("Dieser Pfad ist geschützt.", "denied");
+  }
   return normalized;
 }
 
@@ -191,7 +265,7 @@ async function walk(rootReal: string, dir: string, depth: number, needle: string
         continue;
       }
       if (!entry.isFile() || SECRET_NAME.test(entry.name) || LOCKFILES.has(entry.name)) continue;
-      if (!CODE_EXT.has(path.extname(entry.name).toLowerCase())) continue;
+      if (!isAllowedSourceName(entry.name)) continue;
       if (gitignoreMatches(relative, false, scopes)) continue;
       const stat = await fs.lstat(full);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size > MAX_WORKSPACE_FILE_BYTES) continue;
@@ -222,14 +296,12 @@ async function readTree(rootReal: string, dir: string, depth: number, scopes: Ig
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name) || gitignoreMatches(relative, true, scopes)) continue;
         const children = await readTree(rootReal, full, depth + 1, scopes, budget);
-        if (children.length > 0) {
-          budget.remaining -= 1;
-          nodes.push({ name: entry.name, path: relative, kind: "dir", bytes: 0, children });
-        }
+        budget.remaining -= 1;
+        nodes.push({ name: entry.name, path: relative, kind: "dir", bytes: 0, children });
         continue;
       }
       if (!entry.isFile() || SECRET_NAME.test(entry.name) || LOCKFILES.has(entry.name)) continue;
-      if (!CODE_EXT.has(path.extname(entry.name).toLowerCase())) continue;
+      if (!isAllowedSourceName(entry.name)) continue;
       if (gitignoreMatches(relative, false, scopes)) continue;
       const stat = await fs.lstat(full);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size > MAX_WORKSPACE_FILE_BYTES) continue;
@@ -240,8 +312,22 @@ async function readTree(rootReal: string, dir: string, depth: number, scopes: Ig
     if (scope) scopes.pop();
     await listing?.close().catch(() => undefined);
   }
-  nodes.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
+  nodes.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || compareNames(a.name, b.name));
   return nodes;
+}
+
+export function formatProjectTree(nodes: readonly ProjectNode[], indent = 0): string {
+  const lines: string[] = [];
+  for (const node of nodes) {
+    const pad = "  ".repeat(indent);
+    if (node.kind === "dir") {
+      lines.push(`${pad}${node.name}/`);
+      if (node.children.length) lines.push(formatProjectTree(node.children, indent + 1));
+    } else {
+      lines.push(`${pad}${node.name}`);
+    }
+  }
+  return lines.filter(Boolean).join("\n");
 }
 
 async function existingFile(rootReal: string, relative: string): Promise<string> {
